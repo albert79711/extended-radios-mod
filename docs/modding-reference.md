@@ -163,6 +163,29 @@ Slots confirmed so far: `0x51217220` COLA, `0x29a55305` I_GUESS_THATS_WHY_THEY_C
 `0x3424e3b2` OYSTER, `0xd6a34b79` SPORTS_CAR. `0xa613fbea` (190.50 s) is ambiguous between 1901,
 BULLETPROOF and SEXY_MAGIC.
 
+## Native music reactions (head nod, additive)
+
+Observed on a bike while Flash FM played a music program: the character does a subtle additive
+head-nod in time with the song. It is a **native in-vehicle music reaction**, not something the
+pool append adds, and it is not present in our hooks.
+
+What the binary strings suggest (not yet mapped):
+
+- `Dancing Tunables`, `Player Tunables` — tunable groups.
+- `INTERACTIVE_MUSIC%d`, `INTERACTIVE_MUSIC_%.1d`, `MUSIC_SESSION_%02d` — music session ids.
+- `metadataPaths_Music`, `SfxMusicLoudness_*`, `ShareMusicHistory`, `ViewTargetMusicHistory`.
+
+Likely trigger is the active program being a music program (radio on, not an ad/DJ segment),
+possibly modulated by station mood or a per-track energy/tempo field. It was not observed during
+the ad/DJ segments in the same session.
+
+Impact on custom tracks: a custom pool entry plays as a normal music program, so if the trigger is
+program/station driven, the reaction will still happen. If it needs per-track metadata (BPM/energy),
+the custom record will have to populate that field. This is unverified.
+
+To test: observe one known song through a music program vs a DJ/ad break, then the same song on
+another station; later, a custom track. Add findings to `docs/exploration.md`.
+
 ## Rules
 
 - No copyrighted audio or game binaries in the repo. Names, artists, hashes, durations and

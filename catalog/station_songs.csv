@@ -66,7 +66,7 @@ Bodega the DJ,,All There,Jeezy ft. Bankroll Fresh,0xff51ef2d,all_there.awc,0xff5
 Bodega the DJ,,B.M.F. (Blowin’ Money Fast),Rick Ross ft. Styles P,,,,,,,public_credits
 Bodega the DJ,,Back On The Road,Icewear Vezzo,0xceb7c8a8,back_on_the_road.awc,0xceb7c8a8,97.50,,,public_credits
 Bodega the DJ,,Bad and Boujee,Migos & Lil Uzi Vert,0x1ad40413,bad_and_boujee.awc,0x1ad40413,311.06,,,public_credits
-Bodega the DJ,,Bitcoin,Liro 100,0x2e202dbc,,,,,,public_credits
+Bodega the DJ,,Bitcoin,Liro 100,0x2e202dbc,bitcoin.awc,0x2e202dbc,101.10,,,public_credits
 Bodega the DJ,,Blow a Check,Zoey Dollaz,0xb7f22a14,blow_a_check.awc,0xb7f22a14,179.22,,,public_credits
 Bodega the DJ,,Boss Shit,"RushDee, ATL Jacob, Big Boss Vette",0xf838745b,boss_shit.awc,0xf838745b,136.26,,,public_credits
 Bodega the DJ,,Brokey,Latto,0xbb43eaef,brokey.awc,0xbb43eaef,218.84,,,public_credits
@@ -74,9 +74,9 @@ Bodega the DJ,,Can’t Fuck wit Me,Trick Daddy,,,,,,,public_credits
 Bodega the DJ,,CONTEST,Travis Scott & SoFaygo,0x3ad3dd72,contest.awc,0x3ad3dd72,273.56,,,public_credits
 Bodega the DJ,,COUNT UP,Gunna,0x1175d91e,count_up.awc,0x1175d91e,151.16,,,public_credits
 Bodega the DJ,,Cyclone,Baby Bash ft. T-Pain,0x52ff9437,cyclone.awc,0x52ff9437,198.40,,,public_credits
-Bodega the DJ,,Dale,Bodega Flee ft. Chucky73 & DGLO73,0x81b63439,,,,,,public_credits
+Bodega the DJ,,Dale,Bodega Flee ft. Chucky73 & DGLO73,0x81b63439,dale.awc,0x81b63439,147.52,,,public_credits
 Bodega the DJ,,Dance With Me,A Boogie Wit da Hoodie ft. elkan,0x05c91788,dance_with_me.awc,0x05c91788,173.84,,,public_credits
-Bodega the DJ,,FLACKITO JODYE,A$AP Rocky ft. Tokischa,0xb726b214,,,,,,public_credits
+Bodega the DJ,,FLACKITO JODYE,A$AP Rocky ft. Tokischa,0xb726b214,flackito_jodye.awc,0xb726b214,137.50,,,public_credits
 Bodega the DJ,,Friend Do Remix,Belly Gang Kushington ft. YKNiece,0x1c74a46a,friend_do_remix.awc,0x1c74a46a,163.38,,,public_credits
 Bodega the DJ,,GASS,Nemzzz ft. Travis Scott,0xb53e1e98,gass.awc,0xb53e1e98,120.71,,,public_credits
 Bodega the DJ,,Go Go Go,BunnaB,0xf7612a79,go_go_go.awc,0xf7612a79,142.64,,,public_credits
@@ -92,7 +92,7 @@ Bodega the DJ,,One of Them Ones,Mustard ft. Quavo & Rob49,0x31c4fa18,one_of_them
 Bodega the DJ,,Outside,Cardi B,0xb7fdb1d5,outside.awc,0xb7fdb1d5,205.38,,,public_credits
 Bodega the DJ,,PA QUE LO BAILES (BAILALO ROCKY),Lomiiel,0x9b4ae975,,,,,,public_credits
 Bodega the DJ,,Rake It Up,"Yo Gotti, Nicki Minaj",0x782c9d11,rake_it_up.awc,0x782c9d11,263.66,,,public_credits
-Bodega the DJ,,ROBOCOP,Moreno ITF,0x2773ea57,,,,,,public_credits
+Bodega the DJ,,ROBOCOP,Moreno ITF,0x2773ea57,robocop.awc,0x2773ea57,87.61,,,public_credits
 Bodega the DJ,,Shake Dat Ass (Twerk Song),BossMan Dlow,0x7bb5e555,,,,,,public_credits
 Bodega the DJ,,She Make It Clap (Remix),Soulja Boy & French Montana,0xf880eea2,,,,,,public_credits
 Bodega the DJ,,Skrilla,Kodak Black,0x9601cae6,skrilla.awc,0x9601cae6,203.16,,,public_credits
@@ -212,7 +212,7 @@ Dirty South Classics,0xcbc02b72,Hustlin’,Rick Ross,0x25b2914a,hustlin.awc,0x25
 Dirty South Classics,0xcbc02b72,I’m a Thug,Trick Daddy,0xb105b82c,im_a_thug.awc,0xb105b82c,242.60,,,public_credits
 Dirty South Classics,0xcbc02b72,It’s Goin’ Down,"Yung Joc, Nitti",0xb2c2310a,its_goin_down.awc,0xb2c2310a,230.68,,,public_credits
 Dirty South Classics,0xcbc02b72,Knuck If You Buck,Crime Mob ft. Lil Scrappy,0x56fa6b4a,,,,,,public_credits
-Dirty South Classics,0xcbc02b72,Lemonade,Gucci Mane,0xed56e8b8,,,,,,public_credits
+Dirty South Classics,0xcbc02b72,Lemonade,Gucci Mane,0xed56e8b8,lemonade.awc,0xed56e8b8,247.02,,,public_credits
 Dirty South Classics,0xcbc02b72,Like A Pimp,"David Banner, Lil’ Flip",0xfd02e302,,,,,,public_credits
 Dirty South Classics,0xcbc02b72,No Lie,"2 Chainz, Drake",0x2560e7f8,no_lie.awc,0x2560e7f8,238.04,,,public_credits
 Dirty South Classics,0xcbc02b72,Player’s Ball,Outkast,0x3730fb6f,players_ball.awc,0x3730fb6f,258.16,,,public_credits
@@ -306,14 +306,14 @@ Flash FM,0x89290e4e,Forever More,Moloko,0x2384536f,forever_more.awc,0x2384536f,2
 Flash FM,0x89290e4e,Friends,"Justin Bieber, BloodPop®",0xdde5b9c3,friends.awc,0xdde5b9c3,184.90,,,public_credits
 Flash FM,0x89290e4e,Gabriela,KATSEYE,0x3217ebde,gabriela.awc,0x3217ebde,192.76,,,public_credits
 Flash FM,0x89290e4e,Girls,"TSHA, Rose Gray",0x5eddd4f0,girls.awc,0x5eddd4f0,204.14,,,public_credits
-Flash FM,0x89290e4e,Give Me All Your Luvin’,"Madonna, Nicki Minaj, M.I.A.",0xede1fbed,,,,,,public_credits
+Flash FM,0x89290e4e,Give Me All Your Luvin’,"Madonna, Nicki Minaj, M.I.A.",0xede1fbed,give_me_all_your_luvin.awc,0xede1fbed,200.94,,,public_credits
 Flash FM,0x89290e4e,Go Easy,Dua Lipa,0x40c1bde3,go_easy.awc,0x40c1bde3,191.12,,,public_credits
 Flash FM,0x89290e4e,good 4 u,Olivia Rodrigo,0x4fa36bb9,good_4_u.awc,0x4fa36bb9,169.64,,,public_credits
 Flash FM,0x89290e4e,Good Ones,Charli xcx,0xe49913b4,good_ones.awc,0xe49913b4,132.20,,,public_credits
 Flash FM,0x89290e4e,Got Your Money,"Ol’ Dirty Bastard, Kelis",0x0e510966,got_your_money.awc,0x0e510966,225.04,,,public_credits
 Flash FM,0x89290e4e,Green Light,Lorde,0xf3973a5f,green_light.awc,0xf3973a5f,232.46,,,public_credits
 Flash FM,0x89290e4e,HEAT,"Tove Lo, SG Lewis",0xdeeb7478,heat.awc,0xdeeb7478,194.52,,,public_credits
-Flash FM,0x89290e4e,"Hold On, We’re Going Home","Drake, Majid Jordan",0x116a7a24,,,,,,public_credits
+Flash FM,0x89290e4e,"Hold On, We’re Going Home","Drake, Majid Jordan",0x116a7a24,hold_on_were_going_home.awc,0x116a7a24,203.64,,0x5ebec62e,public_credits
 Flash FM,0x89290e4e,HOT TO GO!,Chappell Roan,0x1332d9bc,hot_to_go.awc,0x1332d9bc,180.78,,,public_credits
 Flash FM,0x89290e4e,Houdini,Dua Lipa,0xe1879d47,houdini.awc,0xe1879d47,182.52,,,public_credits
 Flash FM,0x89290e4e,Inner Smile,Texas,0xd553551d,inner_smile.awc,0xd553551d,214.88,,,public_credits
@@ -322,12 +322,12 @@ Flash FM,0x89290e4e,Last Thing You Need,Morgan Wallen,0x202ed124,last_thing_you_
 Flash FM,0x89290e4e,Lazy,"X-Press 2, David Byrne",0xb3ce75b6,lazy.awc,0xb3ce75b6,235.06,,,public_credits
 Flash FM,0x89290e4e,Lean On,"Major Lazer, DJ Snake, MØ",0xe0b80b25,lean_on.awc,0xe0b80b25,167.94,,,public_credits
 Flash FM,0x89290e4e,Lemon,U2,0x7c776303,lemon.awc,0x7c776303,262.48,,,public_credits
-Flash FM,0x89290e4e,Lost,Frank Ocean,0xf0509b0f,,,,,,public_credits
+Flash FM,0x89290e4e,Lost,Frank Ocean,0xf0509b0f,lost.awc,0xf0509b0f,212.88,,,public_credits
 Flash FM,0x89290e4e,Love Sex Magic,"Ciara, Justin Timberlake",0x08828879,love_sex_magic.awc,0x08828879,217.36,,,public_credits
 Flash FM,0x89290e4e,LUNCH,Billie Eilish,0x0b5291e7,lunch.awc,0x0b5291e7,174.40,,,public_credits
 Flash FM,0x89290e4e,Midnight Sun (Girls Trip),"Zara Larsson, PinkPantheress",0xeb08a29a,,,,,,public_credits
-Flash FM,0x89290e4e,Mine O’ Mine,"Aluna, Jayda G",0xe751646b,,,,,,public_credits
-Flash FM,0x89290e4e,Motivation,"Kelly Rowland, Lil Wayne",0x6c6c596d,,,,,,public_credits
+Flash FM,0x89290e4e,Mine O’ Mine,"Aluna, Jayda G",0xe751646b,mine_o_mine.awc,0xe751646b,183.24,,,public_credits
+Flash FM,0x89290e4e,Motivation,"Kelly Rowland, Lil Wayne",0x6c6c596d,motivation.awc,0x6c6c596d,226.76,,,public_credits
 Flash FM,0x89290e4e,Move Your Body,Xpansions,0x065d2192,move_your_body.awc,0x065d2192,214.60,,,public_credits
 Flash FM,0x89290e4e,Mr. Cool,Kenya Grace,0x4ef86d8a,mr_cool.awc,0x4ef86d8a,216.26,,,public_credits
 Flash FM,0x89290e4e,"No Rain, No Flowers",The Black Keys,0x41b56b0b,no_rain_no_flowers.awc,0x41b56b0b,183.20,,,public_credits
@@ -341,7 +341,7 @@ Flash FM,0x89290e4e,Pumped Up Kicks,Foster the People,0x495627b0,pumped_up_kicks
 Flash FM,0x89290e4e,Rich Girl,"Gwen Stefani, Eve",0x413aa7b4,rich_girl.awc,0x413aa7b4,206.60,,,public_credits
 Flash FM,0x89290e4e,Run Away With Me,Carly Rae Jepsen,0x72f07336,run_away_with_me.awc,0x72f07336,248.18,,,public_credits
 Flash FM,0x89290e4e,Sexy Magic,"CA7RIEL & Paco Amoroso, PinkPantheress, Fred again.., Etienne de Crécy",0xcef34764,sexy_magic.awc,0xcef34764,190.12,,,public_credits
-Flash FM,0x89290e4e,Shine,Booty Luv,0x5522c401,shine.awc,0x5522c401,192.14,,,public_credits
+Flash FM,0x89290e4e,Shine,Booty Luv,0x5522c401,shine.awc,0x5522c401,192.14,,0xb70b7289,public_credits
 Flash FM,0x89290e4e,Show Me Love,Robyn,0x9990379d,,,,,,public_credits
 Flash FM,0x89290e4e,So Hot,Prospa ft. Halsey,0x4c93234a,so_hot.awc,0x4c93234a,158.22,,,public_credits
 Flash FM,0x89290e4e,Someday,Mariah Carey,0x9e387b8d,someday.awc,0x9e387b8d,233.24,,,public_credits
@@ -363,7 +363,7 @@ Flash FM,0x89290e4e,Gimme More,Britney Spears,,,,,,,public_credits
 Flash FM,0x89290e4e,Havana,Camila Cabello,,,,,,,public_credits
 Flash FM,0x89290e4e,Sexy Magic,CA7RIEL,0xcef34764,sexy_magic.awc,0xcef34764,190.12,,,public_credits
 Flash FM,0x89290e4e,Feels,"Calvin Harris ft. Pharrell, Katy Perry & Big Sean",0x4f95f88f,feels.awc,0x4f95f88f,200.70,,,public_credits
-Flash FM,0x89290e4e,"Hold On, We’re Going Home",Drake,0x116a7a24,,,,,,public_credits
+Flash FM,0x89290e4e,"Hold On, We’re Going Home",Drake,0x116a7a24,hold_on_were_going_home.awc,0x116a7a24,203.64,,0x5ebec62e,public_credits
 Flash FM,0x89290e4e,Dare,Gorillaz,0xad3a0484,dare.awc,0xad3a0484,244.12,,,public_credits
 Flash FM,0x89290e4e,Move Your Body,Inner Expansions,0x065d2192,move_your_body.awc,0x065d2192,214.60,,,public_credits
 Flash FM,0x89290e4e,Rhythm of Love,Italove,0x2d6069e0,rhythm_of_love.awc,0x2d6069e0,276.44,,,public_credits
@@ -378,7 +378,7 @@ Flash FM,0x89290e4e,Illegal,PinkPantheress,0x3407c712,illegal.awc,0x3407c712,150
 Flash FM,0x89290e4e,Blow My Mind,Robyn,0x02b1e186,blow_my_mind.awc,0x02b1e186,167.12,,,public_credits
 Flash FM,0x89290e4e,DANCE,Slayyyter,,,,,,,public_credits
 Flash FM,0x89290e4e,Impact,SG Lewis ft. Robyn & Channel Tres,,,,,,,public_credits
-Flash FM,0x89290e4e,Midnight Sun,Zara Larsson and PinkPantheress,0xeb08a29a,midnight_sun.awc,0xeb08a29a,168.50,,,public_credits
+Flash FM,0x89290e4e,Midnight Sun,Zara Larsson and PinkPantheress,0xeb08a29a,midnight_sun.awc,0xeb08a29a,168.50,,0x5ed5b4de,public_credits
 Gloriana Blues Radio,0xbd3ee99f,Baby Scratch My Back,Slim Harpo,0x4bf6bf2d,baby_scratch_my_back.awc,0x4bf6bf2d,170.30,,,public_credits
 Gloriana Blues Radio,0xbd3ee99f,Back to New Orleans,Lightnin’ Hopkins,0x7b17300f,back_to_new_orleans.awc,0x7b17300f,200.28,,,public_credits
 Gloriana Blues Radio,0xbd3ee99f,Blue Guitar,Earl Hooker,0xa2629650,blue_guitar.awc,0xa2629650,158.00,,,public_credits
@@ -402,13 +402,13 @@ Gloriana Blues Radio,0xbd3ee99f,Stone Crazy,Buddy Guy,0x0b37d7aa,stone_crazy.awc
 Gloriana Blues Radio,0xbd3ee99f,That’s All Right,Jimmy Rogers,0x554db4cf,thats_all_right.awc,0x554db4cf,166.02,,,public_credits
 Gloriana Blues Radio,0xbd3ee99f,Trouble In Mind,Ella Fitzgerald,0x76e769cc,trouble_in_mind.awc,0x76e769cc,212.26,,,public_credits
 Gloriana Blues Radio,0xbd3ee99f,Yonder Wall,Freddie King,0x5cfe19f2,yonder_wall.awc,0x5cfe19f2,198.54,,,public_credits
-Gloriana Blues Radio,0xbd3ee99f,Me and My Chauffeur,Memphis Minnie,,,,,,,public_credits
+Gloriana Blues Radio,0xbd3ee99f,Me and My Chauffeur,Memphis Minnie,,me_and_my_chaffeur.awc,0x7a84e8fd,170.20,,,public_credits
 Gloriana Blues Radio,0xbd3ee99f,That’s All Right,Jimmie Rogers,0x554db4cf,thats_all_right.awc,0x554db4cf,166.02,,,public_credits
 Gloriana Blues Radio,0xbd3ee99f,Didn’t It Rain,Sister Rosetta Tharpe,0x52d84f21,didnt_it_rain.awc,0x52d84f21,154.46,,,public_credits
 Gloriana Blues Radio,0xbd3ee99f,That’s All Right,Jimmie Rodgers,0x554db4cf,thats_all_right.awc,0x554db4cf,166.02,,,public_credits
 Honey FM,0xbd4f1e73,After the Love Has Gone,"Earth, Wind and Fire",0x7003e8c8,,,,,,public_credits
 Honey FM,0xbd4f1e73,Baby,Brandy,0xbdd10c05,baby.awc,0xbdd10c05,193.60,,,public_credits
-Honey FM,0xbd4f1e73,Bad Girl,Usher,0xa7ae704a,,,,,,public_credits
+Honey FM,0xbd4f1e73,Bad Girl,Usher,0xa7ae704a,bad_girl.awc,0xa7ae704a,260.42,,,public_credits
 Honey FM,0xbd4f1e73,Birthday Sex,Jeremih,0x49765ce6,birthday_sex.awc,0x49765ce6,218.08,,,public_credits
 Honey FM,0xbd4f1e73,Buy U a Drank (Shawty Snappin’),"T-Pain, Yung Joc",0xf9fd833e,,,,,,public_credits
 Honey FM,0xbd4f1e73,Can’t You See,"Total, The Notorious B.I.G.",0x7742e981,cant_you_see.awc,0x7742e981,226.86,,,public_credits
@@ -416,7 +416,7 @@ Honey FM,0xbd4f1e73,Casanova,LeVert,0xc15e6790,casanova.awc,0xc15e6790,240.90,,,
 Honey FM,0xbd4f1e73,Creep,TLC,0xb2986c81,creep.awc,0xb2986c81,228.66,,,public_credits
 Honey FM,0xbd4f1e73,Dance With Me,112,0x05c91788,dance_with_me.awc,0x05c91788,173.84,,,public_credits
 Honey FM,0xbd4f1e73,Feels Good,Tony! Toni! Toné!,0x748ce630,feels_good.awc,0x748ce630,230.86,,,public_credits
-Honey FM,0xbd4f1e73,Feenin’,Jodeci,0x9ab50390,,,,,,public_credits
+Honey FM,0xbd4f1e73,Feenin’,Jodeci,0x9ab50390,feenin.awc,0x9ab50390,311.50,,,public_credits
 Honey FM,0xbd4f1e73,Freak Me,Silk,0x5f32f407,,,,,,public_credits
 Honey FM,0xbd4f1e73,Get It On Tonite,Montell Jordan,0x3450a88b,get_it_on_tonite.awc,0x3450a88b,243.76,,,public_credits
 Honey FM,0xbd4f1e73,Get Your Number,"Mariah Carey, Jermaine Dupri",0x1df830be,,,,,,public_credits
@@ -529,7 +529,7 @@ Leonida Jazz Radio,0x0d1d1def,WHIP.wav,Moses Yoofee Trio,0xf07d8bac,,,,,,public_
 Leonida Jazz Radio,0x0d1d1def,Wild Dog,"Stanley Clarke, George Duke",0x78f49c43,wild_dog.awc,0x78f49c43,210.26,,,public_credits
 Leonida Jazz Radio,0x0d1d1def,Águia não come mosca,Azymuth,0x41dcf97c,,,,,,public_credits
 Leonida Jazz Radio,0x0d1d1def,Night Crawlers,Bob James,,,,,,,public_credits
-Leonida Jazz Radio,0x0d1d1def,Thank You Deeply,Mystery Time,0xb78ce731,,,,,,public_credits
+Leonida Jazz Radio,0x0d1d1def,Thank You Deeply,Mystery Time,0xb78ce731,thank_you_deeply.awc,0xb78ce731,215.15,,,public_credits
 Radio La Ola,0x1e46dd6f,Abusadora,Wilfrido Vargas,0xe83a4edf,abusadora.awc,0xe83a4edf,248.54,,,public_credits
 Radio La Ola,0x1e46dd6f,Anacaona,Cheo Feliciano,0x62062f0b,anacaona.awc,0x62062f0b,250.08,,,public_credits
 Radio La Ola,0x1e46dd6f,Bemba Colorá,Celia Cruz,0x3a5f52c0,,,,,,public_credits
@@ -559,21 +559,21 @@ Radio La Ola,0x1e46dd6f,Sopa de Caracol,Banda Blanca,0x2a00456e,sopa_de_caracol.
 Radio La Ola,0x1e46dd6f,Besito de Coco,Celia Cruz ft. Johnny Pacheco,0x72f288b8,besito_de_coco.awc,0x72f288b8,263.44,,,public_credits
 Radio La Ola,0x1e46dd6f,La Cartera,Orquesta Harlow,0x58f1c08f,la_cartera.awc,0x58f1c08f,384.80,,,public_credits
 Radio La Ola,0x1e46dd6f,Ligia Elena,Willie Colon & Ruben Blades,0x8fbb681b,ligia_elena.awc,0x8fbb681b,350.84,,,public_credits
-Radio On-U,0x2d31ab60,Big Ship,Freddie McGregor,0x936efb08,,,,,,public_credits
-Radio On-U,0x2d31ab60,Black Panta,Lee Perry & The Upsetters,0x38af3ce5,,,,,,public_credits
-Radio On-U,0x2d31ab60,Caught You in a Lie,Louisa Mark,0xc65a3bfe,,,,,,public_credits
-Radio On-U,0x2d31ab60,Dub Inspector,Adrian Sherwood,0xaf1def1e,,,,,,public_credits
-Radio On-U,0x2d31ab60,Everything I Own,Ken Boothe,0x3d4adef4,,,,,,public_credits
-Radio On-U,0x2d31ab60,Frontline Dub,Creation Rebel,0xbd27110f,,,,,,public_credits
-Radio On-U,0x2d31ab60,Hurt So Good,Susan Cadogan,0xb8c4ea15,,,,,,public_credits
-Radio On-U,0x2d31ab60,I Am in Love,Jennifer Lara,0x009e0c2f,,,,,,public_credits
-Radio On-U,0x2d31ab60,I’m So Sorry,Carroll Thompson,0x4bd33601,,,,,,public_credits
-Radio On-U,0x2d31ab60,Jah Jah Dub The Conqueror,"The Aggrovators, Linval Thompson, Bunny Lee & Prince Fatty",0x05cf6827,,,,,,public_credits
-Radio On-U,0x2d31ab60,Mr. Cop,Gregory Isaacs,0xffcf69de,,,,,,public_credits
-Radio On-U,0x2d31ab60,Ragnampaiza Version,The Revolutionaries,0x51ea83e5,,,,,,public_credits
+Radio On-U,0x2d31ab60,Big Ship,Freddie McGregor,0x936efb08,big_ship.awc,0x936efb08,185.43,,,public_credits
+Radio On-U,0x2d31ab60,Black Panta,Lee Perry & The Upsetters,0x38af3ce5,black_panta.awc,0x38af3ce5,247.53,,,public_credits
+Radio On-U,0x2d31ab60,Caught You in a Lie,Louisa Mark,0xc65a3bfe,caught_you_in_a_lie.awc,0xc65a3bfe,256.00,,,public_credits
+Radio On-U,0x2d31ab60,Dub Inspector,Adrian Sherwood,0xaf1def1e,dub_inspector.awc,0xaf1def1e,210.51,,,public_credits
+Radio On-U,0x2d31ab60,Everything I Own,Ken Boothe,0x3d4adef4,everything_i_own.awc,0x3d4adef4,224.01,,,public_credits
+Radio On-U,0x2d31ab60,Frontline Dub,Creation Rebel,0xbd27110f,frontline_dub.awc,0xbd27110f,185.53,,,public_credits
+Radio On-U,0x2d31ab60,Hurt So Good,Susan Cadogan,0xb8c4ea15,hurt_so_good.awc,0xb8c4ea15,180.27,,,public_credits
+Radio On-U,0x2d31ab60,I Am in Love,Jennifer Lara,0x009e0c2f,i_am_in_love.awc,0x009e0c2f,315.63,,,public_credits
+Radio On-U,0x2d31ab60,I’m So Sorry,Carroll Thompson,0x4bd33601,im_so_sorry.awc,0x4bd33601,260.18,,,public_credits
+Radio On-U,0x2d31ab60,Jah Jah Dub The Conqueror,"The Aggrovators, Linval Thompson, Bunny Lee & Prince Fatty",0x05cf6827,jah_jah_dub_the_conqueror.awc,0x05cf6827,210.13,,,public_credits
+Radio On-U,0x2d31ab60,Mr. Cop,Gregory Isaacs,0xffcf69de,mr_cop.awc,0xffcf69de,224.66,,,public_credits
+Radio On-U,0x2d31ab60,Ragnampaiza Version,The Revolutionaries,0x51ea83e5,ragnampaiza_version.awc,0x51ea83e5,171.77,,,public_credits
 Radio On-U,0x2d31ab60,Ras Menilik Congo – Harp,Augustus Pablo,0xe10cd333,,,,,,public_credits
-Radio On-U,0x2d31ab60,Silly Games,Janet Kay,0x558b5279,,,,,,public_credits
-Radio On-U,0x2d31ab60,Skylarking,Horace Andy,0xe226d144,,,,,,public_credits
+Radio On-U,0x2d31ab60,Silly Games,Janet Kay,0x558b5279,silly_games.awc,0x558b5279,226.51,,,public_credits
+Radio On-U,0x2d31ab60,Skylarking,Horace Andy,0xe226d144,skylarking.awc,0xe226d144,168.69,,,public_credits
 Radio On-U,0x2d31ab60,Under Me Sleng Teng Version,King Jammy,0x5533ba04,,,,,,public_credits
 Stockyard FM,0xcbecb4f9,4eva,"Shygirl, Empress Of & Kingdom",0xfcdfc332,4eva.awc,0xfcdfc332,137.62,,,public_credits
 Stockyard FM,0xcbecb4f9,Abu Simbel,"WhoMadeWho, Rampa",0x74c45142,abu_simbel.awc,0x74c45142,262.38,,,public_credits
@@ -654,7 +654,7 @@ The Chamber 106.6,0x5869fb39,Bonded by Blood,Exodus,0x0d5aa741,bonded_by_blood.a
 The Chamber 106.6,0x5869fb39,Countess Bathory,Venom,0xf4e9db6c,countess_bathory.awc,0xf4e9db6c,221.60,,,public_credits
 The Chamber 106.6,0x5869fb39,Freewheel Burning,Judas Priest,0x36d66ade,freewheel_burning.awc,0x36d66ade,262.30,,,public_credits
 The Chamber 106.6,0x5869fb39,Hammerhead,Flotsam & Jetsam,0x78c2eab7,hammerhead.awc,0x78c2eab7,349.56,,,public_credits
-The Chamber 106.6,0x5869fb39,I,Black Sabbath,0x5dc63b6f,,,,,,public_credits
+The Chamber 106.6,0x5869fb39,I,Black Sabbath,0x5dc63b6f,i.awc,0x5dc63b6f,291.29,,,public_credits
 The Chamber 106.6,0x5869fb39,I Am the Law,Anthrax,0x9a83cf15,i_am_the_law.awc,0x9a83cf15,353.30,,,public_credits
 The Chamber 106.6,0x5869fb39,I’m Broken,Pantera,0x60ab6e57,im_broken.awc,0x60ab6e57,241.42,,,public_credits
 The Chamber 106.6,0x5869fb39,Master of Puppets,Metallica,0x44d2bbe4,master_of_puppets.awc,0x44d2bbe4,503.36,,,public_credits
@@ -671,30 +671,30 @@ The Chamber 106.6,0x5869fb39,Symphony of Destruction,Megadeth,0xad551f84,symphon
 The Chamber 106.6,0x5869fb39,Territory,Sepultura,0xeab7ba00,territory.awc,0xeab7ba00,287.68,,,public_credits
 The Chamber 106.6,0x5869fb39,The Trooper,Iron Maiden,0x5e559a1d,the_trooper.awc,0x5e559a1d,251.22,,,public_credits
 The Chamber 106.6,0x5869fb39,We Rock,Dio,0x7f5c0174,we_rock.awc,0x7f5c0174,252.00,,,public_credits
-The Chamber 106.6,0x5869fb39,In the End,Linkin Park,0x5bf08bb7,,,,,,public_credits
+The Chamber 106.6,0x5869fb39,In the End,Linkin Park,0x5bf08bb7,in_the_end.awc,0x5bf08bb7,200.57,,,public_credits
 The Chamber 106.6,0x5869fb39,Battery,Metallica,,,,,,,public_credits
 The Sniper of La Perle,,300 Blackout,Kodak Black,0x4e7332c3,,,,,,public_credits
 The Sniper of La Perle,,6:45,Naïka,0x76a1da69,,,,,,public_credits
-The Sniper of La Perle,,Are You Ready,Carimi,0xc50eb9d9,,,,,,public_credits
-The Sniper of La Perle,,Child Support,Zenglen,0x396d6e76,,,,,,public_credits
-The Sniper of La Perle,,Chokola,Alan Cavé,0xc510ff44,,,,,,public_credits
-The Sniper of La Perle,,Flanm,Emeline Michel,0x5d3c56ee,,,,,,public_credits
-The Sniper of La Perle,,Fresh From Head To Toe,Billy Blue,0x256eb850,,,,,,public_credits
-The Sniper of La Perle,,Guantanamera,"Wyclef Jean ft. Ms. Lauryn Hill, Celia Cruz & Jeni Fujita",0x7165998e,,,,,,public_credits
-The Sniper of La Perle,,Haiti,John Wicks ft. Kodak Black,0x4835dd77,,,,,,public_credits
-The Sniper of La Perle,,Haitian Scarface,Kodak Black,0x0925b51e,,,,,,public_credits
-The Sniper of La Perle,,Imma Zoe,Black Dada,0x5f025dce,,,,,,public_credits
-The Sniper of La Perle,,Jessica,"Michaël Brun w/ J Balvin, SAINt JHN, Charly Black & J Perry",0xce696363,,,,,,public_credits
-The Sniper of La Perle,,Kanpe devan’m,5Lan featuring TonyMix,0x94c0dae8,,,,,,public_credits
-The Sniper of La Perle,,Koul Non,King Posse,0x0fcbcf3e,,,,,,public_credits
-The Sniper of La Perle,,La Familia,Djakout,0x67255f74,,,,,,public_credits
+The Sniper of La Perle,,Are You Ready,Carimi,0xc50eb9d9,are_you_ready.awc,0xc50eb9d9,320.87,,,public_credits
+The Sniper of La Perle,,Child Support,Zenglen,0x396d6e76,child_support.awc,0x396d6e76,289.06,,,public_credits
+The Sniper of La Perle,,Chokola,Alan Cavé,0xc510ff44,chokola.awc,0xc510ff44,323.49,,,public_credits
+The Sniper of La Perle,,Flanm,Emeline Michel,0x5d3c56ee,flanm.awc,0x5d3c56ee,286.52,,,public_credits
+The Sniper of La Perle,,Fresh From Head To Toe,Billy Blue,0x256eb850,fresh_from_head_to_toe.awc,0x256eb850,211.32,,,public_credits
+The Sniper of La Perle,,Guantanamera,"Wyclef Jean ft. Ms. Lauryn Hill, Celia Cruz & Jeni Fujita",0x7165998e,guantanamera.awc,0x7165998e,265.06,,,public_credits
+The Sniper of La Perle,,Haiti,John Wicks ft. Kodak Black,0x4835dd77,haiti.awc,0x4835dd77,213.91,,,public_credits
+The Sniper of La Perle,,Haitian Scarface,Kodak Black,0x0925b51e,haitian_scarface.awc,0x0925b51e,133.69,,,public_credits
+The Sniper of La Perle,,Imma Zoe,Black Dada,0x5f025dce,imma_zoe.awc,0x5f025dce,234.60,,,public_credits
+The Sniper of La Perle,,Jessica,"Michaël Brun w/ J Balvin, SAINt JHN, Charly Black & J Perry",0xce696363,jessica.awc,0xce696363,177.99,,,public_credits
+The Sniper of La Perle,,Kanpe devan’m,5Lan featuring TonyMix,0x94c0dae8,kanpe_devanm.awc,0x94c0dae8,299.45,,,public_credits
+The Sniper of La Perle,,Koul Non,King Posse,0x0fcbcf3e,koul_non.awc,0x0fcbcf3e,479.18,,,public_credits
+The Sniper of La Perle,,La Familia,Djakout,0x67255f74,la_familia.awc,0x67255f74,416.75,,,public_credits
 The Sniper of La Perle,,Magic Gouyad #6,R Dydy,0x3943e5de,,,,,,public_credits
 The Sniper of La Perle,,Ou Pa Ka Fè Sa,DJ Platinum D,0x71cd3165,,,,,,public_credits
-The Sniper of La Perle,,Ou Paka Gangster,Barikad Crew,0x03a734c7,,,,,,public_credits
-The Sniper of La Perle,,Tranble,Roody Roodboy,0x97f0bbdf,,,,,,public_credits
-The Sniper of La Perle,,Tu Me Touches,T-Vice,0x8a28a975,,,,,,public_credits
+The Sniper of La Perle,,Ou Paka Gangster,Barikad Crew,0x03a734c7,ou_paka_gangster.awc,0x03a734c7,253.72,,,public_credits
+The Sniper of La Perle,,Tranble,Roody Roodboy,0x97f0bbdf,tranble.awc,0x97f0bbdf,229.87,,,public_credits
+The Sniper of La Perle,,Tu Me Touches,T-Vice,0x8a28a975,tu_me_touches.awc,0x8a28a975,436.64,,,public_credits
 The Sniper of La Perle,,Tèt Kale Bobis,Kodak Black & Michaël Brun,0xe1c851e5,,,,,,public_credits
-The Sniper of La Perle,,Ville,Top Adlerman,0x8f8e2414,,,,,,public_credits
+The Sniper of La Perle,,Ville,Top Adlerman,0x8f8e2414,ville.awc,0x8f8e2414,276.53,,,public_credits
 The Vault Radio,0x914c61b6,Armed,Pryda,,,,,,,public_credits
 The Vault Radio,0x914c61b6,Baby (Tony Romera Remix),Four Tet,0xbdd10c05,,,,,,public_credits
 The Vault Radio,0x914c61b6,Bismuth,Renato Cohen,,,,,,,public_credits
@@ -730,7 +730,7 @@ V-Rock,0xc93a6878,Cocaine,Eric Clapton,0x0905ce3f,cocaine.awc,0x0905ce3f,202.46,
 V-Rock,0xc93a6878,Comin’ Under Fire,Def Leppard,0x5f5bcfe0,comin_under_fire.awc,0x5f5bcfe0,249.16,,,public_credits
 V-Rock,0xc93a6878,Dogs on the Run,Tom Petty,0x6a482958,dogs_on_the_run.awc,0x6a482958,204.60,,,public_credits
 V-Rock,0xc93a6878,Dr. Feelgood,Mötley Crüe,0xc2139bf1,dr_feelgood.awc,0xc2139bf1,270.22,,,public_credits
-V-Rock,0xc93a6878,Driven To Tears,The Police,0x0f40056d,,,,,,public_credits
+V-Rock,0xc93a6878,Driven To Tears,The Police,0x0f40056d,driven_to_tears.awc,0x0f40056d,197.86,,,public_credits
 V-Rock,0xc93a6878,Emotional Rescue,The Rolling Stones,0xf207d567,emotional_rescue.awc,0xf207d567,306.26,,,public_credits
 V-Rock,0xc93a6878,Everybody Wants You,Billy Squier,0x584c76d4,everybody_wants_you.awc,0x584c76d4,208.82,,,public_credits
 V-Rock,0xc93a6878,Find Your Way Back,Jefferson Starship,0xe01f8735,find_your_way_back.awc,0xe01f8735,237.30,,,public_credits
@@ -767,7 +767,7 @@ V-Rock,0xc93a6878,Ride Like the Wind,Christopher Cross,0x74a6c230,ride_like_the_
 V-Rock,0xc93a6878,Right Down the Line,Gerry Rafferty,0x533f582d,right_down_the_line.awc,0x533f582d,254.20,,,public_credits
 V-Rock,0xc93a6878,Rock The Casbah,The Clash,0x425e5836,rock_the_casbah.awc,0x425e5836,210.16,,,public_credits
 V-Rock,0xc93a6878,Rock ‘N’ Roll Fantasy,Bad Company,0x62901899,rock_n_roll_fantasy.awc,0x62901899,192.20,,,public_credits
-V-Rock,0xc93a6878,Rockin’ Into The Night,38 Special,0x62979abb,,,,,,public_credits
+V-Rock,0xc93a6878,Rockin’ Into The Night,38 Special,0x62979abb,rockin_into_the_night.awc,0x62979abb,216.61,,,public_credits
 V-Rock,0xc93a6878,Roller,April Wine,0x21d730b8,roller.awc,0x21d730b8,257.04,,,public_credits
 V-Rock,0xc93a6878,Rooms on Fire,Stevie Nicks,0x181c2e17,rooms_on_fire.awc,0x181c2e17,262.82,,,public_credits
 V-Rock,0xc93a6878,Runaway,Bon Jovi,0xbec812df,runaway.awc,0xbec812df,223.46,,,public_credits
@@ -799,11 +799,11 @@ VCRR,0xa7e557a1,CASHOUT,SoFaygo,0x2063bdec,cashout.awc,0x2063bdec,86.46,,,public
 VCRR,0xa7e557a1,Cookin,21 Savage,0x3b742fdb,cookin.awc,0x3b742fdb,111.38,,,public_credits
 VCRR,0xa7e557a1,Don Da Da,Young Nudy,0x86d8b9cb,don_da_da.awc,0x86d8b9cb,198.50,,,public_credits
 VCRR,0xa7e557a1,Don’t Chart,Cardi B,0xda818966,dont_chart.awc,0xda818966,161.46,,,public_credits
-VCRR,0xa7e557a1,FLA Flow,Denzel Curry ft. 454,0xe4cd504e,,,,,,public_credits
+VCRR,0xa7e557a1,FLA Flow,Denzel Curry ft. 454,0xe4cd504e,fla_flow.awc,0xe4cd504e,182.01,,,public_credits
 VCRR,0xa7e557a1,GMA,JT,0x1fc826ad,,,,,,public_credits
 VCRR,0xa7e557a1,Got Dat,Pooh Shiesty,0x70c0e60a,got_dat.awc,0x70c0e60a,190.58,,,public_credits
 VCRR,0xa7e557a1,I Just Came To Pop It,Offset,0x8cfe3e2c,i_just_came_to_pop_it.awc,0x8cfe3e2c,129.44,,,public_credits
-VCRR,0xa7e557a1,IKYFL,Tee Grizzley,0x9e3f0d7c,,,,,,public_credits
+VCRR,0xa7e557a1,IKYFL,Tee Grizzley,0x9e3f0d7c,ikyfl.awc,0x9e3f0d7c,139.69,,,public_credits
 VCRR,0xa7e557a1,Left Wrist,BossMan Dlow,0x0a823801,left_wrist.awc,0x0a823801,101.18,,,public_credits
 VCRR,0xa7e557a1,Let’s Rock,Kodak Black & Don Toliver,0x9e9e446e,lets_rock.awc,0x9e9e446e,149.30,,,public_credits
 VCRR,0xa7e557a1,Players,Coi Leray,0x2341b224,players.awc,0x2341b224,138.66,,,public_credits
@@ -819,7 +819,7 @@ VCRR,0xa7e557a1,Xanny Family,Future,0x55c72da8,xanny_family.awc,0x55c72da8,161.3
 VCRR,0xa7e557a1,Soak City,"310babii, Blueface & Tyga",0x046877ee,soak_city.awc,0x046877ee,239.30,,,public_credits
 VCRR,0xa7e557a1,Mr Pot Scraper,Bossman Dlow,0x79a458d8,mr_pot_scraper.awc,0x79a458d8,127.30,,,public_credits
 VCRR,0xa7e557a1,Go Go Go,BunnaB,0xf7612a79,go_go_go.awc,0xf7612a79,142.64,,,public_credits
-VCRR,0xa7e557a1,Fla Flow,Denzel Curry,0xe4cd504e,,,,,,public_credits
+VCRR,0xa7e557a1,Fla Flow,Denzel Curry,0xe4cd504e,fla_flow.awc,0xe4cd504e,182.01,,,public_credits
 VCRR,0xa7e557a1,Nokia,Drake,0xaa471171,nokia.awc,0xaa471171,241.02,,,public_credits
 VCRR,0xa7e557a1,Nonstop,Drake,0x2b1a72cd,nonstop.awc,0x2b1a72cd,236.64,,,public_credits
 VCRR,0xa7e557a1,Whatchu Know About Me,GloRilla ft. Sexyy Red,0xefbec3b1,,,,,,public_credits
@@ -835,11 +835,11 @@ VCRR,0xa7e557a1,Help Me,Real Boston Richey,0xd09e3607,help_me.awc,0xd09e3607,166
 VCRR,0xa7e557a1,Digits,Young Thug,0x75afca6f,digits.awc,0x75afca6f,168.32,,,public_credits
 VCRR,0xa7e557a1,Blow a Cheque,Zoey Dollaz,,,,,,,public_credits
 VCRR,0xa7e557a1,Dance With Me,A Boogie Wit da Hoodie ft. elkan,0x05c91788,dance_with_me.awc,0x05c91788,173.84,,,public_credits
-VCRR,0xa7e557a1,FLACKITO JODYE,A$AP Rocky ft. Tokischa,0xb726b214,,,,,,public_credits
+VCRR,0xa7e557a1,FLACKITO JODYE,A$AP Rocky ft. Tokischa,0xb726b214,flackito_jodye.awc,0xb726b214,137.50,,,public_credits
 VCRR,0xa7e557a1,I’m A Monster,ATL Jacob,0x990e189d,im_a_monster.awc,0x990e189d,129.66,,,public_credits
 VCRR,0xa7e557a1,Cyclone,Baby Bash ft. T-Pain,0x52ff9437,cyclone.awc,0x52ff9437,198.40,,,public_credits
 VCRR,0xa7e557a1,Friend Do Remix,Belly Gang Kushington ft. YKNiece,0x1c74a46a,friend_do_remix.awc,0x1c74a46a,163.38,,,public_credits
-VCRR,0xa7e557a1,Dale,Bodega Flee ft. Chucky73 & DGLO73,0x81b63439,,,,,,public_credits
+VCRR,0xa7e557a1,Dale,Bodega Flee ft. Chucky73 & DGLO73,0x81b63439,dale.awc,0x81b63439,147.52,,,public_credits
 VCRR,0xa7e557a1,Wipe Me Down (Remix),"Boosie Badazz ft. Foxx, Webbie & Lil Boosie",,,,,,,public_credits
 VCRR,0xa7e557a1,Shake Dat Ass (Twerk Song),BossMan Dlow,0x7bb5e555,,,,,,public_credits
 VCRR,0xa7e557a1,Outside,Cardi B,0xb7fdb1d5,outside.awc,0xb7fdb1d5,205.38,,,public_credits
@@ -865,11 +865,11 @@ VCRR,0xa7e557a1,No Sucker,Lil Baby & Moneybagg Yo,0xbea5a74a,no_sucker.awc,0xbea
 VCRR,0xa7e557a1,"Dum, Dumb, and Dumber","Lil Baby, Young Thug & Future",0x590ed9e9,dum_dumb_and_dumber.awc,0x590ed9e9,222.66,,,public_credits
 VCRR,0xa7e557a1,Just Wanna Rock,Lil Uzi Vert,0x623549c8,just_wanna_rock.awc,0x623549c8,111.72,,,public_credits
 VCRR,0xa7e557a1,Love Me,"Lil Wayne, Drake & Future",,,,,,,public_credits
-VCRR,0xa7e557a1,Bitcoin,Liro 100,0x2e202dbc,,,,,,public_credits
+VCRR,0xa7e557a1,Bitcoin,Liro 100,0x2e202dbc,bitcoin.awc,0x2e202dbc,101.10,,,public_credits
 VCRR,0xa7e557a1,PA QUE LO BAILES (BAILALO ROCKY),Lomiiel,0x9b4ae975,,,,,,public_credits
 VCRR,0xa7e557a1,Dreams and Nightmares,Meek Mill,,,,,,,public_credits
 VCRR,0xa7e557a1,T-Shirt,Migos,0xc2f6269a,,,,,,public_credits
-VCRR,0xa7e557a1,ROBOCOP,Moreno ITF,0x2773ea57,,,,,,public_credits
+VCRR,0xa7e557a1,ROBOCOP,Moreno ITF,0x2773ea57,robocop.awc,0x2773ea57,87.61,,,public_credits
 VCRR,0xa7e557a1,WHIM WHAMIEE,PLUTO & YKNIECE,0x5d9647aa,whim_whamiee.awc,0x5d9647aa,121.30,,,public_credits
 VCRR,0xa7e557a1,7.62 God,Pooh Shiesty,0x895f0022,7_62_god.awc,0x895f0022,151.64,,,public_credits
 VCRR,0xa7e557a1,B.M.F. (Blowin’ Money Fast),Rick Ross ft. Styles P,,,,,,,public_credits
@@ -960,45 +960,45 @@ Vice City FM,0xf7aa5da0,Working With Fire And Steel,China Crisis,0x5c7a9b02,work
 Vice City FM,0xf7aa5da0,You Might Think,The Cars,0x76bfb8d7,you_might_think.awc,0x76bfb8d7,180.10,,,public_credits
 Vice City FM,0xf7aa5da0,What’s on Your Mind,Information Society,0xb8ad95e2,whats_on_your_mind.awc,0xb8ad95e2,270.54,,,public_credits
 Vice City FM,0xf7aa5da0,All Night Long,Lionel Richie,0x6a816c78,all_night_long.awc,0x6a816c78,369.64,,,public_credits
-Worldwide FM,0xacbc6409,Aaj Shanibar,Rupa,0x38a99e52,,,,,,public_credits
+Worldwide FM,0xacbc6409,Aaj Shanibar,Rupa,0x38a99e52,aaj_shanibar.awc,0x38a99e52,473.13,,,public_credits
 Worldwide FM,0xacbc6409,Ain’t It Time,Queen Yahna,0xd50577d1,,,,,,public_credits
-Worldwide FM,0xacbc6409,Atmosphere Strut,Cloud One,0xf18a57f9,,,,,,public_credits
-Worldwide FM,0xacbc6409,Brasil da Capoeira,fejao & Samtheman,0x1fa24866,,,,,,public_credits
-Worldwide FM,0xacbc6409,Del Oro,Floating Points,0xc9b900a7,,,,,,public_credits
-Worldwide FM,0xacbc6409,Do It For You,Moses Ideka & phil,0x809aeb65,,,,,,public_credits
-Worldwide FM,0xacbc6409,Don’t Send Me Away,Garfield Fleming,0xc53056f2,,,,,,public_credits
-Worldwide FM,0xacbc6409,Don’t You Know,Jan Hammer Group,0x44533b69,,,,,,public_credits
-Worldwide FM,0xacbc6409,Fanga,Narasimha,0xd1310b07,,,,,,public_credits
-Worldwide FM,0xacbc6409,Free As The Wind,The Crusaders,0x2e5ad1d5,,,,,,public_credits
+Worldwide FM,0xacbc6409,Atmosphere Strut,Cloud One,0xf18a57f9,atmosphere_strut.awc,0xf18a57f9,553.66,,,public_credits
+Worldwide FM,0xacbc6409,Brasil da Capoeira,fejao & Samtheman,0x1fa24866,brasil_da_capoeira.awc,0x1fa24866,226.21,,,public_credits
+Worldwide FM,0xacbc6409,Del Oro,Floating Points,0xc9b900a7,del_oro.awc,0xc9b900a7,358.22,,,public_credits
+Worldwide FM,0xacbc6409,Do It For You,Moses Ideka & phil,0x809aeb65,do_it_for_you.awc,0x809aeb65,209.27,,,public_credits
+Worldwide FM,0xacbc6409,Don’t Send Me Away,Garfield Fleming,0xc53056f2,dont_send_me_away.awc,0xc53056f2,286.09,,,public_credits
+Worldwide FM,0xacbc6409,Don’t You Know,Jan Hammer Group,0x44533b69,dont_you_know.awc,0x44533b69,148.23,,,public_credits
+Worldwide FM,0xacbc6409,Fanga,Narasimha,0xd1310b07,fanga.awc,0xd1310b07,207.73,,,public_credits
+Worldwide FM,0xacbc6409,Free As The Wind,The Crusaders,0x2e5ad1d5,free_as_the_wind.awc,0x2e5ad1d5,340.61,,,public_credits
 Worldwide FM,0xacbc6409,Glad To Know You (Todd Terje Re-Edit),Chaz Jankel,0xe0491567,,,,,,public_credits
-Worldwide FM,0xacbc6409,Hold Tight,Change,0xb9bdd6f3,,,,,,public_credits
-Worldwide FM,0xacbc6409,I’m a Sucker For Your Love,Teena Marie,0xfd9a289f,,,,,,public_credits
+Worldwide FM,0xacbc6409,Hold Tight,Change,0xb9bdd6f3,hold_tight.awc,0xb9bdd6f3,259.16,,,public_credits
+Worldwide FM,0xacbc6409,I’m a Sucker For Your Love,Teena Marie,0xfd9a289f,im_a_sucker_for_your_love.awc,0xfd9a289f,349.01,,,public_credits
 Worldwide FM,0xacbc6409,"If There Are Health Food Stores, Then What Is Everything Else",Food Courts,0x81c0657a,,,,,,public_credits
-Worldwide FM,0xacbc6409,International Man,"Champion, BAKEY, Jamakabi",0x424abdb5,,,,,,public_credits
-Worldwide FM,0xacbc6409,Japan Greatly,IZCO ft. Reek0 & S.I,0xebf724aa,,,,,,public_credits
+Worldwide FM,0xacbc6409,International Man,"Champion, BAKEY, Jamakabi",0x424abdb5,international_man.awc,0x424abdb5,173.96,,,public_credits
+Worldwide FM,0xacbc6409,Japan Greatly,IZCO ft. Reek0 & S.I,0xebf724aa,japan_greatly.awc,0xebf724aa,180.28,,,public_credits
 Worldwide FM,0xacbc6409,Kamikazi,D’Angelo,0x529319a2,,,,,,public_credits
-Worldwide FM,0xacbc6409,Lion,Lil Simz & Obongjayar,0x9772ac81,,,,,,public_credits
+Worldwide FM,0xacbc6409,Lion,Lil Simz & Obongjayar,0x9772ac81,lion.awc,0x9772ac81,179.51,,,public_credits
 Worldwide FM,0xacbc6409,Love From The Sun (Louie Vega’s We Out Here Edit),Elements Of Life ft. Rahsaan Patterson & Cindy Mizelle,0xf1fcb8fc,,,,,,public_credits
-Worldwide FM,0xacbc6409,Maktoub,Alewya,0x93faa9e6,,,,,,public_credits
-Worldwide FM,0xacbc6409,McDonalds Drug Money,"Roy Ayers, Thundercat, Om’Mas Keith",0x8c72b882,,,,,,public_credits
-Worldwide FM,0xacbc6409,MILITANT DON,Mala & Magugu,0xf673daa0,,,,,,public_credits
+Worldwide FM,0xacbc6409,Maktoub,Alewya,0x93faa9e6,maktoub.awc,0x93faa9e6,144.01,,,public_credits
+Worldwide FM,0xacbc6409,McDonalds Drug Money,"Roy Ayers, Thundercat, Om’Mas Keith",0x8c72b882,mcdonalds_drug_money.awc,0x8c72b882,202.34,,,public_credits
+Worldwide FM,0xacbc6409,MILITANT DON,Mala & Magugu,0xf673daa0,militant_don.awc,0xf673daa0,152.24,,,public_credits
 Worldwide FM,0xacbc6409,Moral Tem Hora (Ray Mang Edit),Cristina Camargo,0x0b20f11d,,,,,,public_credits
-Worldwide FM,0xacbc6409,MY LOVE YOUR LOVE,ZENA,0xe1f96469,,,,,,public_credits
-Worldwide FM,0xacbc6409,NO ME BUSQUES,Omar Apollo,0x46772cc4,,,,,,public_credits
+Worldwide FM,0xacbc6409,MY LOVE YOUR LOVE,ZENA,0xe1f96469,my_love_your_love.awc,0xe1f96469,359.72,,,public_credits
+Worldwide FM,0xacbc6409,NO ME BUSQUES,Omar Apollo,0x46772cc4,no_me_busques.awc,0x46772cc4,129.22,,,public_credits
 Worldwide FM,0xacbc6409,Qué es lo que Hare para Amarte,Luis Antonio Diaz y Su Sol Banda,,,,,,,public_credits
 Worldwide FM,0xacbc6409,Rebirth of Slick (Cool Like Dat),Digable Planets,0x1991a41a,,,,,,public_credits
 Worldwide FM,0xacbc6409,REBIRTH OF SLICK (COOL LIKE DAT),Kassa Overall,0x4add32f8,,,,,,public_credits
 Worldwide FM,0xacbc6409,SAMURAI (Samba House Remix),Jazztronik,0x90e0a78a,,,,,,public_credits
-Worldwide FM,0xacbc6409,Si Phan Don Lovers Rock,Srirajah Sound System ft. Molam Inteng Keawbuala,0x7c41e1c1,,,,,,public_credits
-Worldwide FM,0xacbc6409,Skhaftin’ Saka Fonque,Atmos Blaq,0x902031c6,,,,,,public_credits
-Worldwide FM,0xacbc6409,SLoPE VIP,Facta ft. Warrior Queen & Killa P,0x32142c2e,,,,,,public_credits
-Worldwide FM,0xacbc6409,Smile,Jamiroquai,0x0847375f,,,,,,public_credits
-Worldwide FM,0xacbc6409,Star Chasers,4hero,0x49e6b5ee,,,,,,public_credits
+Worldwide FM,0xacbc6409,Si Phan Don Lovers Rock,Srirajah Sound System ft. Molam Inteng Keawbuala,0x7c41e1c1,si_phan_don_lovers_rock.awc,0x7c41e1c1,304.32,,,public_credits
+Worldwide FM,0xacbc6409,Skhaftin’ Saka Fonque,Atmos Blaq,0x902031c6,skhaftin_saka_fonque.awc,0x902031c6,376.21,,,public_credits
+Worldwide FM,0xacbc6409,SLoPE VIP,Facta ft. Warrior Queen & Killa P,0x32142c2e,slope_vip.awc,0x32142c2e,232.45,,,public_credits
+Worldwide FM,0xacbc6409,Smile,Jamiroquai,0x0847375f,smile.awc,0x0847375f,310.68,,,public_credits
+Worldwide FM,0xacbc6409,Star Chasers,4hero,0x49e6b5ee,star_chasers.awc,0x49e6b5ee,294.00,,,public_credits
 Worldwide FM,0xacbc6409,Stone Kold Krazy Luuv,Jesse Johnson & DāM-FunK,0xcdf9042f,,,,,,public_credits
-Worldwide FM,0xacbc6409,Thank You Deeply,Mystery Tiime,0xb78ce731,,,,,,public_credits
+Worldwide FM,0xacbc6409,Thank You Deeply,Mystery Tiime,0xb78ce731,thank_you_deeply.awc,0xb78ce731,215.15,,,public_credits
 Worldwide FM,0xacbc6409,The First Time Ever I Saw Your Face,Roberta Flack,0x808a89e9,,,,,,public_credits
 Worldwide FM,0xacbc6409,Think Twice (4hero Remix),Gilles Peterson’s Havana Cultura Band ft. Danay & Carina,0x4922c1d0,,,,,,public_credits
 Worldwide FM,0xacbc6409,What You Won’t Do for Love,Bobby Caldwell,0x5f568867,,,,,,public_credits
-Worldwide FM,0xacbc6409,Yoppa Ratta,DONGURIZU,0x831eeaf6,,,,,,public_credits
+Worldwide FM,0xacbc6409,Yoppa Ratta,DONGURIZU,0x831eeaf6,yoppa_ratta.awc,0x831eeaf6,234.52,,,public_credits
 Worldwide FM,0xacbc6409,Yu Done Know (Jingle),Klash & Brown,,,,,,,public_credits
 Worldwide FM,0xacbc6409,Brasil de Capoeira,Fejao ft. Samtheman,,,,,,,public_credits

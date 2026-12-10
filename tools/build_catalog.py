@@ -51,6 +51,9 @@ KNOWN_SLOTS = {
     0x29A55305: "I_GUESS_THATS_WHY_THEY_CALL_IT_THE_BLUES",
     0x3424E3B2: "OYSTER",
     0xD6A34B79: "SPORTS_CAR",
+    0x5ED5B4DE: "MIDNIGHT_SUN",
+    0x5EBEC62E: "HOLD_ON_WERE_GOING_HOME",
+    0xB70B7289: "SHINE",
 }
 AMBIGUOUS_SLOTS = {0xA613FBEA}  # 190.50 s: 1901 / BULLETPROOF / SEXY_MAGIC
 
@@ -186,7 +189,7 @@ def main() -> int:
     by_native = {}
     for rec in recordings:
         if rec.get("native_name"):
-            by_native.setdefault(rec["native_name"], rec)
+            by_native.setdefault(rec["native_name"].upper(), rec)
 
     members: dict[str, set[int]] = {
         station["name"]: set(station.get("members", [])) for station in catalog["stations"]
@@ -219,7 +222,7 @@ def main() -> int:
         entries = log_entries.get(name, [])
         credits = credits_by_station.get(name, [])
         entry_by_song = {
-            native: entry
+            native.upper(): entry
             for (station, entry), native in KNOWN_ENTRIES.items()
             if station == name
         }
@@ -231,12 +234,12 @@ def main() -> int:
             key = (norm(title), norm(artist))
             credit_hash = name_hash.get(key) or name_hash.get((norm(title), ""))
             native = native_name(title)
-            rec = by_native.get(native)
+            rec = by_native.get(native.upper())
             slot = None
             for slot_hash, native_song in KNOWN_SLOTS.items():
-                if rec and rec.get("native_name") == native_song:
+                if rec and rec.get("native_name", "").upper() == native_song.upper():
                     slot = slot_hash
-            entry = entry_by_song.get(native)
+            entry = entry_by_song.get(native.upper())
             song = {
                 "title": title,
                 "artist": artist,

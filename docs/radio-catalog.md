@@ -135,7 +135,7 @@ Pool entries (live order):
 | B.M.F. (Blowin’ Money Fast) | Rick Ross ft. Styles P |  |  |  |  |
 | Back On The Road | Icewear Vezzo | 0xceb7c8a8 | back_on_the_road.awc | 97.50 | yes |
 | Bad and Boujee | Migos & Lil Uzi Vert | 0x1ad40413 | bad_and_boujee.awc | 311.06 | yes |
-| Bitcoin | Liro 100 | 0x2e202dbc |  |  |  |
+| Bitcoin | Liro 100 | 0x2e202dbc | bitcoin.awc | 101.10 | yes |
 | Blow a Check | Zoey Dollaz | 0xb7f22a14 | blow_a_check.awc | 179.22 | yes |
 | Boss Shit | RushDee, ATL Jacob, Big Boss Vette | 0xf838745b | boss_shit.awc | 136.26 | yes |
 | Brokey | Latto | 0xbb43eaef | brokey.awc | 218.84 | yes |
@@ -143,9 +143,9 @@ Pool entries (live order):
 | CONTEST | Travis Scott & SoFaygo | 0x3ad3dd72 | contest.awc | 273.56 | yes |
 | COUNT UP | Gunna | 0x1175d91e | count_up.awc | 151.16 | yes |
 | Cyclone | Baby Bash ft. T-Pain | 0x52ff9437 | cyclone.awc | 198.40 | yes |
-| Dale | Bodega Flee ft. Chucky73 & DGLO73 | 0x81b63439 |  |  |  |
+| Dale | Bodega Flee ft. Chucky73 & DGLO73 | 0x81b63439 | dale.awc | 147.52 | yes |
 | Dance With Me | A Boogie Wit da Hoodie ft. elkan | 0x05c91788 | dance_with_me.awc | 173.84 |  |
-| FLACKITO JODYE | A$AP Rocky ft. Tokischa | 0xb726b214 |  |  |  |
+| FLACKITO JODYE | A$AP Rocky ft. Tokischa | 0xb726b214 | flackito_jodye.awc | 137.50 | yes |
 | Friend Do Remix | Belly Gang Kushington ft. YKNiece | 0x1c74a46a | friend_do_remix.awc | 163.38 | yes |
 | GASS | Nemzzz ft. Travis Scott | 0xb53e1e98 | gass.awc | 120.71 |  |
 | Go Go Go | BunnaB | 0xf7612a79 | go_go_go.awc | 142.64 | yes |
@@ -161,7 +161,7 @@ Pool entries (live order):
 | Outside | Cardi B | 0xb7fdb1d5 | outside.awc | 205.38 | yes |
 | PA QUE LO BAILES (BAILALO ROCKY) | Lomiiel | 0x9b4ae975 |  |  |  |
 | Rake It Up | Yo Gotti, Nicki Minaj | 0x782c9d11 | rake_it_up.awc | 263.66 | yes |
-| ROBOCOP | Moreno ITF | 0x2773ea57 |  |  |  |
+| ROBOCOP | Moreno ITF | 0x2773ea57 | robocop.awc | 87.61 | yes |
 | Shake Dat Ass (Twerk Song) | BossMan Dlow | 0x7bb5e555 |  |  |  |
 | She Make It Clap (Remix) | Soulja Boy & French Montana | 0xf880eea2 |  |  |  |
 | Skrilla | Kodak Black | 0x9601cae6 | skrilla.awc | 203.16 | yes |
@@ -327,7 +327,7 @@ Pool entries (live order):
 | I’m a Thug | Trick Daddy | 0xb105b82c | im_a_thug.awc | 242.60 | yes |
 | It’s Goin’ Down | Yung Joc, Nitti | 0xb2c2310a | its_goin_down.awc | 230.68 | yes |
 | Knuck If You Buck | Crime Mob ft. Lil Scrappy | 0x56fa6b4a |  |  |  |
-| Lemonade | Gucci Mane | 0xed56e8b8 |  |  |  |
+| Lemonade | Gucci Mane | 0xed56e8b8 | lemonade.awc | 247.02 | yes |
 | Like A Pimp | David Banner, Lil’ Flip | 0xfd02e302 |  |  |  |
 | No Lie | 2 Chainz, Drake | 0x2560e7f8 | no_lie.awc | 238.04 | yes |
 | Player’s Ball | Outkast | 0x3730fb6f | players_ball.awc | 258.16 | yes |
@@ -447,14 +447,14 @@ Pool entries (live order):
 | Friends | Justin Bieber, BloodPop® | 0xdde5b9c3 | friends.awc | 184.90 | yes |
 | Gabriela | KATSEYE | 0x3217ebde | gabriela.awc | 192.76 | yes |
 | Girls | TSHA, Rose Gray | 0x5eddd4f0 | girls.awc | 204.14 | yes |
-| Give Me All Your Luvin’ | Madonna, Nicki Minaj, M.I.A. | 0xede1fbed |  |  |  |
+| Give Me All Your Luvin’ | Madonna, Nicki Minaj, M.I.A. | 0xede1fbed | give_me_all_your_luvin.awc | 200.94 | yes |
 | Go Easy | Dua Lipa | 0x40c1bde3 | go_easy.awc | 191.12 | yes |
 | good 4 u | Olivia Rodrigo | 0x4fa36bb9 | good_4_u.awc | 169.64 | yes |
 | Good Ones | Charli xcx | 0xe49913b4 | good_ones.awc | 132.20 | yes |
 | Got Your Money | Ol’ Dirty Bastard, Kelis | 0x0e510966 | got_your_money.awc | 225.04 | yes |
 | Green Light | Lorde | 0xf3973a5f | green_light.awc | 232.46 | yes |
 | HEAT | Tove Lo, SG Lewis | 0xdeeb7478 | heat.awc | 194.52 | yes |
-| Hold On, We’re Going Home | Drake, Majid Jordan | 0x116a7a24 |  |  |  |
+| Hold On, We’re Going Home | Drake, Majid Jordan | 0x116a7a24 | hold_on_were_going_home.awc | 203.64 | yes |
 | HOT TO GO! | Chappell Roan | 0x1332d9bc | hot_to_go.awc | 180.78 | yes |
 | Houdini | Dua Lipa | 0xe1879d47 | houdini.awc | 182.52 | yes |
 | Inner Smile | Texas | 0xd553551d | inner_smile.awc | 214.88 | yes |
@@ -463,12 +463,12 @@ Pool entries (live order):
 | Lazy | X-Press 2, David Byrne | 0xb3ce75b6 | lazy.awc | 235.06 | yes |
 | Lean On | Major Lazer, DJ Snake, MØ | 0xe0b80b25 | lean_on.awc | 167.94 | yes |
 | Lemon | U2 | 0x7c776303 | lemon.awc | 262.48 | yes |
-| Lost | Frank Ocean | 0xf0509b0f |  |  |  |
+| Lost | Frank Ocean | 0xf0509b0f | lost.awc | 212.88 | yes |
 | Love Sex Magic | Ciara, Justin Timberlake | 0x08828879 | love_sex_magic.awc | 217.36 | yes |
 | LUNCH | Billie Eilish | 0x0b5291e7 | lunch.awc | 174.40 | yes |
 | Midnight Sun (Girls Trip) | Zara Larsson, PinkPantheress | 0xeb08a29a |  |  |  |
-| Mine O’ Mine | Aluna, Jayda G | 0xe751646b |  |  |  |
-| Motivation | Kelly Rowland, Lil Wayne | 0x6c6c596d |  |  |  |
+| Mine O’ Mine | Aluna, Jayda G | 0xe751646b | mine_o_mine.awc | 183.24 | yes |
+| Motivation | Kelly Rowland, Lil Wayne | 0x6c6c596d | motivation.awc | 226.76 | yes |
 | Move Your Body | Xpansions | 0x065d2192 | move_your_body.awc | 214.60 | yes |
 | Mr. Cool | Kenya Grace | 0x4ef86d8a | mr_cool.awc | 216.26 | yes |
 | No Rain, No Flowers | The Black Keys | 0x41b56b0b | no_rain_no_flowers.awc | 183.20 | yes |
@@ -504,7 +504,7 @@ Pool entries (live order):
 | Havana | Camila Cabello |  |  |  |  |
 | Sexy Magic | CA7RIEL | 0xcef34764 | sexy_magic.awc | 190.12 | yes |
 | Feels | Calvin Harris ft. Pharrell, Katy Perry & Big Sean | 0x4f95f88f | feels.awc | 200.70 | yes |
-| Hold On, We’re Going Home | Drake | 0x116a7a24 |  |  |  |
+| Hold On, We’re Going Home | Drake | 0x116a7a24 | hold_on_were_going_home.awc | 203.64 | yes |
 | Dare | Gorillaz | 0xad3a0484 | dare.awc | 244.12 | yes |
 | Move Your Body | Inner Expansions | 0x065d2192 | move_your_body.awc | 214.60 | yes |
 | Rhythm of Love | Italove | 0x2d6069e0 | rhythm_of_love.awc | 276.44 |  |
@@ -525,10 +525,15 @@ Observed plays:
 
 | Slot hash | Duration | Best candidates |
 |---|---:|---|
-| 0x3424e3b2 | 173.56 | OYSTER, SPACE_INVADERS (foreign), DANCE_WITH_ME (foreign), international_man (foreign) |
-| 0xa613fbea | 190.50 | THIS_RHYTHM (foreign), 1901, GOT_DAT (foreign), CHERRY_PIE (foreign) |
-| 0x9915c635 | 22.97 | (non-song) (foreign), (non-song), (non-song) (foreign), (non-song) (foreign) |
-| 0xd6a34b79 | 163.50 | SPORTS_CAR, FRIEND_DO_REMIX (foreign), (non-song) (foreign), (non-song) (foreign) |
+| 0x5ed5b4de | 168.45 | MIDNIGHT_SUN, DIGITS (foreign), I_SAW_THE_LIGHT (foreign), skylarking (foreign) |
+| 0x93af197c | 182.01 | fla_flow (foreign), NO_SUCKER (foreign), SPINNING_AROUND, LAWYERS_GUNS_AND_MONEY (foreign) |
+| 0xd153253b | 37.18 | (non-song), (non-song) (foreign), (non-song) (foreign), (non-song) (foreign) |
+| 0xc1f0d3aa | 41.14 | (non-song) (foreign), (non-song) (foreign), (non-song), (non-song) |
+| 0x8d4a78d1 | 37.31 | (non-song) (foreign), (non-song), (non-song), (non-song) (foreign) |
+| 0x0cc3462e | 10.91 | (non-song) (foreign), (non-song) (foreign), (non-song) (foreign), (non-song) (foreign) |
+| 0xcc5ef86f | 9.50 | (non-song) (foreign), (non-song) (foreign), (non-song) (foreign), (non-song) |
+| 0x5ebec62e | 203.59 | (non-song) (foreign), hold_on_were_going_home, STEP_IN_THE_ARENA (foreign), BRUJERIA (foreign) |
+| 0xb70b7289 | 192.08 | SHINE, ONE_OF_THEM_ONES (foreign), ROCK_N_ROLL_FANTASY (foreign), (non-song) (foreign) |
 
 </details>
 
@@ -565,7 +570,7 @@ Pool entries (live order):
 | That’s All Right | Jimmy Rogers | 0x554db4cf | thats_all_right.awc | 166.02 | yes |
 | Trouble In Mind | Ella Fitzgerald | 0x76e769cc | trouble_in_mind.awc | 212.26 | yes |
 | Yonder Wall | Freddie King | 0x5cfe19f2 | yonder_wall.awc | 198.54 | yes |
-| Me and My Chauffeur | Memphis Minnie |  |  |  |  |
+| Me and My Chauffeur | Memphis Minnie |  | me_and_my_chaffeur.awc | 170.20 | yes |
 | That’s All Right | Jimmie Rogers | 0x554db4cf | thats_all_right.awc | 166.02 | yes |
 | Didn’t It Rain | Sister Rosetta Tharpe | 0x52d84f21 | didnt_it_rain.awc | 154.46 | yes |
 | That’s All Right | Jimmie Rodgers | 0x554db4cf | thats_all_right.awc | 166.02 | yes |
@@ -584,7 +589,7 @@ Pool entries (live order):
 |---|---|---:|---|---:|---|
 | After the Love Has Gone | Earth, Wind and Fire | 0x7003e8c8 |  |  |  |
 | Baby | Brandy | 0xbdd10c05 | baby.awc | 193.60 |  |
-| Bad Girl | Usher | 0xa7ae704a |  |  |  |
+| Bad Girl | Usher | 0xa7ae704a | bad_girl.awc | 260.42 | yes |
 | Birthday Sex | Jeremih | 0x49765ce6 | birthday_sex.awc | 218.08 | yes |
 | Buy U a Drank (Shawty Snappin’) | T-Pain, Yung Joc | 0xf9fd833e |  |  |  |
 | Can’t You See | Total, The Notorious B.I.G. | 0x7742e981 | cant_you_see.awc | 226.86 | yes |
@@ -592,7 +597,7 @@ Pool entries (live order):
 | Creep | TLC | 0xb2986c81 | creep.awc | 228.66 | yes |
 | Dance With Me | 112 | 0x05c91788 | dance_with_me.awc | 173.84 | yes |
 | Feels Good | Tony! Toni! Toné! | 0x748ce630 | feels_good.awc | 230.86 | yes |
-| Feenin’ | Jodeci | 0x9ab50390 |  |  |  |
+| Feenin’ | Jodeci | 0x9ab50390 | feenin.awc | 311.50 | yes |
 | Freak Me | Silk | 0x5f32f407 |  |  |  |
 | Get It On Tonite | Montell Jordan | 0x3450a88b | get_it_on_tonite.awc | 243.76 | yes |
 | Get Your Number | Mariah Carey, Jermaine Dupri | 0x1df830be |  |  |  |
@@ -731,7 +736,7 @@ Pool entries (live order):
 | Wild Dog | Stanley Clarke, George Duke | 0x78f49c43 | wild_dog.awc | 210.26 | yes |
 | Águia não come mosca | Azymuth | 0x41dcf97c |  |  |  |
 | Night Crawlers | Bob James |  |  |  |  |
-| Thank You Deeply | Mystery Time | 0xb78ce731 |  |  |  |
+| Thank You Deeply | Mystery Time | 0xb78ce731 | thank_you_deeply.awc | 215.15 |  |
 
 </details>
 
@@ -797,21 +802,21 @@ Pool entries (live order):
 
 | Title | Artist | Credit hash | AWC | Duration | Native |
 |---|---|---:|---|---:|---|
-| Big Ship | Freddie McGregor | 0x936efb08 |  |  |  |
-| Black Panta | Lee Perry & The Upsetters | 0x38af3ce5 |  |  |  |
-| Caught You in a Lie | Louisa Mark | 0xc65a3bfe |  |  |  |
-| Dub Inspector | Adrian Sherwood | 0xaf1def1e |  |  |  |
-| Everything I Own | Ken Boothe | 0x3d4adef4 |  |  |  |
-| Frontline Dub | Creation Rebel | 0xbd27110f |  |  |  |
-| Hurt So Good | Susan Cadogan | 0xb8c4ea15 |  |  |  |
-| I Am in Love | Jennifer Lara | 0x009e0c2f |  |  |  |
-| I’m So Sorry | Carroll Thompson | 0x4bd33601 |  |  |  |
-| Jah Jah Dub The Conqueror | The Aggrovators, Linval Thompson, Bunny Lee & Prince Fatty | 0x05cf6827 |  |  |  |
-| Mr. Cop | Gregory Isaacs | 0xffcf69de |  |  |  |
-| Ragnampaiza Version | The Revolutionaries | 0x51ea83e5 |  |  |  |
+| Big Ship | Freddie McGregor | 0x936efb08 | big_ship.awc | 185.43 | yes |
+| Black Panta | Lee Perry & The Upsetters | 0x38af3ce5 | black_panta.awc | 247.53 | yes |
+| Caught You in a Lie | Louisa Mark | 0xc65a3bfe | caught_you_in_a_lie.awc | 256.00 | yes |
+| Dub Inspector | Adrian Sherwood | 0xaf1def1e | dub_inspector.awc | 210.51 | yes |
+| Everything I Own | Ken Boothe | 0x3d4adef4 | everything_i_own.awc | 224.01 | yes |
+| Frontline Dub | Creation Rebel | 0xbd27110f | frontline_dub.awc | 185.53 | yes |
+| Hurt So Good | Susan Cadogan | 0xb8c4ea15 | hurt_so_good.awc | 180.27 | yes |
+| I Am in Love | Jennifer Lara | 0x009e0c2f | i_am_in_love.awc | 315.63 | yes |
+| I’m So Sorry | Carroll Thompson | 0x4bd33601 | im_so_sorry.awc | 260.18 | yes |
+| Jah Jah Dub The Conqueror | The Aggrovators, Linval Thompson, Bunny Lee & Prince Fatty | 0x05cf6827 | jah_jah_dub_the_conqueror.awc | 210.13 | yes |
+| Mr. Cop | Gregory Isaacs | 0xffcf69de | mr_cop.awc | 224.66 | yes |
+| Ragnampaiza Version | The Revolutionaries | 0x51ea83e5 | ragnampaiza_version.awc | 171.77 | yes |
 | Ras Menilik Congo – Harp | Augustus Pablo | 0xe10cd333 |  |  |  |
-| Silly Games | Janet Kay | 0x558b5279 |  |  |  |
-| Skylarking | Horace Andy | 0xe226d144 |  |  |  |
+| Silly Games | Janet Kay | 0x558b5279 | silly_games.awc | 226.51 | yes |
+| Skylarking | Horace Andy | 0xe226d144 | skylarking.awc | 168.69 | yes |
 | Under Me Sleng Teng Version | King Jammy | 0x5533ba04 |  |  |  |
 
 </details>
@@ -931,7 +936,7 @@ Pool entries (live order):
 | Countess Bathory | Venom | 0xf4e9db6c | countess_bathory.awc | 221.60 | yes |
 | Freewheel Burning | Judas Priest | 0x36d66ade | freewheel_burning.awc | 262.30 | yes |
 | Hammerhead | Flotsam & Jetsam | 0x78c2eab7 | hammerhead.awc | 349.56 | yes |
-| I | Black Sabbath | 0x5dc63b6f |  |  |  |
+| I | Black Sabbath | 0x5dc63b6f | i.awc | 291.29 | yes |
 | I Am the Law | Anthrax | 0x9a83cf15 | i_am_the_law.awc | 353.30 | yes |
 | I’m Broken | Pantera | 0x60ab6e57 | im_broken.awc | 241.42 | yes |
 | Master of Puppets | Metallica | 0x44d2bbe4 | master_of_puppets.awc | 503.36 | yes |
@@ -948,7 +953,7 @@ Pool entries (live order):
 | Territory | Sepultura | 0xeab7ba00 | territory.awc | 287.68 | yes |
 | The Trooper | Iron Maiden | 0x5e559a1d | the_trooper.awc | 251.22 | yes |
 | We Rock | Dio | 0x7f5c0174 | we_rock.awc | 252.00 | yes |
-| In the End | Linkin Park | 0x5bf08bb7 |  |  |  |
+| In the End | Linkin Park | 0x5bf08bb7 | in_the_end.awc | 200.57 |  |
 | Battery | Metallica |  |  |  |  |
 
 </details>
@@ -959,26 +964,26 @@ Pool entries (live order):
 |---|---|---:|---|---:|---|
 | 300 Blackout | Kodak Black | 0x4e7332c3 |  |  |  |
 | 6:45 | Naïka | 0x76a1da69 |  |  |  |
-| Are You Ready | Carimi | 0xc50eb9d9 |  |  |  |
-| Child Support | Zenglen | 0x396d6e76 |  |  |  |
-| Chokola | Alan Cavé | 0xc510ff44 |  |  |  |
-| Flanm | Emeline Michel | 0x5d3c56ee |  |  |  |
-| Fresh From Head To Toe | Billy Blue | 0x256eb850 |  |  |  |
-| Guantanamera | Wyclef Jean ft. Ms. Lauryn Hill, Celia Cruz & Jeni Fujita | 0x7165998e |  |  |  |
-| Haiti | John Wicks ft. Kodak Black | 0x4835dd77 |  |  |  |
-| Haitian Scarface | Kodak Black | 0x0925b51e |  |  |  |
-| Imma Zoe | Black Dada | 0x5f025dce |  |  |  |
-| Jessica | Michaël Brun w/ J Balvin, SAINt JHN, Charly Black & J Perry | 0xce696363 |  |  |  |
-| Kanpe devan’m | 5Lan featuring TonyMix | 0x94c0dae8 |  |  |  |
-| Koul Non | King Posse | 0x0fcbcf3e |  |  |  |
-| La Familia | Djakout | 0x67255f74 |  |  |  |
+| Are You Ready | Carimi | 0xc50eb9d9 | are_you_ready.awc | 320.87 | yes |
+| Child Support | Zenglen | 0x396d6e76 | child_support.awc | 289.06 | yes |
+| Chokola | Alan Cavé | 0xc510ff44 | chokola.awc | 323.49 | yes |
+| Flanm | Emeline Michel | 0x5d3c56ee | flanm.awc | 286.52 | yes |
+| Fresh From Head To Toe | Billy Blue | 0x256eb850 | fresh_from_head_to_toe.awc | 211.32 | yes |
+| Guantanamera | Wyclef Jean ft. Ms. Lauryn Hill, Celia Cruz & Jeni Fujita | 0x7165998e | guantanamera.awc | 265.06 | yes |
+| Haiti | John Wicks ft. Kodak Black | 0x4835dd77 | haiti.awc | 213.91 | yes |
+| Haitian Scarface | Kodak Black | 0x0925b51e | haitian_scarface.awc | 133.69 | yes |
+| Imma Zoe | Black Dada | 0x5f025dce | imma_zoe.awc | 234.60 | yes |
+| Jessica | Michaël Brun w/ J Balvin, SAINt JHN, Charly Black & J Perry | 0xce696363 | jessica.awc | 177.99 | yes |
+| Kanpe devan’m | 5Lan featuring TonyMix | 0x94c0dae8 | kanpe_devanm.awc | 299.45 | yes |
+| Koul Non | King Posse | 0x0fcbcf3e | koul_non.awc | 479.18 | yes |
+| La Familia | Djakout | 0x67255f74 | la_familia.awc | 416.75 | yes |
 | Magic Gouyad #6 | R Dydy | 0x3943e5de |  |  |  |
 | Ou Pa Ka Fè Sa | DJ Platinum D | 0x71cd3165 |  |  |  |
-| Ou Paka Gangster | Barikad Crew | 0x03a734c7 |  |  |  |
-| Tranble | Roody Roodboy | 0x97f0bbdf |  |  |  |
-| Tu Me Touches | T-Vice | 0x8a28a975 |  |  |  |
+| Ou Paka Gangster | Barikad Crew | 0x03a734c7 | ou_paka_gangster.awc | 253.72 | yes |
+| Tranble | Roody Roodboy | 0x97f0bbdf | tranble.awc | 229.87 | yes |
+| Tu Me Touches | T-Vice | 0x8a28a975 | tu_me_touches.awc | 436.64 | yes |
 | Tèt Kale Bobis | Kodak Black & Michaël Brun | 0xe1c851e5 |  |  |  |
-| Ville | Top Adlerman | 0x8f8e2414 |  |  |  |
+| Ville | Top Adlerman | 0x8f8e2414 | ville.awc | 276.53 | yes |
 
 </details>
 
@@ -1050,7 +1055,7 @@ Pool entries (live order):
 | Comin’ Under Fire | Def Leppard | 0x5f5bcfe0 | comin_under_fire.awc | 249.16 | yes |
 | Dogs on the Run | Tom Petty | 0x6a482958 | dogs_on_the_run.awc | 204.60 | yes |
 | Dr. Feelgood | Mötley Crüe | 0xc2139bf1 | dr_feelgood.awc | 270.22 | yes |
-| Driven To Tears | The Police | 0x0f40056d |  |  |  |
+| Driven To Tears | The Police | 0x0f40056d | driven_to_tears.awc | 197.86 | yes |
 | Emotional Rescue | The Rolling Stones | 0xf207d567 | emotional_rescue.awc | 306.26 | yes |
 | Everybody Wants You | Billy Squier | 0x584c76d4 | everybody_wants_you.awc | 208.82 | yes |
 | Find Your Way Back | Jefferson Starship | 0xe01f8735 | find_your_way_back.awc | 237.30 | yes |
@@ -1087,7 +1092,7 @@ Pool entries (live order):
 | Right Down the Line | Gerry Rafferty | 0x533f582d | right_down_the_line.awc | 254.20 | yes |
 | Rock The Casbah | The Clash | 0x425e5836 | rock_the_casbah.awc | 210.16 | yes |
 | Rock ‘N’ Roll Fantasy | Bad Company | 0x62901899 | rock_n_roll_fantasy.awc | 192.20 | yes |
-| Rockin’ Into The Night | 38 Special | 0x62979abb |  |  |  |
+| Rockin’ Into The Night | 38 Special | 0x62979abb | rockin_into_the_night.awc | 216.61 | yes |
 | Roller | April Wine | 0x21d730b8 | roller.awc | 257.04 | yes |
 | Rooms on Fire | Stevie Nicks | 0x181c2e17 | rooms_on_fire.awc | 262.82 | yes |
 | Runaway | Bon Jovi | 0xbec812df | runaway.awc | 223.46 | yes |
@@ -1132,11 +1137,11 @@ Pool entries (live order):
 | Cookin | 21 Savage | 0x3b742fdb | cookin.awc | 111.38 | yes |
 | Don Da Da | Young Nudy | 0x86d8b9cb | don_da_da.awc | 198.50 | yes |
 | Don’t Chart | Cardi B | 0xda818966 | dont_chart.awc | 161.46 | yes |
-| FLA Flow | Denzel Curry ft. 454 | 0xe4cd504e |  |  |  |
+| FLA Flow | Denzel Curry ft. 454 | 0xe4cd504e | fla_flow.awc | 182.01 | yes |
 | GMA | JT | 0x1fc826ad |  |  |  |
 | Got Dat | Pooh Shiesty | 0x70c0e60a | got_dat.awc | 190.58 | yes |
 | I Just Came To Pop It | Offset | 0x8cfe3e2c | i_just_came_to_pop_it.awc | 129.44 | yes |
-| IKYFL | Tee Grizzley | 0x9e3f0d7c |  |  |  |
+| IKYFL | Tee Grizzley | 0x9e3f0d7c | ikyfl.awc | 139.69 | yes |
 | Left Wrist | BossMan Dlow | 0x0a823801 | left_wrist.awc | 101.18 | yes |
 | Let’s Rock | Kodak Black & Don Toliver | 0x9e9e446e | lets_rock.awc | 149.30 | yes |
 | Players | Coi Leray | 0x2341b224 | players.awc | 138.66 | yes |
@@ -1152,7 +1157,7 @@ Pool entries (live order):
 | Soak City | 310babii, Blueface & Tyga | 0x046877ee | soak_city.awc | 239.30 | yes |
 | Mr Pot Scraper | Bossman Dlow | 0x79a458d8 | mr_pot_scraper.awc | 127.30 | yes |
 | Go Go Go | BunnaB | 0xf7612a79 | go_go_go.awc | 142.64 | yes |
-| Fla Flow | Denzel Curry | 0xe4cd504e |  |  |  |
+| Fla Flow | Denzel Curry | 0xe4cd504e | fla_flow.awc | 182.01 | yes |
 | Nokia | Drake | 0xaa471171 | nokia.awc | 241.02 | yes |
 | Nonstop | Drake | 0x2b1a72cd | nonstop.awc | 236.64 | yes |
 | Whatchu Know About Me | GloRilla ft. Sexyy Red | 0xefbec3b1 |  |  |  |
@@ -1168,11 +1173,11 @@ Pool entries (live order):
 | Digits | Young Thug | 0x75afca6f | digits.awc | 168.32 | yes |
 | Blow a Cheque | Zoey Dollaz |  |  |  |  |
 | Dance With Me | A Boogie Wit da Hoodie ft. elkan | 0x05c91788 | dance_with_me.awc | 173.84 |  |
-| FLACKITO JODYE | A$AP Rocky ft. Tokischa | 0xb726b214 |  |  |  |
+| FLACKITO JODYE | A$AP Rocky ft. Tokischa | 0xb726b214 | flackito_jodye.awc | 137.50 |  |
 | I’m A Monster | ATL Jacob | 0x990e189d | im_a_monster.awc | 129.66 | yes |
 | Cyclone | Baby Bash ft. T-Pain | 0x52ff9437 | cyclone.awc | 198.40 |  |
 | Friend Do Remix | Belly Gang Kushington ft. YKNiece | 0x1c74a46a | friend_do_remix.awc | 163.38 | yes |
-| Dale | Bodega Flee ft. Chucky73 & DGLO73 | 0x81b63439 |  |  |  |
+| Dale | Bodega Flee ft. Chucky73 & DGLO73 | 0x81b63439 | dale.awc | 147.52 |  |
 | Wipe Me Down (Remix) | Boosie Badazz ft. Foxx, Webbie & Lil Boosie |  |  |  |  |
 | Shake Dat Ass (Twerk Song) | BossMan Dlow | 0x7bb5e555 |  |  |  |
 | Outside | Cardi B | 0xb7fdb1d5 | outside.awc | 205.38 | yes |
@@ -1198,11 +1203,11 @@ Pool entries (live order):
 | Dum, Dumb, and Dumber | Lil Baby, Young Thug & Future | 0x590ed9e9 | dum_dumb_and_dumber.awc | 222.66 | yes |
 | Just Wanna Rock | Lil Uzi Vert | 0x623549c8 | just_wanna_rock.awc | 111.72 | yes |
 | Love Me | Lil Wayne, Drake & Future |  |  |  |  |
-| Bitcoin | Liro 100 | 0x2e202dbc |  |  |  |
+| Bitcoin | Liro 100 | 0x2e202dbc | bitcoin.awc | 101.10 |  |
 | PA QUE LO BAILES (BAILALO ROCKY) | Lomiiel | 0x9b4ae975 |  |  |  |
 | Dreams and Nightmares | Meek Mill |  |  |  |  |
 | T-Shirt | Migos | 0xc2f6269a |  |  |  |
-| ROBOCOP | Moreno ITF | 0x2773ea57 |  |  |  |
+| ROBOCOP | Moreno ITF | 0x2773ea57 | robocop.awc | 87.61 |  |
 | WHIM WHAMIEE | PLUTO & YKNIECE | 0x5d9647aa | whim_whamiee.awc | 121.30 | yes |
 | 7.62 God | Pooh Shiesty | 0x895f0022 | 7_62_god.awc | 151.64 | yes |
 | B.M.F. (Blowin’ Money Fast) | Rick Ross ft. Styles P |  |  |  |  |
@@ -1329,46 +1334,46 @@ Pool entries (live order):
 
 | Title | Artist | Credit hash | AWC | Duration | Native |
 |---|---|---:|---|---:|---|
-| Aaj Shanibar | Rupa | 0x38a99e52 |  |  |  |
+| Aaj Shanibar | Rupa | 0x38a99e52 | aaj_shanibar.awc | 473.13 | yes |
 | Ain’t It Time | Queen Yahna | 0xd50577d1 |  |  |  |
-| Atmosphere Strut | Cloud One | 0xf18a57f9 |  |  |  |
-| Brasil da Capoeira | fejao & Samtheman | 0x1fa24866 |  |  |  |
-| Del Oro | Floating Points | 0xc9b900a7 |  |  |  |
-| Do It For You | Moses Ideka & phil | 0x809aeb65 |  |  |  |
-| Don’t Send Me Away | Garfield Fleming | 0xc53056f2 |  |  |  |
-| Don’t You Know | Jan Hammer Group | 0x44533b69 |  |  |  |
-| Fanga | Narasimha | 0xd1310b07 |  |  |  |
-| Free As The Wind | The Crusaders | 0x2e5ad1d5 |  |  |  |
+| Atmosphere Strut | Cloud One | 0xf18a57f9 | atmosphere_strut.awc | 553.66 | yes |
+| Brasil da Capoeira | fejao & Samtheman | 0x1fa24866 | brasil_da_capoeira.awc | 226.21 | yes |
+| Del Oro | Floating Points | 0xc9b900a7 | del_oro.awc | 358.22 | yes |
+| Do It For You | Moses Ideka & phil | 0x809aeb65 | do_it_for_you.awc | 209.27 | yes |
+| Don’t Send Me Away | Garfield Fleming | 0xc53056f2 | dont_send_me_away.awc | 286.09 | yes |
+| Don’t You Know | Jan Hammer Group | 0x44533b69 | dont_you_know.awc | 148.23 | yes |
+| Fanga | Narasimha | 0xd1310b07 | fanga.awc | 207.73 | yes |
+| Free As The Wind | The Crusaders | 0x2e5ad1d5 | free_as_the_wind.awc | 340.61 | yes |
 | Glad To Know You (Todd Terje Re-Edit) | Chaz Jankel | 0xe0491567 |  |  |  |
-| Hold Tight | Change | 0xb9bdd6f3 |  |  |  |
-| I’m a Sucker For Your Love | Teena Marie | 0xfd9a289f |  |  |  |
+| Hold Tight | Change | 0xb9bdd6f3 | hold_tight.awc | 259.16 | yes |
+| I’m a Sucker For Your Love | Teena Marie | 0xfd9a289f | im_a_sucker_for_your_love.awc | 349.01 | yes |
 | If There Are Health Food Stores, Then What Is Everything Else | Food Courts | 0x81c0657a |  |  |  |
-| International Man | Champion, BAKEY, Jamakabi | 0x424abdb5 |  |  |  |
-| Japan Greatly | IZCO ft. Reek0 & S.I | 0xebf724aa |  |  |  |
+| International Man | Champion, BAKEY, Jamakabi | 0x424abdb5 | international_man.awc | 173.96 | yes |
+| Japan Greatly | IZCO ft. Reek0 & S.I | 0xebf724aa | japan_greatly.awc | 180.28 | yes |
 | Kamikazi | D’Angelo | 0x529319a2 |  |  |  |
-| Lion | Lil Simz & Obongjayar | 0x9772ac81 |  |  |  |
+| Lion | Lil Simz & Obongjayar | 0x9772ac81 | lion.awc | 179.51 | yes |
 | Love From The Sun (Louie Vega’s We Out Here Edit) | Elements Of Life ft. Rahsaan Patterson & Cindy Mizelle | 0xf1fcb8fc |  |  |  |
-| Maktoub | Alewya | 0x93faa9e6 |  |  |  |
-| McDonalds Drug Money | Roy Ayers, Thundercat, Om’Mas Keith | 0x8c72b882 |  |  |  |
-| MILITANT DON | Mala & Magugu | 0xf673daa0 |  |  |  |
+| Maktoub | Alewya | 0x93faa9e6 | maktoub.awc | 144.01 | yes |
+| McDonalds Drug Money | Roy Ayers, Thundercat, Om’Mas Keith | 0x8c72b882 | mcdonalds_drug_money.awc | 202.34 | yes |
+| MILITANT DON | Mala & Magugu | 0xf673daa0 | militant_don.awc | 152.24 | yes |
 | Moral Tem Hora (Ray Mang Edit) | Cristina Camargo | 0x0b20f11d |  |  |  |
-| MY LOVE YOUR LOVE | ZENA | 0xe1f96469 |  |  |  |
-| NO ME BUSQUES | Omar Apollo | 0x46772cc4 |  |  |  |
+| MY LOVE YOUR LOVE | ZENA | 0xe1f96469 | my_love_your_love.awc | 359.72 | yes |
+| NO ME BUSQUES | Omar Apollo | 0x46772cc4 | no_me_busques.awc | 129.22 | yes |
 | Qué es lo que Hare para Amarte | Luis Antonio Diaz y Su Sol Banda |  |  |  |  |
 | Rebirth of Slick (Cool Like Dat) | Digable Planets | 0x1991a41a |  |  |  |
 | REBIRTH OF SLICK (COOL LIKE DAT) | Kassa Overall | 0x4add32f8 |  |  |  |
 | SAMURAI (Samba House Remix) | Jazztronik | 0x90e0a78a |  |  |  |
-| Si Phan Don Lovers Rock | Srirajah Sound System ft. Molam Inteng Keawbuala | 0x7c41e1c1 |  |  |  |
-| Skhaftin’ Saka Fonque | Atmos Blaq | 0x902031c6 |  |  |  |
-| SLoPE VIP | Facta ft. Warrior Queen & Killa P | 0x32142c2e |  |  |  |
-| Smile | Jamiroquai | 0x0847375f |  |  |  |
-| Star Chasers | 4hero | 0x49e6b5ee |  |  |  |
+| Si Phan Don Lovers Rock | Srirajah Sound System ft. Molam Inteng Keawbuala | 0x7c41e1c1 | si_phan_don_lovers_rock.awc | 304.32 | yes |
+| Skhaftin’ Saka Fonque | Atmos Blaq | 0x902031c6 | skhaftin_saka_fonque.awc | 376.21 | yes |
+| SLoPE VIP | Facta ft. Warrior Queen & Killa P | 0x32142c2e | slope_vip.awc | 232.45 | yes |
+| Smile | Jamiroquai | 0x0847375f | smile.awc | 310.68 | yes |
+| Star Chasers | 4hero | 0x49e6b5ee | star_chasers.awc | 294.00 | yes |
 | Stone Kold Krazy Luuv | Jesse Johnson & DāM-FunK | 0xcdf9042f |  |  |  |
-| Thank You Deeply | Mystery Tiime | 0xb78ce731 |  |  |  |
+| Thank You Deeply | Mystery Tiime | 0xb78ce731 | thank_you_deeply.awc | 215.15 | yes |
 | The First Time Ever I Saw Your Face | Roberta Flack | 0x808a89e9 |  |  |  |
 | Think Twice (4hero Remix) | Gilles Peterson’s Havana Cultura Band ft. Danay & Carina | 0x4922c1d0 |  |  |  |
 | What You Won’t Do for Love | Bobby Caldwell | 0x5f568867 |  |  |  |
-| Yoppa Ratta | DONGURIZU | 0x831eeaf6 |  |  |  |
+| Yoppa Ratta | DONGURIZU | 0x831eeaf6 | yoppa_ratta.awc | 234.52 | yes |
 | Yu Done Know (Jingle) | Klash & Brown |  |  |  |  |
 | Brasil de Capoeira | Fejao ft. Samtheman |  |  |  |  |
 

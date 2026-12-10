@@ -97,7 +97,18 @@ Two candidates, decide with evidence:
 - [ ] Add a converter/validator for user audio (duration, loudness, codec, loop points).
 - [ ] Document uninstall and version checks (PE timestamp/image size).
 
-## M5 — Loudness normalization (after custom audio works)
+## M5 — Native music reactions (open)
+
+In-vehicle additive head-nod observed while a music program played on Flash FM. It is native and
+independent of the pool append.
+
+- [ ] Determine the trigger: music program vs ad/DJ, station mood, or per-track energy/tempo.
+- [ ] Check the strings `Dancing Tunables`, `INTERACTIVE_MUSIC%d`, `MUSIC_SESSION_%02d` and the
+      `SfxMusicLoudness_*` metadata path for the driving state.
+- [ ] If it is per-track, find the field and populate it for custom tracks; otherwise confirm that
+      a custom music entry inherits the reaction.
+
+## M6 — Loudness normalization (after custom audio works)
 
 Custom tracks are typically mastered louder than the station's native mix, and the title's own
 ducking/limiting is tuned around the native loudness. Normalize before encoding, per station.

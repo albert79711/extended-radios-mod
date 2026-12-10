@@ -220,6 +220,14 @@ selects within that bank.
 Probe 0.8.1 logs the full 0x40-byte record and follows the first eight vector pointers, which is
 the next step toward the AWC.
 
+### Music reactions
+
+A test session on a bike (Flash FM, music program) showed a subtle additive head-nod in time with
+the song. It did not appear during the ad/DJ segments of the same session. This is a native
+in-vehicle music reaction, not part of the pool append. Candidate drivers are the active music
+program/station mood or a per-track energy/tempo field; strings such as `Dancing Tunables`,
+`INTERACTIVE_MUSIC%d` and `MUSIC_SESSION_%02d` exist in the binary. Not mapped yet.
+
 ### What this means for adding songs
 
 Appending a track means inserting a 12-byte entry and rebuilding the record around it (the table

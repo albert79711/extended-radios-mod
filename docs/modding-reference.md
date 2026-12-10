@@ -110,6 +110,45 @@ is the title's own duration getter; `track+8` is the slot hash, not a duration.
 4. The wrapper's index byte selects inside the bank; the registry and track map are filled.
 5. The scheduler picks pool entries and the streamer resolves the bank/wave to the AWC.
 
+### Group record and the missing stream table (probe 0.10.13/0.10.14)
+
+The kind-1C record returned by `0x144DD3550(config, key, 0x1C)` is a **group record**
+(0x20 bytes), not a single slot:
+
+```
++0x00  1c aa aa aa aa 00 00 00
++0x08  u32 hash (appears as a registry key for one stream)
++0x0C  ffffffff
++0x10  u32 bank/group key (0x0020xxxx on the live side; 0x200000 removed in config)
++0x14  0
++0x18  u32 stream count (e.g. 13)
++0x1C  ffffffff
+```
+
+The init wrapper (`11 00/01 80 aa aa 00 00 00 <group> ...`) adds the `0x200000`
+namespace to `+8`; its index byte selects one of the group's streams. Several pool entries
+can share one group: Flash FM has five entries on one group and still plays five different
+songs, so the index picks the stream.
+
+The live stream itself is a **0xB0-byte sound object**:
+
+```
++0x04  u32 name id (the value passed to 0x48D80)
++0x10  0x80, +0x18 0x10 (flags)
++0x90/+0x94/+0x98  resolved audio range (e.g. 0, 0x6000, 0)
++0x48/+0x50/+0x70  heap pointers, +0x58 a code pointer
+```
+
+`0xFC1B0` calls `0x48D80(name_id)` and the `%s%s.awc` builder immediately after. The name id
+is a small table key (`0x9c6`, `0x9f8`, …), not a hash of the leaf and not present in the
+kind-15, kind-12 or kind-1C records. It is assigned by the stream-definition table, which is
+**not** in the audio-config resources in `audio.rpf` (families 18/20/25/26/41/61/86 were
+checked); it is a separate runtime table. That table is the one remaining piece for unlimited
+synthetic identities.
+
+Everything before it is proven: a pool entry can be appended, resolves to a group + index,
+and the group resolves to a slot. The audio is selected later by the name id.
+
 ### The chain is now resolved
 
 The group step (3) is a kind-15 **slot record** (20 bytes). Its `+0x10` reference points at a

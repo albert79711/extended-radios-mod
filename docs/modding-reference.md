@@ -224,11 +224,35 @@ That format is simple enough to write: decode user MP3/WAV/OGG/FLAC to 48 kHz PC
 frames, pack them into subblocks, build the descriptor/seek table, and cache `<song>.awc` beside
 the source. No RPF packing is required if the load path is intercepted.
 
+### Building the Opus encoder into the DLL
+
+`opus` is BSD-licensed and small enough to link statically; no `opus.dll` has to ship. The Rust
+side uses `audiopus_sys` (raw FFI is enough: `opus_encoder_create`, `opus_encode`,
+`opus_encoder_ctl`, `opus_encoder_destroy`). The crate builds the bundled libopus with CMake, which
+works under `cargo-xwin` once three host tools and two flags are set:
+
+```sh
+apt-get install -y cmake ninja-build llvm
+CMAKE_POLICY_VERSION_MINIMUM=3.5 \
+CFLAGS="-msse4.1 -mavx" \
+cargo-xwin build --release --target x86_64-pc-windows-msvc
+```
+
+- `CMAKE_POLICY_VERSION_MINIMUM=3.5` lets CMake 4 read libopus's old `cmake_minimum_required`.
+- `CFLAGS="-msse4.1 -mavx"` fixes the intrinsic files: clang-cl under `cargo-xwin` compiles them
+  without the per-file SIMD flags that the autotools build would add.
+- `llvm-lib` (from the `llvm` package) is needed to archive `opus.lib`; otherwise CMake fails with
+  `/bin/sh: llvm-lib: not found`.
+
+Verified: the result is a normal `x86_64-pc-windows-msvc` executable with libopus statically linked.
+No external runtime library is required.
+
 `tools/awc_mux.py` is the reference writer. Its round-trip mode extracts the packets and markers
 from a stock AWC, rebuilds the container, and re-validates it (same packet count/frames, same
-markers). The remaining unknown is the `extra` table (`streams+1` u32 words): stock files carry
-values we have not assigned, so the writer accepts them and defaults to zeros. The engine may
-ignore them for playback; verify with a custom tone before relying on it.
+markers). The `extra` table (`streams+1` u32 words) is still not understood, but it is **not**
+validated for playback: a synthetic file that copied a donor's `extra` played fine. The writer
+accepts an explicit tuple and defaults to zeros; copying a donor's values is the safe choice until
+the fields are assigned.
 
 ## Serving custom audio
 

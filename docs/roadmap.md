@@ -1,0 +1,59 @@
+# Roadmap
+
+Each milestone should end with something runnable and a log, not only a theory.
+
+## M0 — Probe the live station/track structures (this repo)
+
+- [x] Identify manager, station objects, metadata track list, track map, current track, radio slots.
+- [x] Build read-only probe DLL with entry hooks.
+- [ ] Run on a real save, tune several stations, open the radio wheel.
+- [ ] Join `extended-radios.log` with the recovered radio catalog to label hashes.
+- [ ] Confirm the 12-byte entry semantics (hash + role/flags/weight) and which entries are music
+      vs speech.
+- [ ] Confirm the current track pointer and duration against the station UI.
+
+## M1 — Map the audio-config track record
+
+- [ ] Enable `trace_track_lookup=on`; capture unique type `0x1C` lookups.
+- [ ] Dump the record returned by `0x144DD3550` (size, fields, pointers) and the `0x144DD3330`
+      key mapping.
+- [ ] Identify the AWC bank/wave reference fields and the duration field.
+- [ ] Identify the role/flags that distinguish music, speech, ads and station IDs.
+- [ ] Determine whether a record can be cloned and repointed safely at runtime.
+
+## M2 — Custom audio load
+
+Two candidates, decide with evidence:
+
+- [ ] **Runtime AWC load**: find the title's AWC/ADAT bank loader and whether a mod-supplied file
+      can be registered as a new bank/stream.
+- [ ] **Archive path**: determine whether larp or another host can overlay a patched `audio.rpf`
+      (or a single added member), and whether RPF9 writing is practical.
+- [ ] Encode a test tone/song to the title's supported AWC codec (Opus/XMA2) and verify it plays.
+
+## M3 — Append a track to a native station
+
+- [ ] Choose one station with separate music/speech (e.g. Flash FM or Vice City FM).
+- [ ] Append one custom track entry to `meta+0x40`, bump `meta+0x3C`, register the record/bank.
+- [ ] Verify: stock songs still play, the new song is selected, UI shows a sensible title,
+      host speech still plays between songs, radio wheel/ducking still work.
+- [ ] Repeat for multiple tracks and multiple stations; add an ini-based per-station list.
+
+## M4 — Shipping form
+
+- [ ] Decide distribution format: runtime DLL + loose audio, or patched archive + installer.
+- [ ] Keep custom assets separate from game files; no copyrighted audio in the repo.
+- [ ] Handle premixed stations explicitly (leave alone / separate insert / no host).
+- [ ] Add a converter/validator for user audio (duration, loudness, codec, loop points).
+- [ ] Document uninstall and version checks (PE timestamp/image size).
+
+## Decision points
+
+1. **Native or hybrid first?** Native (B) is the goal; hybrid (C) is faster to demonstrate and
+   proves the host-voice split. A hybrid prototype can ship while native work continues.
+2. **Which stations?** Start with one normal music station and one talk station. Add premixed
+   support only after the normal path is stable.
+3. **Which audio format?** Local MP3/FLAC/WAV is easy for route C; routes A/B need AWC/ADAT
+   encoding and should be a build step, not runtime.
+4. **How much UI?** Minimum: native station plays the song; the wheel can show a generic/custom
+   label. Better: dynamic title/artist/progress via the existing wheel field hooks.

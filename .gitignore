@@ -1,0 +1,19 @@
+# build output
+**/target/
+*.pdb
+
+# run output
+*.log
+probe/extended-radios.log
+annotated*.log
+
+# local game data / dumps
+game-data/
+data/
+*.rpf
+*.ttpf
+*.awc
+*.adat
+
+# keep the shipped probe
+!extended-radios-probe.dll

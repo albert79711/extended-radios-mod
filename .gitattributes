@@ -1,0 +1,7 @@
+*.dll binary
+*.exe binary
+*.rpf binary
+*.ttpf binary
+*.awc binary
+*.png binary
+*.jpg binary

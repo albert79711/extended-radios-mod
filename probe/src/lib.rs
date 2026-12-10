@@ -1,0 +1,212 @@
+//! Extended Radios probe DLL.
+//!
+//! This is a read-only exploration probe for the Xbox `game_scarlett_master.exe` 1.0.2.1 build
+//! under larp/CNF (or another mod host that loads `mods\*.dll`). It installs a handful of entry
+//! hooks around the title's radio station manager and writes `extended-radios.log` beside itself.
+//!
+//! It deliberately does not write game memory, replace audio, or change the radio. The next step
+//! after this probe is an injector built on the same station/track structures.
+
+#![allow(non_snake_case, static_mut_refs, dead_code, clippy::missing_safety_doc)]
+
+mod hook;
+mod mem;
+mod radio;
+mod title;
+
+use std::ffi::c_void;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use windows_sys::core::BOOL;
+use windows_sys::Win32::Foundation::{HMODULE, SYSTEMTIME, TRUE};
+use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
+use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
+
+const VERSION: &str = "0.1.0";
+
+pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
+static BASE: AtomicUsize = AtomicUsize::new(0);
+static LOG_LOCK: Mutex<()> = Mutex::new(());
+static LOG_LINES: AtomicU32 = AtomicU32::new(0);
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub dump_on_start: bool,
+    pub trace_update: bool,
+    pub trace_track_lookup: bool,
+    pub trace_submixes: bool,
+    pub redump_seconds: u64,
+    pub max_lines: u32,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            dump_on_start: true,
+            trace_update: true,
+            trace_track_lookup: false,
+            trace_submixes: false,
+            redump_seconds: 0,
+            max_lines: 200_000,
+        }
+    }
+}
+
+pub(crate) static CONFIG: OnceLock<Config> = OnceLock::new();
+
+#[inline]
+pub(crate) fn base() -> usize {
+    BASE.load(Relaxed)
+}
+
+/// One line at a time, capped so a forgotten trace option cannot fill the disk.
+pub(crate) fn log(line: &str) {
+    let cap = CONFIG.get().map_or(200_000, |c| c.max_lines);
+    if LOG_LINES.fetch_add(1, Relaxed) >= cap {
+        return;
+    }
+    let Some(path) = SELF_PATH.get() else { return };
+    let file = path.with_file_name("extended-radios.log");
+    let _held = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut t: SYSTEMTIME = unsafe { std::mem::zeroed() };
+    unsafe { GetLocalTime(&mut t) };
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)
+    {
+        let _ = writeln!(
+            f,
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}  {line}",
+            t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds
+        );
+    }
+}
+
+fn load_config() -> Config {
+    let mut c = Config::default();
+    let Some(path) = SELF_PATH.get() else {
+        return c;
+    };
+    let ini = path.with_file_name("extended-radios.ini");
+    let Ok(text) = std::fs::read_to_string(&ini) else {
+        return c;
+    };
+    for line in text.lines() {
+        let line = line.split(';').next().unwrap_or("").trim();
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let k = k.trim();
+        let v = v.trim();
+        let on = v.eq_ignore_ascii_case("on") || v == "1" || v.eq_ignore_ascii_case("true");
+        let off = v.eq_ignore_ascii_case("off") || v == "0" || v.eq_ignore_ascii_case("false");
+        match k {
+            "dump_on_start" if on => c.dump_on_start = true,
+            "dump_on_start" if off => c.dump_on_start = false,
+            "trace_update" if on => c.trace_update = true,
+            "trace_update" if off => c.trace_update = false,
+            "trace_track_lookup" if on => c.trace_track_lookup = true,
+            "trace_track_lookup" if off => c.trace_track_lookup = false,
+            "trace_submixes" if on => c.trace_submixes = true,
+            "trace_submixes" if off => c.trace_submixes = false,
+            "redump_seconds" => c.redump_seconds = v.parse().unwrap_or(0),
+            "max_lines" => c.max_lines = v.parse().unwrap_or(c.max_lines),
+            _ => {}
+        }
+    }
+    c
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn DllMain(
+    module: HMODULE,
+    reason: u32,
+    _reserved: *mut c_void,
+) -> BOOL {
+    if reason == DLL_PROCESS_ATTACH {
+        use windows_sys::Win32::System::LibraryLoader::DisableThreadLibraryCalls;
+        unsafe { DisableThreadLibraryCalls(module) };
+        let path = title::module_path(module);
+        let _ = SELF_PATH.set(path);
+        // The thread starts once the loader lock is released.
+        unsafe {
+            CreateThread(
+                std::ptr::null(),
+                0,
+                Some(worker),
+                std::ptr::null(),
+                0,
+                std::ptr::null_mut(),
+            );
+        }
+    }
+    TRUE
+}
+
+unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
+    let config = load_config();
+    let _ = CONFIG.set(config.clone());
+
+    if let Some(path) = SELF_PATH.get() {
+        let file = path.with_file_name("extended-radios.log");
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&file);
+    }
+    log(&format!(
+        "Extended Radios probe {VERSION} loaded (pid {}); config dump_on_start={} update={} lookup={} submixes={} redump={}s",
+        unsafe { GetCurrentProcessId() },
+        config.dump_on_start,
+        config.trace_update,
+        config.trace_track_lookup,
+        config.trace_submixes,
+        config.redump_seconds,
+    ));
+
+    // The runtime maps the title some time after the DLL loads.
+    let mut title = 0usize;
+    for _ in 0..1200 {
+        if let Some(base) = unsafe { title::find_title() } {
+            title = base;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    if title == 0 {
+        log("title NOT found within five minutes (another title build?): probe stays read-only and idle");
+        return 0;
+    }
+    BASE.store(title, Relaxed);
+    log(&format!(
+        "title found at 0x{title:X}; expected game_scarlett_master.exe 1.0.2.1 (timestamp 0x{:08X}, image 0x{:X})",
+        title::TITLE_TIMESTAMP, title::TITLE_SIZE_OF_IMAGE
+    ));
+
+    match radio::install(title) {
+        Ok(line) => log(&line),
+        Err(e) => log(&format!("radio hooks NOT installed: {e}")),
+    }
+
+    let mut last_redump = Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_secs(2));
+        if config.dump_on_start && radio::last_manager() == 0 {
+            radio::dump_manager_once(title);
+        }
+        if config.redump_seconds > 0
+            && last_redump.elapsed() >= Duration::from_secs(config.redump_seconds)
+        {
+            last_redump = Instant::now();
+            radio::dump_manager(title);
+        }
+    }
+}

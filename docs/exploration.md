@@ -1,0 +1,206 @@
+# Exploration notes
+
+Build: `game_scarlett_master.exe`, Xbox/Scarlett **1.0.2.1**, PE timestamp `0x6AF783D4`,
+size of image `0x0B06D000`, preferred base `0x140000000`.
+
+Everything below is a **RVA** (add `0x140000000` for the runtime VA). The probe's
+`tools/verify_rvas.py` re-checks every entry-byte signature against the EXE before a hook is
+installed.
+
+## 1. The manager and the station objects
+
+The radio station manager is a global pointer:
+
+| What | RVA |
+|---|---|
+| `g_RadioStationManager` (pointer) | `0x0AB5CDF8` |
+| `g_RadioAudioEntity` (slot arrays) | `0x0AA282E0` |
+| `audMixer` (submix array) | `0x0A924088` |
+
+Manager layout (verified in bbc-mods and against this build's init code):
+
+| Offset | Meaning |
+|---|---|
+| `+0x08` | UI data table pointer |
+| `+0x10` | UI data entry count (`u16`) |
+| `+0x40` | station-pointer array, capacity 256 |
+| `+0x840` | station count (`u32`) |
+| `+0x964` | radio-wheel station count (`u32`) |
+| `+0x978` | dirty-sort flag (`u8`) |
+
+Each station is an `audRadioStation` object of **`0x660` bytes**. Its metadata pointer is
+`station+0x360`; the metadata is *not* the object itself, it is a separate record loaded from the
+title's data.
+
+## 2. The native track list
+
+`audRadioStation::Init` (`0x0242ECB0`) reads the metadata as:
+
+```
+meta + 0x00   ... header
+meta + 0x01   flags (u32, unaligned)
+meta + 0x08   station hash (u32, joaat)
+meta + 0x0C   wheel position (u32)
+meta + 0x14   extra hash (u32)
+meta + 0x3C   track count (u32)
+meta + 0x40   12-byte track entries, count * 12
+```
+
+For each entry, init takes the first u32 (the track hash), resolves it through the audio config's
+`type 0x1C` record lookup, and inserts the result into the station's track hash map:
+
+| Offset | Meaning |
+|---|---|
+| `station+0x2F8` | current track pointer |
+| `station+0x3B8` | track hash map: array of bucket heads |
+| `station+0x3C0` | bucket count |
+| node `+0x00` | track hash |
+| node `+0x08` | track data pointer |
+| node `+0x10` | next node |
+
+`audRadioStation::Update` (`0x050E55F0`) drives the station every frame. The time/duration getters
+(`0x04C08E80`, `0x04C08ED0`, `0x04C08F70`) resolve a station hash through the manager, get the
+current track, and read the duration as a `u32` at `track+0x08`.
+
+### What this means for adding songs
+
+Appending a track means appending a 12-byte entry to `meta+0x40`, bumping `meta+0x3C`, and making
+the hash resolvable to a valid audio-config track record. The station object and metadata are
+writable memory, so the list itself is not the blocker. The blocker is the record behind the hash:
+
+```
+track hash
+  -> audio-config lookup (type 0x1C)
+  -> record with duration, bank/wave reference, role
+  -> AWC/ADAT stream
+```
+
+The lookup path used by init is:
+
+```
+0x144DD3330(hash, &key)        // hash -> config key
+0x144DDB100(index)             // config singleton
+0x144DD3360(config, key, &out) // key -> record
+0x144DD3550(config, key, type) // typed lookup, type 0x1C
+0x1414D88E0(station, record, flags)
+```
+
+The probe hooks `0x144DD3550` and logs unique `type 0x1C` hashes when `trace_track_lookup=on`.
+That is the first step to mapping a station's 12-byte entries to actual config records.
+
+## 3. The 32 radio audio entities
+
+`Radio slot init` at `0x025A8140` runs once and creates **8 station slot groups × 4 audio
+entities**:
+
+```
+RadioDjSc_<n>   DJ script / host voice
+RadioDSP_<n>    radio DSP
+Radio_M_<n>     music
+Radio_S_<n>     speech
+```
+
+The IDs are stored as `i16` arrays at `g_RadioAudioEntity + 0xBEC8`:
+
+| Kind | Offset (from `g_RadioAudioEntity`) |
+|---|---|
+| `RadioDjSc` | `+0xBEC8` |
+| `RadioDSP` | `+0xBED8` |
+| `Radio_M` | `+0xBEE8` |
+| `Radio_S` | `+0xBEF8` |
+
+The init function formats `"RadioDjSc_%d"`, `"RadioDSP_%d"`, `"Radio_M_%d"`, `"Radio_S_%d"` and
+looks each name up in the audio entity system. This is direct evidence that the host/DJ, music and
+speech are separate audio entities, not a single baked track. See `host-voice.md`.
+
+The custom-radio mod's `audMixerSubmix::SetOutputVolumes` hook (`0x04EEDE30`) independently
+confirms the split: it mutes the 32 radio submixes by ID while leaving engine/voice/SFX alone.
+
+## 4. The audio config
+
+Strings in `.rdata`:
+
+| String | RVA |
+|---|---|
+| `%s%saudioconfig.dat` | `0x0677AF96` |
+| `%s%s.awc` | `0x067854EA` |
+| `%s%016I64x.dat` | `0x0677AF34` |
+| `config/waveslots2.xml` | `0x0677FDB3` |
+| `MUSIC_SESSION_%02d` | `0x06784ED6` |
+| `INTERACTIVE_MUSIC_%.1d` | `0x06784FE0` |
+| `RADIO_STATIONS_%02u` | `0x0677972C` |
+| `RADIO_SPEECH_%d` | `0x06785361` |
+| `RTDJ_%08X` | `0x06786561` |
+| `DJ_INTRO` / `DJ_OUTRO` | `0x06787188` / `0x0678717F` |
+
+`InitStations` (`0x01DFF060`) formats `RADIO_STATIONS_%02u` for indices 1..16 and looks up
+station audio entities; it also looks up a hash of type 0x16 (`0xE782A79E`) for the manager. The
+station count in the manager is separate from this 16-slot audio bank loop.
+
+`audioconfig.dat` is initialized at `0x025A4E10`, which stores its two arguments in globals
+`0x14AA31CE0` / `0x14AA31CE8` and then calls the config loader. The AWC path formatter is at
+`0x00048BA0` (`%s%s.awc`). This is the file/stream side we need to understand next.
+
+## 5. UI and current station
+
+| Function | RVA | Notes |
+|---|---|---|
+| `GetRadioStationUiData` | `0x04C07E20` | wrapper around manager UI table (`mgr+0x08`, count `mgr+0x10`) |
+| current station hash getter | `0x04C07EE0` | manager → current station → `+0x1C0` → `+0x360` → `+0x08` |
+| current station getter | `0x04C07EA0` | manager → `0x140127200` → worker |
+| `GetTimePlayed` | `0x04C08E80` | station hash → current track |
+| `GetTimeRemaining` | `0x04C08ED0` | station hash → current track |
+| `GetTrackDuration` | `0x04C08F70` | current track `+0x2F8` → `+0x08` |
+
+The radio wheel (`WeaponWheelRoot` / `WeaponWheelController`) is a separate UI system; bbc-mods
+documents its hashes and field offsets (`0xAAE9639C` / `0xD00D4C5F`). We will need it for showing
+custom track titles/progress in the wheel, but it is not required to prove the station pool.
+
+## 6. The premixed exception
+
+The recovered radio catalog (`gta6-explorer`) marks The Vault, Worldwide FM and Radio On-U as
+`premixed`, and the public DJ/show groups as continuous programs. Those are single long
+recordings (e.g. The Vault has one ~5014 s member); their host voice is baked into that stream.
+Appending a song there cannot reuse a live host over the top; it needs a different design (insert
+a standalone track around the program, or accept no host).
+
+The normal music stations have separate music and non-song (speech) AWC recordings and a separate
+`RadioDjSc` submix. That is the target for "add songs and keep the host".
+
+## 7. What is still unknown
+
+1. **Track record layout.** We know the type (`0x1C`), the lookup path, and that the record carries
+   duration and bank/wave references. We do not yet know every field, nor whether a record can be
+   cloned and repointed at runtime.
+2. **AWC bank loading.** Whether a custom `.awc`/ADAT bank can be registered with the title's
+   audio system from disk at runtime, or whether it must be inside `audio.rpf`.
+3. **Config writing.** Whether the station metadata and config records can be appended in memory
+   without breaking the audio config's reference directory, or whether the archive must be patched.
+4. **Scheduling.** How the station picks the next entry (order, shuffle, weights, ad/DJ insertion)
+   and whether an appended entry is eligible without extra flags/weights.
+5. **Host announcements.** Whether an appended track can trigger an existing generic DJ link or
+   needs a new speech record. A custom song may simply play without a dedicated host intro; that
+   is acceptable for the first version if the host still talks between songs.
+
+The probe is designed to answer 1 and 4 first (track list, current track, lookup hashes), then we
+can decide between route B and route A.
+
+## 8. Static-analysis commands
+
+```sh
+python3 tools/verify_rvas.py /path/to/game_scarlett_master.exe
+python3 tools/pe_tools.py info   /path/to/game_scarlett_master.exe
+python3 tools/pe_tools.py xref   /path/to/game_scarlett_master.exe "Radio_M_%d"
+python3 tools/pe_tools.py disasm /path/to/game_scarlett_master.exe 0x242ECB0 0x238
+python3 tools/pe_tools.py disasm /path/to/game_scarlett_master.exe 0x25A8140 0x3D9
+```
+
+## 9. References
+
+- [bbc-mods](https://github.com/fxceless/bbc-mods) (`GPL-3.0`) — verified RVAs for `audRadioStation`
+  init/update/UI/time, the manager layout, the 32 radio submixes, and the radio wheel.
+- [gta6-explorer](https://github.com/HolyRoses/gta6-explorer) (`MIT`) — RPF9/AWC/config research and
+  the recovered station/recording catalog; its `radio_catalog.json` is the source of the station
+  hashes and song names used in `tools/join_log.py`.
+- The first-person mod in `../first-person-mod` — the live hook mechanism (`hook.rs`), PE image
+  finder, and memory-read helpers reused by the probe.

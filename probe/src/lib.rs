@@ -27,7 +27,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.11.1";
+const VERSION: &str = "0.11.2";
 
 /// Thirty distinct music pool entries from other stations (Emotion 98.3, Vice
 /// City FM, VCRR). Distinct handles cannot be de-duplicated by the track
@@ -347,7 +347,8 @@ fn apply_preset(c: &mut Config) {
             c.serve_playlist_leaf.clear();
             c.serve_playlist_match = "emotion,vice_city_fm,vcrr".into();
             c.serve_playlist_exclude = "flash_fm".into();
-            c.patch_awc_id = true;
+            // Every per-leaf file already declares the right channel id.
+            c.patch_awc_id = false;
             c.trace_awc = true;
             c.trace_awc_paths = false;
             c.dump_on_start = false;

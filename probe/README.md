@@ -27,7 +27,7 @@ mods/extended-radios/flash_fm/*.awc
 
 Delete any older `extended-radios-probe.dll` first; a copy made while the game or loader has the
 old one open silently keeps the old build. The first log line starts with
-`Extended Radios probe 0.11.1 loaded` and lists the INI it read, the preset and the effective
+`Extended Radios probe 0.11.2 loaded` and lists the INI it read, the preset and the effective
 `experiment_meta` plus the trace switches. **If that line shows an older version or
 `not found, using defaults`, the game did not load this build/INI.**
 

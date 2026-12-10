@@ -8,8 +8,9 @@ same build the first-person mod and the other runtime mods target. Run under lar
 host that loads `mods\*.dll`). All addresses are RVAs from the preferred image base
 `0x140000000`.
 
-> **Status:** research + read-only probe. No game files are modified and no audio is replaced yet.
-> The probe DLL is `extended-radios-probe.dll` (source in `probe/`).
+> **Status:** research + probe. The probe is read-only by default; an opt-in append experiment can
+> write four duplicate entries inside one station's metadata record. No game files are modified and
+> no audio is replaced yet. The probe DLL is `extended-radios-probe.dll` (source in `probe/`).
 
 ## The short answer
 
@@ -60,7 +61,7 @@ dumping the real station/track structures and the audio-config lookups.
 
 ## What the probe does
 
-`extended-radios-probe.dll` is **read-only**. It:
+`extended-radios-probe.dll` is **read-only by default** (`experiment_append_tracks=off`). It:
 
 1. finds the mapped title build,
 2. hooks `InitStations`, `audRadioStation::Init`, `audRadioStation::Update`, and optionally the
@@ -75,9 +76,12 @@ dumping the real station/track structures and the audio-config lookups.
    - the station's track hash map (key → data pointer),
    - the whole player station object, its program vector, the active program object and the
      current-track bytes on each tuning change,
-   - the 32 `RadioDjSc/DSP/M/S` slot IDs.
+   - the 32 `RadioDjSc/DSP/M/S` slot IDs,
+   - the metadata record’s writability and slack, and the live 20-byte slot records.
+   With `experiment_append_tracks=on` only, it also appends four duplicate 12-byte entries inside
+   Flash FM’s metadata record to prove that the native pool accepts appended entries.
 
-It never writes game memory. Install instructions and the log format are in
+Install instructions, the log format and the experiment are in
 [`probe/README.md`](probe/README.md).
 
 ## What we need to go further

@@ -92,7 +92,7 @@ pub fn write_bytes(address: usize, bytes: &[u8]) -> bool {
 }
 
 /// Whether `address` is on a committed page this process may write.
-fn writable(address: usize) -> bool {
+pub fn writable(address: usize) -> bool {
     if address < 0x1_0000 {
         return false;
     }

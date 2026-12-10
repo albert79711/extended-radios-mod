@@ -67,11 +67,53 @@ The station **is not** the playback head. It owns a small vector of program/segm
 `GetActiveProgram` (`RVA 0x05103000`) selects the current program from `station+0x14`/`+0x18`
 (locking `station+0x158`). The time/duration getters (`0x04C08E80`, `0x04C08ED0`, `0x04C08F70`)
 resolve a station hash through the manager, call `0x05103000`, and read the active program's
-current track; the duration is a `u32` at `track+0x08`.
+current track. The duration comes from `0x04C08F70`, not from `track+0x08`; that field is the
+slot hash.
 
 The live log settled this: reading `station+0x2F8` directly returns non-pointer debris such as
 `0x493a9cd4c` for Flash FM, while `GetTimePlayed(hash)` still advances correctly. Probe v3 resolves
 `program = GetActiveProgram(station)` first, then reads `program+0x2F8`.
+
+### Live slot records and the audio-config index
+
+The value at `program+0x2F8` points at a **20-byte record** in the audio config, not at a song-name
+string. Its layout in this build:
+
+```
++0x00  u32 flags      (0xaaaaaa0f for a normal slot)
++0x04  u32 zero
++0x08  u32 slot hash  (unique per wave slot)
++0x0c  u32 offset     (into the same config resource; DSP/effect block)
++0x10  u32 extra      (0xffffffff or a second offset)
+```
+
+The records are contiguous with a 0x14 stride, so a dump from the live pointer shows the
+neighbouring slots as well. In the extracted family-86 config resource (11,030,779 bytes), the
+indexed record for a live slot has exactly this `slot hash` as its `name_hash`:
+
+| Observation | Live slot hash | Config ordinal | Config record |
+|---|---|---|---|
+| Flash FM, “LUNCH” (Billie Eilish) | `0x3b230971` | 38261 | 20 bytes, kind 15 |
+| Flash FM, “DJ Got Us Fallin’ In Love” | `0x059fddd8` | 73104 | 20 bytes, kind 15 |
+| The Vault, “Yumi” chapter | `0xbfdb2016` | 7673 | 20 bytes, kind 15 |
+
+The catalogue’s `names` hash is different: it is the joaat of the song name. That hash is stored
+in the **AWC file header** at `+0x24` (for LUNCH: `0x0b5291e7`), which gives us a reliable way to
+label an AWC once we can create or extract one. The slot hash identifies the wave slot; the AWC
+header identifies the song.
+
+Station metadata records are kind 16 in the same config resource and carry a `byte_length`, which
+is the runtime record size. That is the capacity we need for appending:
+
+| Station | Tracks | Used (0x40 + 12*N) | Record size | Slack |
+|---|---:|---:|---:|---:|
+| Flash FM (`0x89290e4e`) | 19 | 292 (0x124) | 392 | 100 bytes (8 entries) |
+| The Vault (`0x914c61b6`) | 1 | 76 (0x04c) | 92 | 16 bytes (1 entry) |
+| The Wipe (`0xcbca9aa8`) | 88 | 1120 (0x460) | 1260 | 140 bytes (11 entries) |
+
+This makes a bounded append experiment possible: copy an existing 12-byte entry into the slack
+before `audRadioStation::Init` and bump `meta+0x3C`. If the game accepts it, the native pool
+append path is proven and only custom audio/AWC registration remains.
 
 ### What this means for adding songs
 

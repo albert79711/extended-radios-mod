@@ -35,6 +35,7 @@ pub const RVA_GET_STATION_HASH: usize = 0x04C0_7EE0;
 /// `GetTimePlayed(hash) -> f32`; `GetTimeRemaining(hash) -> f32`.
 pub const RVA_GET_TIME_PLAYED: usize = 0x04C0_8E80;
 pub const RVA_GET_TIME_REMAINING: usize = 0x04C0_8ED0;
+pub const RVA_GET_TRACK_DURATION: usize = 0x04C0_8F70;
 /// Picks the station's active program/segment from the vector at
 /// `station+0x18` (count at `station+0x14`). `GetTimePlayed`,
 /// `GetTrackDuration` and `GetTrackDuration`'s `+0x2F8` read all operate on
@@ -102,6 +103,67 @@ static HOOK_STATION_INIT: AtomicU64 = AtomicU64::new(0);
 static HOOK_STATION_UPDATE: AtomicU64 = AtomicU64::new(0);
 static HOOK_ADD_TRACK: AtomicU64 = AtomicU64::new(0);
 static SKIPPED_STATIONS: AtomicUsize = AtomicUsize::new(0);
+static EXPERIMENT_DONE: AtomicUsize = AtomicUsize::new(0);
+
+/// Flash FM's config record is 392 bytes; 19 track entries use 0x124, leaving
+/// 100 bytes of slack. Appending four copies of the first entry stays inside
+/// the record and is a deliberately conservative first write test.
+const EXPERIMENT_STATION: u32 = 0x8929_0E4E;
+const EXPERIMENT_RECORD_SIZE: usize = 392;
+const EXPERIMENT_APPEND: usize = 4;
+
+fn run_append_experiment(station: usize, hash: u32) {
+    if hash != EXPERIMENT_STATION || EXPERIMENT_DONE.swap(1, Ordering::AcqRel) != 0 {
+        return;
+    }
+    let meta = u64_at(station + STATION_META).unwrap_or(0) as usize;
+    if meta < 0x10000 {
+        log("[experiment] meta not ready; skipped");
+        return;
+    }
+    let count = u32_at(meta + META_TRACK_COUNT).unwrap_or(0) as usize;
+    let used = META_TRACKS + count * META_TRACK_STRIDE;
+    if count == 0 || used > EXPERIMENT_RECORD_SIZE {
+        log(&format!(
+            "[experiment] count={count} used=0x{used:x} outside the record; skipped"
+        ));
+        return;
+    }
+    let mut n = EXPERIMENT_APPEND;
+    if used + n * META_TRACK_STRIDE > EXPERIMENT_RECORD_SIZE {
+        n = (EXPERIMENT_RECORD_SIZE - used) / META_TRACK_STRIDE;
+    }
+    let dest = meta + used;
+    let end = dest + n * META_TRACK_STRIDE;
+    if n == 0 || !mem::writable(meta + META_TRACK_COUNT) || !mem::writable(end.saturating_sub(1)) {
+        log(&format!(
+            "[experiment] no writable slack (count={count} used=0x{used:x} n={n}); skipped"
+        ));
+        return;
+    }
+    let mut entry = [0u8; META_TRACK_STRIDE];
+    if !mem::bytes(meta + META_TRACKS, &mut entry) {
+        log("[experiment] could not read the source entry; skipped");
+        return;
+    }
+    for i in 0..n {
+        let at = dest + i * META_TRACK_STRIDE;
+        if !mem::write_bytes(at, &entry) {
+            log(&format!("[experiment] write failed at 0x{at:x}; stopping"));
+            return;
+        }
+    }
+    if !mem::write_u32(meta + META_TRACK_COUNT, (count + n) as u32) {
+        log("[experiment] count write failed; stopping");
+        return;
+    }
+    log(&format!(
+        "[experiment] appended {n} copies of entry[0] to {}: count {count} -> {}",
+        station_label(hash),
+        count + n,
+    ));
+    dump_station("experiment", station);
+}
 
 #[inline]
 fn u8_at(a: usize) -> Option<u8> {
@@ -261,6 +323,27 @@ pub fn dump_station(tag: &str, station: usize) {
     dump_track_map(tag, station);
 }
 
+/// Metadata records are packed in one heap buffer. The delta between two
+/// pointers is the only size hint we have; the tail dump shows whether the
+/// bytes after the 12-byte track list are padding or live fields.
+fn dump_meta_tail(tag: &str, station: usize) {
+    let meta = u64_at(station + STATION_META).unwrap_or(0) as usize;
+    if meta < 0x10000 {
+        return;
+    }
+    let count = u32_at(meta + META_TRACK_COUNT).unwrap_or(0);
+    let count = if count <= 4096 { count } else { 0 };
+    let used = META_TRACKS.saturating_add(count as usize * META_TRACK_STRIDE);
+    let append = meta.saturating_add(used);
+    log(&format!(
+        "[{tag}] meta_tail hash={} ptr=0x{meta:x} count={count} used=0x{used:x} writable={} append=0x{append:x} append_writable={}",
+        station_label(station_hash(station)),
+        mem::writable(meta),
+        mem::writable(append),
+    ));
+    log(&format!("[{tag}] meta[0..0x200]={}", read_hex(meta, 0x200)));
+}
+
 fn dump_track_map(tag: &str, station: usize) {
     let map = u64_at(station + STATION_TRACK_MAP).unwrap_or(0) as usize;
     let buckets = u32_at(station + STATION_TRACK_MAP_COUNT).unwrap_or(0) as usize;
@@ -368,18 +451,31 @@ fn dump_current_track(tag: &str, station: usize, program: usize) {
         ));
         return;
     }
-    let duration = u32_at(track + 8).unwrap_or(0);
+    let flags = u32_at(track).unwrap_or(0);
+    let slot_hash = u32_at(track + 8).unwrap_or(0);
+    let offset = u32_at(track + 0xC).unwrap_or(0);
+    let extra = u32_at(track + 0x10).unwrap_or(0);
+    let base = crate::base();
+    let station_hash = station_hash(station);
+    let duration = track_duration(base, station_hash);
+    let remaining = time_remaining(base, station_hash);
     let key = find_track_key(station, track);
-    let f70 = u64_at(track + 0x70).unwrap_or(0);
-    let f78 = u64_at(track + 0x78).unwrap_or(0);
-    let f80 = u64_at(track + 0x80).unwrap_or(0);
-    let f88 = u64_at(track + 0x88).unwrap_or(0);
-    let f90 = u64_at(track + 0x90).unwrap_or(0);
     log(&format!(
-        "[{tag}] current track=0x{track:x} key={} duration={}ms f70=0x{f70:x} f78=0x{f78:x} f80=0x{f80:x} f88=0x{f88:x} f90=0x{f90:x}",
+        "[{tag}] current slot=0x{track:x} key={} flags=0x{flags:08x} slot_hash=0x{slot_hash:08x} offset=0x{offset:08x} extra=0x{extra:08x} dur={duration:.2}s remain={remaining:.2}s",
         key.map(|k| format!("0x{k:08x}")).unwrap_or_else(|| "?".into()),
-        duration,
     ));
+    // The live pointer is an element of a 20-byte slot array, not a single
+    // object. Walk forward a little so the log shows the whole context.
+    for i in 0..12usize {
+        let p = track + i * 0x14;
+        log(&format!(
+            "[{tag}] slot[{i:02}]=0x{p:x} flags=0x{:08x} hash=0x{:08x} offset=0x{:08x} extra=0x{:08x}",
+            u32_at(p).unwrap_or(0),
+            u32_at(p + 8).unwrap_or(0),
+            u32_at(p + 0xC).unwrap_or(0),
+            u32_at(p + 0x10).unwrap_or(0),
+        ));
+    }
     log(&format!(
         "[{tag}] current[0..0x100]={}",
         read_hex(track, 0x100)
@@ -418,6 +514,22 @@ pub fn time_played(base: usize, hash: u32) -> f32 {
         return 0.0;
     }
     let get: GetTimeFn = unsafe { std::mem::transmute(base + RVA_GET_TIME_PLAYED) };
+    unsafe { get(hash) }
+}
+
+pub fn track_duration(base: usize, hash: u32) -> f32 {
+    if base == 0 || hash == 0 {
+        return 0.0;
+    }
+    let get: GetTimeFn = unsafe { std::mem::transmute(base + RVA_GET_TRACK_DURATION) };
+    unsafe { get(hash) }
+}
+
+pub fn time_remaining(base: usize, hash: u32) -> f32 {
+    if base == 0 || hash == 0 {
+        return 0.0;
+    }
+    let get: GetTimeFn = unsafe { std::mem::transmute(base + RVA_GET_TIME_REMAINING) };
     unsafe { get(hash) }
 }
 
@@ -485,6 +597,7 @@ pub fn poll_player(base: usize) -> bool {
             read_hex(station, STATION_SIZE)
         ));
         dump_station("player", station);
+        dump_meta_tail("player", station);
         dump_active_program("player", station);
         return true;
     }
@@ -520,14 +633,16 @@ pub fn heartbeat(base: usize) -> String {
     } else {
         station_label(hash)
     };
-    let duration = if track > 0x10000 {
+    let slot8 = if track > 0x10000 {
         u32_at(track + 8).unwrap_or(0)
     } else {
         0
     };
     let played = time_played(base, hash);
+    let duration = track_duration(base, hash);
+    let remaining = time_remaining(base, hash);
     format!(
-        "[tick] init={} station_init={} update={} add={} skipped={} player=0x{station:x} station={hash_label} program=0x{program:x} track=0x{track:x} pos={played:.1}s dur={duration}ms",
+        "[tick] init={} station_init={} update={} add={} skipped={} player=0x{station:x} station={hash_label} program=0x{program:x} track=0x{track:x} pos={played:.1}s dur={duration:.1}s remain={remaining:.1}s slot8=0x{slot8:08x}",
         HOOK_INIT_STATIONS.load(Ordering::Relaxed),
         HOOK_STATION_INIT.load(Ordering::Relaxed),
         HOOK_STATION_UPDATE.load(Ordering::Relaxed),
@@ -561,6 +676,7 @@ pub fn dump_manager(base: usize) {
     let player = player_station();
     let mut known = 0usize;
     let mut unknown = 0usize;
+    let mut metas: Vec<(usize, u32)> = Vec::new();
     for i in 0..num {
         let st = u64_at(mgr + MGR_STATIONS + i as usize * 8).unwrap_or(0) as usize;
         if st <= 0x10000 {
@@ -568,11 +684,30 @@ pub fn dump_manager(base: usize) {
         }
         let hash = station_hash(st);
         if is_known_station(hash) || st == player {
-            dump_station(&format!("station[{i:02}]"), st);
+            let tag = format!("station[{i:02}]");
+            dump_station(&tag, st);
+            dump_meta_tail(&tag, st);
+            if let Some(meta) = u64_at(st + STATION_META) {
+                if meta > 0x10000 {
+                    metas.push((meta as usize, hash));
+                }
+            }
             known += 1;
         } else {
             unknown += 1;
         }
+    }
+    metas.sort_unstable();
+    for pair in metas.windows(2) {
+        let (a, ha) = pair[0];
+        let (b, hb) = pair[1];
+        log(&format!(
+            "[meta] delta {} -> {} = 0x{:x} ({} bytes)",
+            station_label(ha),
+            station_label(hb),
+            b.saturating_sub(a),
+            b.saturating_sub(a),
+        ));
     }
     SKIPPED_STATIONS.fetch_add(unknown, Ordering::Relaxed);
     log(&format!(
@@ -617,6 +752,9 @@ unsafe extern "C" fn before_station_init(regs: *mut Regs) {
     if !is_known_station(hash) {
         SKIPPED_STATIONS.fetch_add(1, Ordering::Relaxed);
         return;
+    }
+    if CONFIG.get().is_some_and(|c| c.experiment_append_tracks) {
+        run_append_experiment(station, hash);
     }
     let mut seen = SEEN_STATIONS.lock().unwrap_or_else(|e| e.into_inner());
     let set = seen.get_or_insert_with(HashSet::new);
@@ -699,16 +837,16 @@ unsafe extern "C" fn before_station_update(regs: *mut Regs) {
         return;
     }
     let key = find_track_key(station, current);
-    let duration = u32_at(current + 8).unwrap_or(0);
     log(&format!(
-        "[update] station={} current=0x{current:x} key={} duration={}ms",
+        "[update] station={} slot=0x{current:x} key={} slot_hash=0x{:08x} offset=0x{:08x}",
         station_label(hash),
         key.map(|k| format!("0x{k:08x}"))
             .unwrap_or_else(|| "?".into()),
-        duration,
+        u32_at(current + 8).unwrap_or(0),
+        u32_at(current + 0xC).unwrap_or(0),
     ));
     log(&format!(
-        "[update] current[0..0x100]={}",
+        "[update] slot[0..0x100]={}",
         read_hex(current, 0x100)
     ));
 }

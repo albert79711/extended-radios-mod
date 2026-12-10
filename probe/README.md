@@ -47,13 +47,18 @@ normally.
 [station[00]] map[0000/00] node=0x... key=0x... data=0x... raw=...
 [player] tuned station=0x... hash=0x... (Name) meta=0x... program=0x... track=0x...
 [player] station[0..0x660]=...
+[player] meta_tail hash=... ptr=0x... count=19 used=0x124 writable=true append=0x... append_writable=true
+[player] meta[0..0x200]=...
 [player] programs count=3 array=0x...
 [player] program[00]=0x...
 [player] active program=0x...
 [player] program[0..0x360]=...
-[player] current track=0x... key=... duration=...ms ...
+[player] current slot=0x... key=... flags=0x... slot_hash=0x... offset=0x... extra=0x... dur=...s remain=...s
+[player] slot[00]=0x... flags=0x... hash=0x... offset=0x... extra=0x...
 [player] track change station=0x... (Name) program=0x... track=0x...
-[update] station=0x... (Name) current=0x... key=... duration=...ms
+[update] station=0x... (Name) slot=0x... key=... slot_hash=0x... offset=0x...
+[tick] ... pos=...s dur=...s remain=...s slot8=0x...
+[experiment] appended 4 copies ... count 19 -> 23
 ```
 
 - `[tick]` is the liveness heartbeat (every 5 s). It proves the worker and the hooks are still
@@ -61,7 +66,8 @@ normally.
 - `[player]` is driven by `GetPlayerRadioStation` (`RVA 0x127200`) and is **only the local
   player**, not NPC vehicles or placed radios. The current track is read from the active
   program (`GetActiveProgram`, `RVA 0x05103000`, then `program+0x2F8`), not from
-  `station+0x2F8`.
+  `station+0x2F8`. That pointer is a 20-byte slot record; `[player] slot[...]` lists the
+  neighbouring records and `dur`/`remain` come from the title’s own duration getters.
 - `[station[...]]` blocks are dumped from `audRadioStation::Init` and from the manager after
   startup, filtered to the 23 UI stations (plus the player's station if it is new).
 - `track[...]` is the **native pool**: 12-byte entries from `meta+0x40`.
@@ -81,6 +87,7 @@ trace_update=on
 trace_update_all=off
 player_poll_ms=250
 heartbeat_seconds=5
+experiment_append_tracks=off
 trace_track_lookup=off
 trace_submixes=off
 redump_seconds=0
@@ -92,6 +99,19 @@ short experiment if you need NPC/placed-radio traffic. Turn `trace_track_lookup=
 run when mapping track records. Turn `trace_submixes=on` only for a short experiment (it runs on
 the audio thread).
 
+### Append experiment
+
+`experiment_append_tracks=on` is the first **write** test. During Flash FM's
+`audRadioStation::Init`, it appends four copies of Flash's first 12-byte track entry to the
+station's metadata record. Flash's config record is 392 bytes, 19 entries use the first 292, and
+the four copies use 48 of the remaining 100 bytes, so the write stays inside the record. The
+probe checks `VirtualQuery` writability first and skips with an `[experiment] ... skipped` line if
+the metadata is read-only.
+
+If it works, `[experiment] appended 4 copies ... count 19 -> 23` is followed by four extra
+`[add]` records and `[init] tracks=23`. That proves the native station pool accepts appended
+entries; it is not an audible content test.
+
 ## Send back
 
 `extended-radios.log` plus which stations you tuned, and the wall-clock time you started playing.
@@ -100,5 +120,7 @@ unloaded, or the title build changed. The `[tick]` heartbeat makes that obvious.
 
 ## Safety
 
-The probe only reads memory and installs entry hooks. It does not write title memory, does not
-patch files and does not replace audio. Removing the DLL removes the probe.
+By default the probe only reads memory and installs entry hooks. It does not write title memory,
+does not patch files and does not replace audio. `experiment_append_tracks=on` is the only write
+path: it is bounded to Flash FM's 392-byte metadata record and checks writability first. Removing
+the DLL removes the probe.

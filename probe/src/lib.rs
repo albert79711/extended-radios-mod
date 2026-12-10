@@ -27,7 +27,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.3.0";
+const VERSION: &str = "0.5.0";
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -44,6 +44,7 @@ pub struct Config {
     pub trace_submixes: bool,
     pub player_poll_ms: u64,
     pub heartbeat_seconds: u64,
+    pub experiment_append_tracks: bool,
     pub redump_seconds: u64,
     pub max_lines: u32,
 }
@@ -59,6 +60,7 @@ impl Default for Config {
             trace_submixes: false,
             player_poll_ms: 250,
             heartbeat_seconds: 5,
+            experiment_append_tracks: false,
             redump_seconds: 0,
             max_lines: 200_000,
         }
@@ -129,6 +131,8 @@ fn load_config() -> Config {
             "trace_submixes" if off => c.trace_submixes = false,
             "player_poll_ms" => c.player_poll_ms = v.parse().unwrap_or(c.player_poll_ms),
             "heartbeat_seconds" => c.heartbeat_seconds = v.parse().unwrap_or(c.heartbeat_seconds),
+            "experiment_append_tracks" if on => c.experiment_append_tracks = true,
+            "experiment_append_tracks" if off => c.experiment_append_tracks = false,
             "redump_seconds" => c.redump_seconds = v.parse().unwrap_or(0),
             "max_lines" => c.max_lines = v.parse().unwrap_or(c.max_lines),
             _ => {}

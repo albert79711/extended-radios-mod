@@ -14,8 +14,14 @@ Each milestone should end with something runnable and a log, not only a theory.
 - [x] Identify the active-program chain: `station+0x14/+0x18` → `GetActiveProgram` (`0x05103000`)
       → `program+0x2F8` → current track.
 - [x] Correct The Wipe hash to `0xcbca9aa8` (the catalog agrees; the earlier table was a typo).
-- [ ] Run v3 and capture `[player] active program`, `program+0x2F8`, track bytes and a real song
-      change on a normal music station.
+- [x] Run v3 and capture a real song change: Flash FM “LUNCH” → DJ → “DJ Got Us Fallin’ In Love”,
+      plus The Wipe’s ad/program switches and The Vault’s premixed chapter.
+- [x] Identify the live 20-byte slot record (`flags`, `slot hash`, config offset, extra) and match
+      its `slot hash` to the indexed audio-config record.
+- [x] Read station metadata record sizes from the config index (Flash 392, Vault 92, Wipe 1260)
+      and derive the safe append slack.
+- [ ] Run the opt-in append experiment on Flash FM and confirm `tracks 19 -> 23` plus four extra
+      `[add]` records.
 - [ ] Join `extended-radios.log` with the recovered radio catalog to label hashes.
 - [ ] Confirm the 12-byte entry semantics (hash + role/flags/weight) and which entries are music
       vs speech.

@@ -27,7 +27,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.10.16";
+const VERSION: &str = "0.11.0";
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -49,6 +49,9 @@ pub enum Preset {
     HostProbe,
     Serve,
     Map,
+    /// Append the configured foreign donor to the target station and serve the
+    /// station's playlist files in place of that donor's AWC.
+    Custom,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +107,16 @@ pub struct Config {
     /// The title's device layer accepts absolute and `mods\`-relative host paths.
     pub serve_awc: bool,
     pub serve_awc_path: String,
+    /// Production custom-radio path: append `foreign` donor entries to the
+    /// target station, then serve one loose AWC per donor playback from
+    /// `serve_playlist_dir`, round-robin.
+    pub serve_playlist: bool,
+    pub serve_playlist_dir: String,
+    pub serve_playlist_leaf: String,
+    pub serve_playlist_station: u32,
+    pub serve_playlist_folder: String,
+    /// Donor pool entry appended in `Custom` mode (Emotion 98.3 entry[1]).
+    pub custom_donor: u32,
 }
 
 impl Default for Config {
@@ -135,6 +148,12 @@ impl Default for Config {
             probe_host_paths: false,
             serve_awc: false,
             serve_awc_path: "mods\\extended-radios\\test.awc".into(),
+            serve_playlist: false,
+            serve_playlist_dir: String::new(),
+            serve_playlist_leaf: "i_guess_thats_why_they_call_it_the_blues".into(),
+            serve_playlist_station: 0x8929_0E4E,
+            serve_playlist_folder: "flash_fm".into(),
+            custom_donor: 0x0020_28C6,
         }
     }
 }
@@ -266,6 +285,22 @@ fn apply_preset(c: &mut Config) {
             c.trace_awc = true;
             c.trace_awc_paths = false;
         }
+        // Production path: append a foreign donor entry to Flash FM and serve
+        // the station's own `.awc` playlist whenever that donor is scheduled.
+        // No stock song is replaced: the donor plays natively on its own
+        // station, and the redirect is gated to the target station.
+        Preset::Custom => {
+            c.experiment_meta = MetaExperiment::Append;
+            c.experiment_entries = vec![c.custom_donor];
+            c.experiment_meta_copies = 1;
+            c.serve_playlist = true;
+            c.trace_awc = true;
+            c.trace_awc_paths = false;
+            c.dump_on_start = false;
+            c.trace_add_track = true;
+            c.trace_update = true;
+            c.trace_lookups = false;
+        }
     }
 }
 
@@ -300,6 +335,7 @@ fn load_config() -> Config {
                 "hostprobe" => Preset::HostProbe,
                 "serve" => Preset::Serve,
                 "map" => Preset::Map,
+                "custom" => Preset::Custom,
                 _ => Preset::Off,
             };
             apply_preset(&mut c);
@@ -370,7 +406,46 @@ fn load_config() -> Config {
             "serve_awc" if on => c.serve_awc = true,
             "serve_awc" if off => c.serve_awc = false,
             "serve_awc_path" => c.serve_awc_path = v.to_string(),
+            "serve_playlist" if on => c.serve_playlist = true,
+            "serve_playlist" if off => c.serve_playlist = false,
+            "serve_playlist_dir" => c.serve_playlist_dir = v.to_string(),
+            "serve_playlist_leaf" => c.serve_playlist_leaf = v.to_string(),
+            "serve_playlist_folder" => c.serve_playlist_folder = v.to_string(),
+            "serve_playlist_station" => {
+                let t = v.trim_start_matches("0x").trim_start_matches("0X");
+                if let Ok(x) = u32::from_str_radix(t, 16) {
+                    c.serve_playlist_station = x;
+                }
+            }
+            "custom_donor" => {
+                let t = v.trim_start_matches("0x").trim_start_matches("0X");
+                if let Ok(x) = u32::from_str_radix(t, 16) {
+                    c.custom_donor = x;
+                    if c.preset == Preset::Custom {
+                        c.experiment_entries = vec![x];
+                    }
+                }
+            }
             _ => {}
+        }
+    }
+    if c.serve_playlist {
+        if c.serve_playlist_dir.is_empty() {
+            if let Some(self_path) = SELF_PATH.get() {
+                if let Some(parent) = self_path.parent() {
+                    let nested = parent
+                        .join("extended-radios")
+                        .join(&c.serve_playlist_folder);
+                    let flat = parent.join(&c.serve_playlist_folder);
+                    c.serve_playlist_dir = if nested.is_dir() { nested } else { flat }
+                        .display()
+                        .to_string();
+                }
+            }
+        }
+        let count = crate::radio::playlist_count(&c.serve_playlist_dir);
+        if count > 0 {
+            c.experiment_meta_copies = count.min(64) as u32;
         }
     }
     c
@@ -447,6 +522,17 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         config.heartbeat_seconds,
         config.redump_seconds,
     ));
+    if config.serve_playlist {
+        log(&format!(
+            "playlist: dir=\"{}\" station=0x{:08x} leaf=\"{}\" files={} copies={} donor=0x{:08x}",
+            config.serve_playlist_dir,
+            config.serve_playlist_station,
+            config.serve_playlist_leaf,
+            radio::playlist_count(&config.serve_playlist_dir),
+            config.experiment_meta_copies,
+            config.custom_donor,
+        ));
+    }
     if config.redirect_awc {
         log(&format!(
             "[experiment] redirect armed: AWC name containing \"{}\" -> \"{}\"",

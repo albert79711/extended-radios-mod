@@ -1709,6 +1709,48 @@ unsafe fn probe_host_paths(open: DeviceOpenFn) {
     }
 }
 
+/// Playlist files already discovered for `serve_playlist_dir`, sorted by name.
+static PLAYLIST_FILES: Mutex<Option<Vec<String>>> = Mutex::new(None);
+static PLAYLIST_NEXT: AtomicUsize = AtomicUsize::new(0);
+static PLAYLIST_LOGGED: AtomicUsize = AtomicUsize::new(0);
+
+fn playlist_scan(dir: &str) -> Vec<String> {
+    let mut files = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_awc = path
+                .extension()
+                .map(|ext| ext.to_string_lossy().eq_ignore_ascii_case("awc"))
+                .unwrap_or(false);
+            if is_awc {
+                files.push(path.display().to_string());
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// Number of `.awc` files in the playlist folder; used to size the metadata
+/// append before the title starts.
+pub fn playlist_count(dir: &str) -> usize {
+    playlist_scan(dir).len()
+}
+
+fn playlist_next(dir: &str) -> Option<String> {
+    let mut cache = PLAYLIST_FILES.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.is_none() {
+        *cache = Some(playlist_scan(dir));
+    }
+    let files = cache.as_ref()?;
+    if files.is_empty() {
+        return None;
+    }
+    let index = PLAYLIST_NEXT.fetch_add(1, Ordering::Relaxed) % files.len();
+    Some(files[index].clone())
+}
+
 /// Wraps the streaming bank reader's device open (`call 0x142A89670`). The
 /// title's own bank reader reaches this call for every AWC it streams. We let
 /// the real open run, inspect the mapping it produced (out pointer in `r8`),
@@ -1742,6 +1784,42 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
         // Diagnostic only: let the thunk perform the real open.
         r.rax = 0;
         return;
+    }
+    // Production playlist: when the appended donor is scheduled on the target
+    // station, serve the next loose AWC instead of the donor's mounted bank.
+    // The station gate keeps the donor's native station untouched.
+    if config.serve_playlist && !config.serve_playlist_leaf.is_empty() {
+        let leaf = config.serve_playlist_leaf.to_ascii_lowercase();
+        let station = player_hash();
+        let matches_station =
+            config.serve_playlist_station == 0 || station == config.serve_playlist_station;
+        if matches_station && lower.contains(&leaf) && !config.serve_playlist_dir.is_empty() {
+            if let Some(file) = playlist_next(&config.serve_playlist_dir) {
+                let Ok(serve) = CString::new(file.clone()) else {
+                    r.rax = 0;
+                    return;
+                };
+                let ret = unsafe {
+                    open(
+                        r.rcx as usize,
+                        serve.as_ptr() as usize,
+                        r.r8 as usize,
+                        r.r9 as usize,
+                        0,
+                    )
+                };
+                let status = mem::u32(r.rcx as usize).unwrap_or(0);
+                let size = mem::u64(r.r8 as usize).unwrap_or(0);
+                if PLAYLIST_LOGGED.fetch_add(1, Ordering::Relaxed) < 64 {
+                    log(&format!(
+                        "[playlist] station=0x{station:08x} \"{path}\" -> \"{file}\" ret=0x{ret:x} status=0x{status:08x} size=0x{size:x}"
+                    ));
+                }
+                let ok = status != u32::MAX && size != 0;
+                r.rax = if ok { 1 } else { 0 };
+                return;
+            }
+        }
     }
     // Serve the redirected AWC from a loose file under the mods folder. The
     // title's device layer accepts absolute and `mods\`-relative host paths, so
@@ -2159,7 +2237,7 @@ pub fn install(base: usize) -> Result<String, String> {
 
     if CONFIG
         .get()
-        .is_some_and(|c| c.patch_awc_id || c.probe_host_paths || c.serve_awc)
+        .is_some_and(|c| c.patch_awc_id || c.probe_host_paths || c.serve_awc || c.serve_playlist)
     {
         // The streaming bank reader is the path the live log names for radio
         // songs; wrap its device open so the mapped bytes can be inspected.

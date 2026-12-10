@@ -110,44 +110,72 @@ is the title's own duration getter; `track+8` is the slot hash, not a duration.
 4. The wrapper's index byte selects inside the bank; the registry and track map are filled.
 5. The scheduler picks pool entries and the streamer resolves the bank/wave to the AWC.
 
-### Group record and the missing stream table (probe 0.10.13/0.10.14)
+### The packed-handle resolver (probe 0.10.16)
 
-The kind-1C record returned by `0x144DD3550(config, key, 0x1C)` is a **group record**
-(0x20 bytes), not a single slot:
-
-```
-+0x00  1c aa aa aa aa 00 00 00
-+0x08  u32 hash (appears as a registry key for one stream)
-+0x0C  ffffffff
-+0x10  u32 bank/group key (0x0020xxxx on the live side; 0x200000 removed in config)
-+0x14  0
-+0x18  u32 stream count (e.g. 13)
-+0x1C  ffffffff
-```
-
-The init wrapper (`11 00/01 80 aa aa 00 00 00 <group> ...`) adds the `0x200000`
-namespace to `+8`; its index byte selects one of the group's streams. Several pool entries
-can share one group: Flash FM has five entries on one group and still plays five different
-songs, so the index picks the stream.
-
-The live stream itself is a **0xB0-byte sound object**:
+The "missing stream table" is the config manager's **10-byte handle table**, reached from
+`0x144DD3330`:
 
 ```
-+0x04  u32 name id (the value passed to 0x48D80)
-+0x10  0x80, +0x18 0x10 (flags)
-+0x90/+0x94/+0x98  resolved audio range (e.g. 0, 0x6000, 0)
-+0x48/+0x50/+0x70  heap pointers, +0x58 a code pointer
+0x144DD3330(handle, &key):
+    local = {u32 a, u32 b, u16 c}
+    0x144E6290(handle, &local)
+    *key = local.b
 ```
 
-`0xFC1B0` calls `0x48D80(name_id)` and the `%s%s.awc` builder immediately after. The name id
-is a small table key (`0x9c6`, `0x9f8`, …), not a hash of the leaf and not present in the
-kind-15, kind-12 or kind-1C records. It is assigned by the stream-definition table, which is
-**not** in the audio-config resources in `audio.rpf` (families 18/20/25/26/41/61/86 were
-checked); it is a separate runtime table. That table is the one remaining piece for unlimited
-synthetic identities.
+`0x144E6290` decomposes the handle:
 
-Everything before it is proven: a pool entry can be appended, resolves to a group + index,
-and the group resolves to a slot. The audio is selected later by the name id.
+```
+bits 20..23  config-manager index   (0x144DDB100(index); 2 = audio config)
+bits 24..31  category               (0 for every radio handle)
+bit  19      alternate table flag
+bits  0..18  index
+```
+
+For the normal (flag-clear) case the category struct at `[manager+0x58] + category*0xF8`
+holds a u32 count at `+0x94` and a u8 pointer at `+0x98` to an array of 10-byte entries:
+
+```
++0  u32 a
++4  u32 b
++8  u16 c
+```
+
+Observed on Flash FM (probe 0.10.16; category 0 has 98,212 entries):
+
+```
+pool entry  0x00202869 -> a=0xd3413af0 b=0x00100c6c c=2   (b = wrapper record key)
+wrapper     0x002000b2 -> a=0x2be42a81 b=0x001176e4 c=2   (b = kind-1C record key)
+```
+
+So the full chain is:
+
+```
+station track list entry H
+  -> handle table entry b        = wrapper config key
+  -> kind-0x11 wrapper record    at b: +0x08 packed kind/variant, +0x10 bank handle
+  -> handle table entry b        = kind-1C record key
+  -> kind-1C record (0x20 bytes) at b: +0x08 registry hash, +0x10 bank key, +0x18 streams
+  -> registry node keyed by +0x08 selects the stream/slot
+  -> AWC bank path
+```
+
+A config record starts with a u32 kind byte. The wrapper record at key `0x100c6c` is:
+
+```
++0x00  u32 kind = 1
++0x04  u32 id (0x2444)
++0x08  u32 aa800411   (kind 0x11, variant 0x04, 0x80)
++0x10  u32 bank handle 0xb2
++0x18  u32 0xa00
+```
+
+The runtime wrapper copied to the heap keeps `+0x08` at `+0` and the bank handle at `+0x08`,
+which is why the live `[add]` record is `11 04 80 aa ... | b2 00 20 00 | ...`.
+
+`c` is always 2 here (an entry type), not the streamer's name id. The name id is selected later,
+when the registry node for the kind-1C `+0x08` hash resolves a stream index (the wrapper's
+variant byte). That part stays native; the production design appends a foreign donor and serves
+its AWC at the station-gated open hook instead of synthesizing a name id.
 
 ### The chain is now resolved
 

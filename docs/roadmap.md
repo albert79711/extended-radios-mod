@@ -129,11 +129,22 @@ Two candidates, decide with evidence:
 
 ## M3 — Append a track to a native station
 
-- [ ] Choose one station with separate music/speech (e.g. Flash FM or Vice City FM).
-- [ ] Append one custom track entry to `meta+0x40`, bump `meta+0x3C`, register the record/bank.
-- [ ] Verify: stock songs still play, the new song is selected, UI shows a sensible title,
-      host speech still plays between songs, radio wheel/ducking still work.
-- [ ] Repeat for multiple tracks and multiple stations; add an ini-based per-station list.
+- [x] Foreign donor append works: Emotion 98.3 `0x002028c6` on Flash FM (`tracks=20`, played
+      277.79 s `i_guess_thats_why_they_call_it_the_blues`).
+- [x] Decode the packed-handle resolver behind `0x144DD3330` (10-byte `{a,b,c}` table, manager 2,
+      category 0, 98,212 entries). Pool handle → wrapper record key → bank handle → kind-1C key.
+- [x] Production path `preset=custom`: append the donor once per `.awc` in the station playlist,
+      then serve those files round-robin at the station-gated AWC open. No stock song is replaced
+      and no config/RPF file is written.
+- [ ] Validate `custom` in-game: two synthetic 30 s / 45 s files, two appended donor entries, both
+      heard on Flash FM, Emotion 98.3 untouched.
+- [ ] Scale test: 16+ playlist files, confirm `Init` processes every copy and the scheduler does
+      not deduplicate them; tune the append cap.
+- [ ] Add a title/credits hook so the appended donor's display name becomes the user's `.meta`
+      title (audio is already independent of the name).
+- [ ] Repeat for multiple stations; per-station folder and donor in the INI.
+- [ ] Replace the foreign donor with a synthetic identity once the registry stream list can be
+      cloned safely (kind-1C `+0x08` hash + registry node).
 
 ## M4 — Shipping form
 

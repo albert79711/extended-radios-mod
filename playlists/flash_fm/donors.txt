@@ -1,40 +1,31 @@
 # Extended Radios synthetic test donors.
 #
-# One donor per line: <handle> <bank-leaf>
-# The handle is a serialized single-slot wrapper (family-86 kind 17 with
-# count=1). Do not use arbitrary station pool entries here: many of them are
-# multi-song program blocks, which makes the target station play a whole
-# foreign block instead of one song.
+# One line per bank leaf: <program-handle> <leaf>. A program may span
+# several leaves, so the same handle can repeat; the runtime appends each
+# distinct handle once.
+#
+# Selection rule: the next-track builder skips wrappers with
+# (byte[wrapper+1] & 3) == 1. Type 0x00/0x04 are playable programs;
+# type 0x01/0x05 are ident/link/slot wrappers and are never selected.
 #
 # Regenerate/verify with:
 #   python3 tools/resolve_donors.py --carve /path/to/audio.rpf
+#   python3 tools/resolve_donors.py --resource family86.bin --check
 #
-# Generated from family-86 for target Flash FM (0x89290e4e).
+# Generated from family-86 for target Flash FM (0x89290e4e),
+# max_songs=5, previews=yes.
 
-# Back Country Radio
-0x002028b3 the_conversation
-# Cocoteo FM
-0x002028be largate
-0x002028c0 suzuki
-# Emotion 98.3
-0x002028c7 trouble
-# Honey FM
-0x00202835 shake_you_down
-# The Chamber 106.6
-0x0020285e mutual_death_warrant
-# V-Rock
-0x00202846 had_a_dad
-0x00202845 just_like_paradise
-0x00202857 money_for_nothing
-0x00202847 sin_city
-0x00202961 urgent
-# VCRR
-0x0020289a left_wrist
-# Vice City FM
-0x00202883 crime_pays
-0x00202882 she_works_hard_for_the_money
-# unknown station
-0x0020289c bulletproof_ski_mask
-0x00202898 dimez_fth_clean
-0x00202899 dimez_fth_dirty
-0x0020296b mangetout_dare_remix
+# 1-song program (subtype 0x04)
+0x0020284b dr_feelgood
+
+# 1-song program (subtype 0x04)
+0x002028c6 i_guess_thats_why_they_call_it_the_blues
+
+# 2-song program (subtype 0x00)
+0x002028cf drive
+0x002028cf kiss_you_all_over
+
+# 3-song program (subtype 0x00)
+0x002029ec bulletproof_ski_mask
+0x002029ec cooties
+0x002029ec vibin_with_the_dimez

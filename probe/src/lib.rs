@@ -14,6 +14,7 @@ mod mem;
 mod radio;
 mod title;
 
+use std::collections::HashSet;
 use std::ffi::c_void;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -357,13 +358,17 @@ fn read_entry_file(path: &Path) -> Vec<u32> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
+    let mut seen = HashSet::new();
     text.lines()
         .map(|line| line.split('#').next().unwrap_or("").trim())
         .filter(|line| !line.is_empty())
         .filter_map(|line| line.split_whitespace().next())
         .map(|token| token.trim_start_matches("0x").trim_start_matches("0X"))
         .filter_map(|token| u32::from_str_radix(token, 16).ok())
-        .take(64)
+        // A program may span several leaves, so donors.txt repeats its handle.
+        // Append each handle once; the playlist build still sees every leaf.
+        .filter(|handle| seen.insert(*handle))
+        .take(512)
         .collect()
 }
 

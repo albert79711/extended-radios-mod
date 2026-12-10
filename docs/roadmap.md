@@ -51,14 +51,20 @@ Proven in the title:
 - Fully synthetic AWC playback, zero game-file modification.
 - 0.11.2 log confirms an appended donor track became Flash's current track
   (`when_the_lights_go_out`, slot `0xe58bf67b`, 179.43 s).
-- Full-length synthetic test files (donor native duration, start beep) are generated at 128 kbps;
-  0.11.3 now ships 18 normal single-slot donors from `donors.txt`, so every donor hit has a
-  synthetic file.
-- The 0.11.2 "foreign songs on Flash" leak was traced to donor handles that pointed at multi-song
-  program blocks (a 46-slot VCRR block containing COOKIN, SOAK_CITY, FRIEND_DO_REMIX, ...). Those
-  are rejected now; only kind-17 wrappers with one slot and one bank are appended.
+- Full-length synthetic test files (donor native duration, start beep) are generated at 128 kbps.
+- Root cause of the inert donor set: the scheduler's candidate builder skips every wrapper with
+  `(wrapper[1] & 3) == 1`. Native playable songs are type `0x00`/`0x04`; the 18 single-slot donors
+  were type `0x01`/`0x05`, so `AddTrack` registered them but the selector never used them.
+  0.7.0's working Emotion donor was type `0x04`.
+- The selector does not read the metadata entry array. It walks a static config graph:
+  metadata `+0x18` -> kind-`0x1E` music map -> kind-`0x1F` program -> kind-`0x1C` group ->
+  wrapper pool. Appended entries can only join an already-reachable group; adding a new group
+  requires cloning the `0x1E`/`0x1F` graph as well.
+- Current test set is four type-`0x00`/`0x04` programs (7 leaves) in group `0xB2`, which Flash
+  already selects: Emotion `DRIVE`/`KISS_YOU_ALL_OVER`, a 3-song program, `I_GUESS...`, and
+  `DR_FEELGOOD`. `docs/disasm-trackmap.md` and `docs/disasm-scheduler.md` record the evidence.
 - Duplicate entries do not raise selection share: a 595-entry run (9 donors x 64 copies) still
-  scheduled only native tracks. Only distinct donor handles matter.
+  scheduled only native tracks. Only distinct program handles matter.
 
 Still unmeasured or unresolved:
 

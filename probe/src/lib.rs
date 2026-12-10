@@ -27,7 +27,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.10.7";
+const VERSION: &str = "0.10.8";
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -46,6 +46,7 @@ pub enum Preset {
     Audio,
     Awc,
     Redirect,
+    HostProbe,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +92,9 @@ pub struct Config {
     /// the loaded AWC to `joaat(requested bank name)`. The engine looks the
     /// song up by that id, so a redirected donor file otherwise plays silence.
     pub patch_awc_id: bool,
+    /// One-shot diagnostic: ask the title's device layer to open the probe DLL
+    /// under several path forms, to find a prefix that reaches the mods folder.
+    pub probe_host_paths: bool,
 }
 
 impl Default for Config {
@@ -118,6 +122,7 @@ impl Default for Config {
             redirect_awc_from: String::new(),
             redirect_awc_to: String::new(),
             patch_awc_id: false,
+            probe_host_paths: false,
         }
     }
 }
@@ -210,6 +215,18 @@ fn apply_preset(c: &mut Config) {
             c.patch_awc_id = true;
             c.trace_awc_paths = true;
         }
+        // No write. On the first radio stream open, try to open the probe DLL
+        // through the title's device layer under several path forms; the one
+        // that returns a real size names the loose-file prefix for the mods
+        // folder.
+        Preset::HostProbe => {
+            c.trace_awc = true;
+            c.trace_awc_paths = false;
+            c.dump_on_start = false;
+            c.trace_add_track = false;
+            c.trace_update = true;
+            c.probe_host_paths = true;
+        }
     }
 }
 
@@ -241,6 +258,7 @@ fn load_config() -> Config {
                 "audio" => Preset::Audio,
                 "awc" => Preset::Awc,
                 "redirect" => Preset::Redirect,
+                "hostprobe" => Preset::HostProbe,
                 _ => Preset::Off,
             };
             apply_preset(&mut c);
@@ -304,6 +322,8 @@ fn load_config() -> Config {
             "redirect_awc_to" => c.redirect_awc_to = v.to_string(),
             "patch_awc_id" if on => c.patch_awc_id = true,
             "patch_awc_id" if off => c.patch_awc_id = false,
+            "probe_host_paths" if on => c.probe_host_paths = true,
+            "probe_host_paths" if off => c.probe_host_paths = false,
             _ => {}
         }
     }
@@ -350,7 +370,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             .open(&file);
     }
     log(&format!(
-        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} audio_chain={} awc={} awc_paths={} awc_all={} patch_id={} poll={}ms heartbeat={}s redump={}s",
+        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} audio_chain={} awc={} awc_paths={} awc_all={} patch_id={} host_probe={} poll={}ms heartbeat={}s redump={}s",
         unsafe { GetCurrentProcessId() },
         SELF_PATH
             .get()
@@ -374,6 +394,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         config.trace_awc_paths,
         config.trace_awc_all,
         config.patch_awc_id,
+        config.probe_host_paths,
         config.player_poll_ms,
         config.heartbeat_seconds,
         config.redump_seconds,

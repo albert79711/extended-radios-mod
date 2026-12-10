@@ -400,6 +400,12 @@ donor file is 181.6 s, so size and duration are not validated. The file-side con
 the channel id (and the marker stream id). This is the load boundary solved: a custom AWC only has
 to declare the id of the bank name it is served as.
 
+The remaining problem is the byte source, not the format. LARP only loads DLL mods; it has no data
+overlay. The title itself uses a `platform:/` device for loose files (`platform:/data/ui/loose/...`
+appears in its strings), so the next probe asks the title's own device layer to open a known file
+(the probe DLL) under `R:\`, `platform:/`, `file:/`, `common:/`, `audio:/` and relative forms. The
+one that returns the DLL's size identifies the prefix for custom AWC files.
+
 The station folder is the station key without `radio_` (`flash_fm`, `dirty_south_classics`, …).
 While one station plays, the game preloads AWCs for others, and the cached slot printed with a
 request can be one song behind; the path leaf is the reliable identifier.

@@ -22,7 +22,7 @@ mods/extended-radios.ini
 
 Delete any older `extended-radios-probe.dll` first; a copy made while the game or loader has the
 old one open silently keeps the old build. The first log line starts with
-`Extended Radios probe 0.10.7 loaded` and lists the INI it read, the preset and the effective
+`Extended Radios probe 0.10.8 loaded` and lists the INI it read, the preset and the effective
 `experiment_meta` plus the trace switches. **If that line shows an older version or
 `not found, using defaults`, the game did not load this build/INI.**
 
@@ -49,6 +49,7 @@ normally.
 | `audio` | no write; audio-chain dump plus AWC names |
 | `awc` | no write; only the live AWC/bank name requests |
 | `redirect` | proven load test: every Flash FM AWC request becomes Fame is a Gun and the loaded AWC's channel id is rewritten in memory to the requested song's id, so the donor audio plays under the scheduled name |
+| `hostprobe` | no write; tries several path forms for the probe DLL through the title's device layer and logs which one opens |
 
 The shipped INI uses `preset=redirect`: tune to Flash FM and the current/next segment should play
 Fame is a Gun. The log shows the swap, the resolved `{object, size}` record, and the id rewrite. If

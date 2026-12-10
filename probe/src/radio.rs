@@ -1617,6 +1617,49 @@ unsafe extern "C" fn before_adat_parse(regs: *mut Regs) {
 
 type DeviceOpenFn = unsafe extern "C" fn(usize, usize, usize, usize, usize) -> usize;
 
+static HOST_PROBED: AtomicUsize = AtomicUsize::new(0);
+
+/// Path forms to try for a file known to sit in `mods\`: the probe DLL. The
+/// title's own device layer gates the answer, so this is read-only.
+const HOST_PROBE_PATHS: &[&str] = &[
+    "R:\\Game\\larp22\\mods\\extended-radios-probe.dll",
+    "R:/Game/larp22/mods/extended-radios-probe.dll",
+    "platform:/mods/extended-radios-probe.dll",
+    "platform:/extended-radios-probe.dll",
+    "platform:/data/extended-radios-probe.dll",
+    "file:/mods/extended-radios-probe.dll",
+    "file:/R:/Game/larp22/mods/extended-radios-probe.dll",
+    "common:/mods/extended-radios-probe.dll",
+    "audio:/mods/extended-radios-probe.dll",
+    "mods/extended-radios-probe.dll",
+    "/extended-radios-probe.dll",
+];
+
+unsafe fn probe_host_paths(open: DeviceOpenFn) {
+    if HOST_PROBED.swap(1, Ordering::AcqRel) != 0 {
+        return;
+    }
+    for candidate in HOST_PROBE_PATHS {
+        let Ok(text) = CString::new(*candidate) else {
+            continue;
+        };
+        let mut status: u32 = 0xdead_beef;
+        let mut size: u64 = 0;
+        let _ = unsafe {
+            open(
+                &mut status as *mut u32 as usize,
+                text.as_ptr() as usize,
+                &mut size as *mut u64 as usize,
+                1,
+                0,
+            )
+        };
+        log(&format!(
+            "[host] \"{candidate}\" status=0x{status:08x} size=0x{size:x}"
+        ));
+    }
+}
+
 /// Wraps the streaming bank reader's device open (`call 0x142A89670`). The
 /// title's own bank reader reaches this call for every AWC it streams. We let
 /// the real open run, inspect the mapping it produced (out pointer in `r8`),
@@ -1640,7 +1683,21 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
         r.rax = 0;
         return;
     }
+    let Some(config) = CONFIG.get() else {
+        r.rax = 0;
+        return;
+    };
     let open: DeviceOpenFn = unsafe { std::mem::transmute(base + RVA_DEVICE_OPEN) };
+    if config.probe_host_paths {
+        unsafe { probe_host_paths(open) };
+        // Diagnostic only: let the thunk perform the real open.
+        r.rax = 0;
+        return;
+    }
+    if !config.patch_awc_id {
+        r.rax = 0;
+        return;
+    }
     let ret = unsafe {
         open(
             r.rcx as usize,
@@ -1832,7 +1889,10 @@ pub fn install(base: usize) -> Result<String, String> {
         }
     }
 
-    if CONFIG.get().is_some_and(|c| c.patch_awc_id) {
+    if CONFIG
+        .get()
+        .is_some_and(|c| c.patch_awc_id || c.probe_host_paths)
+    {
         // The streaming bank reader is the path the live log names for radio
         // songs; wrap its device open so the mapped bytes can be inspected.
         match redirect_call(
@@ -1898,9 +1958,9 @@ pub fn install(base: usize) -> Result<String, String> {
     // The AWC builder is low-volume (three call sites). The device finder is a
     // general, hot helper, so its hook is installed only when explicitly asked
     // for; both are skipped entirely when the trace/redirect is off.
-    let awc_trace = CONFIG
-        .get()
-        .is_some_and(|c| c.trace_awc || c.trace_awc_paths || c.redirect_awc || c.patch_awc_id);
+    let awc_trace = CONFIG.get().is_some_and(|c| {
+        c.trace_awc || c.trace_awc_paths || c.redirect_awc || c.patch_awc_id || c.probe_host_paths
+    });
     if awc_trace {
         place(
             RVA_BUILD_AWC_NAME,

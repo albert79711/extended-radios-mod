@@ -1710,6 +1710,7 @@ unsafe fn probe_host_paths(open: DeviceOpenFn) {
 }
 
 static PLAYLIST_LOGGED: AtomicUsize = AtomicUsize::new(0);
+static PLAYLIST_SKIPPED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
 /// Normalize a device path or builder name to `core.radiostation.<folder>\<leaf>`.
 fn bank_key(path: &str) -> String {
@@ -1848,6 +1849,18 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
                 let ok = status != u32::MAX && size != 0;
                 r.rax = if ok { 1 } else { 0 };
                 return;
+            }
+            // No file for this leaf: let the stock donor play rather than
+            // serving a file with the wrong channel id.
+            let mut skipped = PLAYLIST_SKIPPED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let set = skipped.get_or_insert_with(HashSet::new);
+            if set.len() < 64 && set.insert(key.clone()) {
+                drop(skipped);
+                log(&format!(
+                    "[playlist] skip \"{key}\" (no {leaf}.awc in the playlist folder)"
+                ));
             }
         }
     }

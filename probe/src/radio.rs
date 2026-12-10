@@ -33,7 +33,7 @@ pub const RVA_LOOKUP_RECORD: usize = 0x04DD_3550;
 /// `(hash, &key)`: group/entry hash -> config record key.
 pub const RVA_LOOKUP_HASH: usize = 0x04DD_3330;
 /// `(id) -> const char *name`: the streamer's bank-name lookup.
-pub const RVA_NAME_BY_ID: usize = 0x0048_8D80;
+pub const RVA_NAME_BY_ID: usize = 0x0004_8D80;
 /// `audRadioStationManager::GetPlayerRadioStation`: rcx = manager, returns the
 /// station object the local player is tuned to (0 when on foot / radio off).
 /// 0x00127200 + mov 0x1c0(rax),rax after the manager lookup.
@@ -1884,13 +1884,18 @@ unsafe extern "C" fn before_lookup_record(regs: *mut Regs) {
     };
     let r = unsafe { &*regs };
     let kind = r.r8 as u32;
-    // `trace_lookups` logs every type; `trace_track_lookup` only the group
-    // lookup (kind 0x1C) that `AddTrack` performs.
-    if !config.trace_lookups && !(config.trace_track_lookup && kind == 0x1C) {
-        return;
-    }
     let hash = r.rdx as u32;
     let caller = r.ret.wrapping_sub(crate::base() as u64);
+    // `trace_lookups` is the identity diagnostic: only the two callers that
+    // matter (Init's station default type 0x15 and AddTrack's group lookup).
+    // `trace_track_lookup` keeps the older, unfiltered group-lookup view.
+    if config.trace_lookups {
+        if !matches!(caller, 0x242_EE4D | 0x14D_892E) {
+            return;
+        }
+    } else if !(config.trace_track_lookup && kind == 0x1C) {
+        return;
+    }
     let mut seen = TRACK_HASHES.lock().unwrap_or_else(|e| e.into_inner());
     let set = seen.get_or_insert_with(HashSet::new);
     if set.len() < 8192 && set.insert((hash, kind)) {
@@ -1911,6 +1916,10 @@ unsafe extern "C" fn before_lookup_hash(regs: *mut Regs) {
     let r = unsafe { &*regs };
     let hash = r.rcx as u32;
     let caller = r.ret.wrapping_sub(crate::base() as u64);
+    // Init resolves the pool entry hash; AddTrack resolves the wrapper's group.
+    if !matches!(caller, 0x242_ED53 | 0x14D_8911 | 0x242_EE31) {
+        return;
+    }
     let mut seen = SEEN_LOOKUP_HASHES.lock().unwrap_or_else(|e| e.into_inner());
     let set = seen.get_or_insert_with(HashSet::new);
     if set.len() < 16384 && set.insert((hash, caller)) {

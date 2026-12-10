@@ -1836,7 +1836,10 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
                 }
                 let ok = status != u32::MAX && size != 0;
                 if ok {
-                    *LAST_SERVED.lock().unwrap_or_else(|e| e.into_inner()) = Some(lower.clone());
+                    // The builder's `LAST_AWC_REQUEST` has no `.awc`, while the
+                    // device path does; normalize so the parser can match it.
+                    let served = lower.strip_suffix(".awc").unwrap_or(&lower).to_string();
+                    *LAST_SERVED.lock().unwrap_or_else(|e| e.into_inner()) = Some(served);
                 }
                 r.rax = if ok { 1 } else { 0 };
                 return;

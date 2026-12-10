@@ -1,0 +1,51 @@
+# Extended Radios synthetic test donors.
+#
+# One donor per line: <handle> <bank-leaf>
+# The handle is a serialized single-slot wrapper (family-86 kind 17 with
+# count=1). Do not use arbitrary station pool entries here: many of them are
+# multi-song program blocks, which makes the target station play a whole
+# foreign block instead of one song.
+#
+# Regenerate/verify with:
+#   python3 tools/resolve_donors.py --carve /path/to/audio.rpf
+#
+# Source station is only a comment; the runtime hook serves any donor folder
+# except Flash FM's own stock folder.
+
+# Honey FM
+0x00202835 shake_you_down
+
+# V-Rock
+0x00202845 just_like_paradise
+0x00202846 had_a_dad
+0x00202847 sin_city
+0x0020284b dr_feelgood
+0x00202857 money_for_nothing
+0x00202961 urgent
+
+# The Chamber 106.6
+0x0020285e mutual_death_warrant
+
+# Vice City FM
+0x00202882 she_works_hard_for_the_money
+0x00202883 crime_pays
+
+# VCRR
+0x00202898 dimez_fth_clean
+0x00202899 dimez_fth_dirty
+0x0020289a left_wrist
+0x0020289c bulletproof_ski_mask
+
+# Back Country Radio
+0x002028b3 the_conversation
+
+# Cocoteo FM
+0x002028be largate
+0x002028c0 suzuki
+
+# Emotion 98.3
+0x002028c6 i_guess_thats_why_they_call_it_the_blues
+0x002028c7 trouble
+
+# Flash FM unlockables (single-song wrapper; not in the stock Flash pool)
+0x0020296b mangetout_dare_remix

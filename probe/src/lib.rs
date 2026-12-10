@@ -16,7 +16,7 @@ mod title;
 
 use std::ffi::c_void;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -27,48 +27,16 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.11.2";
+const VERSION: &str = "0.11.3";
 
-/// Thirty distinct music pool entries from other stations (Emotion 98.3, Vice
-/// City FM, VCRR). Distinct handles cannot be de-duplicated by the track
-/// registry, so a randomized native rotation reaches one quickly. They are
-/// only carriers: the playlist hook serves the user's audio for each of them
-/// on the target station, and the donor stations' own playback is untouched.
-pub const CUSTOM_DONORS: [u32; 30] = [
-    // Emotion 98.3 (11)
-    0x0020_280D,
-    0x0020_28C6,
-    0x0020_28C7,
-    0x0020_28C8,
-    0x0020_28C9,
-    0x0020_28CA,
-    0x0020_28CB,
-    0x0020_28CC,
-    0x0020_28CD,
-    0x0020_28CE,
-    0x0020_28CF,
-    // Vice City FM (11)
-    0x0020_2880,
-    0x0020_2881,
-    0x0020_2882,
-    0x0020_2883,
-    0x0020_2884,
-    0x0020_2885,
-    0x0020_2886,
-    0x0020_2887,
-    0x0020_2857,
-    0x0020_2888,
-    0x0020_2889,
-    // VCRR (first 8)
-    0x0020_2894,
-    0x0020_2895,
-    0x0020_2896,
-    0x0020_2897,
-    0x0020_2898,
-    0x0020_2899,
-    0x0020_289A,
-    0x0020_289B,
-];
+/// Donor handles are loaded from `donors.txt` beside the test playlist.
+///
+/// Every donor must be a *single-slot* wrapper. Station pool entries are not
+/// all songs: many are multi-song program blocks. Appending one of those makes
+/// the target station play the whole foreign block, and leaves inside it that
+/// have no synthetic file fall through to their native audio. The resolver
+/// (`tools/resolve_donors.py`) keeps only wrappers with one slot and one bank,
+/// and the playlist generator creates a file for every one of them.
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -128,6 +96,13 @@ pub struct Config {
     /// Pool-entry hashes to append in `Append` mode. Empty means "four copies
     /// of Flash FM's entry[0]" (the original mechanics test).
     pub experiment_entries: Vec<u32>,
+    /// Optional file of `0xhandle leaf` donor lines. Relative paths are
+    /// resolved inside `serve_playlist_dir`; `custom` defaults to `donors.txt`.
+    pub experiment_entries_file: String,
+    /// Append mode normally keeps the station's native pool entries. Turning
+    /// this off is a fast test switch: the relocated metadata contains only the
+    /// donor entries, so every scheduled program is a synthetic one.
+    pub experiment_meta_keep_native: bool,
     /// How many times each configured entry is inserted in `Append` mode.
     pub experiment_meta_copies: u32,
     pub redump_seconds: u64,
@@ -184,6 +159,8 @@ impl Default for Config {
             heartbeat_seconds: 5,
             experiment_meta: MetaExperiment::Off,
             experiment_entries: Vec::new(),
+            experiment_entries_file: String::new(),
+            experiment_meta_keep_native: true,
             experiment_meta_copies: 1,
             redump_seconds: 0,
             max_lines: 200_000,
@@ -333,20 +310,22 @@ fn apply_preset(c: &mut Config) {
             c.trace_awc = true;
             c.trace_awc_paths = false;
         }
-        // Production path: append a foreign donor entry to Flash FM and serve
-        // the station's own `.awc` playlist whenever that donor is scheduled.
-        // No stock song is replaced: the donor plays natively on its own
-        // station, and the redirect is gated to the target station.
+        // Production path: append foreign single-song donors to Flash FM and
+        // serve the matching loose AWC whenever one is scheduled. No stock song
+        // is replaced: the donor plays natively on its own station, and the
+        // redirect is gated to the target station.
         Preset::Custom => {
             c.experiment_meta = MetaExperiment::Append;
-            c.experiment_entries = CUSTOM_DONORS.to_vec();
+            c.experiment_entries.clear();
+            c.experiment_entries_file = "donors.txt".into();
             c.experiment_meta_copies = 1;
             c.serve_playlist = true;
-            // Only the donor stations' folders are served, so Flash's own
-            // songs/idents and shared adverts are untouched.
+            // Serve any donor folder except Flash's own stock folder, so the
+            // list can use carriers from any station. Unlockables live in
+            // `flash_fm_unlockables`, which the trailing separator keeps out.
             c.serve_playlist_leaf.clear();
-            c.serve_playlist_match = "emotion,vice_city_fm,vcrr".into();
-            c.serve_playlist_exclude = "flash_fm".into();
+            c.serve_playlist_match.clear();
+            c.serve_playlist_exclude = "core.radiostation.flash_fm\\".into();
             // Every per-leaf file already declares the right channel id.
             c.patch_awc_id = false;
             c.trace_awc = true;
@@ -357,6 +336,22 @@ fn apply_preset(c: &mut Config) {
             c.trace_lookups = false;
         }
     }
+}
+
+/// Read a donor file. Each non-comment line starts with `0x<handle>`; the
+/// optional second word is the bank leaf used by the playlist generator.
+fn read_entry_file(path: &Path) -> Vec<u32> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    text.lines()
+        .map(|line| line.split('#').next().unwrap_or("").trim())
+        .filter(|line| !line.is_empty())
+        .filter_map(|line| line.split_whitespace().next())
+        .map(|token| token.trim_start_matches("0x").trim_start_matches("0X"))
+        .filter_map(|token| u32::from_str_radix(token, 16).ok())
+        .take(64)
+        .collect()
 }
 
 fn load_config() -> Config {
@@ -438,6 +433,9 @@ fn load_config() -> Config {
                     .take(64)
                     .collect();
             }
+            "experiment_meta_entries_file" => c.experiment_entries_file = v.to_string(),
+            "experiment_meta_keep_native" if on => c.experiment_meta_keep_native = true,
+            "experiment_meta_keep_native" if off => c.experiment_meta_keep_native = false,
             "experiment_meta_copies" => c.experiment_meta_copies = v.parse().unwrap_or(1).min(64),
             "experiment_meta" => {
                 c.experiment_meta = if v.eq_ignore_ascii_case("copy") {
@@ -503,6 +501,20 @@ fn load_config() -> Config {
         let count = crate::radio::playlist_count(&c.serve_playlist_dir);
         if count == 0 {
             // No files yet: do not modify the station at all.
+            c.experiment_meta = MetaExperiment::Off;
+        }
+        if c.experiment_entries.is_empty() && !c.experiment_entries_file.is_empty() {
+            let file = Path::new(&c.experiment_entries_file);
+            let file = if file.is_absolute() {
+                file.to_path_buf()
+            } else {
+                Path::new(&c.serve_playlist_dir).join(file)
+            };
+            c.experiment_entries = read_entry_file(&file);
+        }
+        if c.preset == Preset::Custom && c.experiment_entries.is_empty() {
+            // An empty/missing donor file must not fall back to appending
+            // copies of a stock entry.
             c.experiment_meta = MetaExperiment::Off;
         }
     }
@@ -582,7 +594,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     ));
     if config.serve_playlist {
         log(&format!(
-            "playlist: dir=\"{}\" station=0x{:08x} leaf=\"{}\" match=\"{}\" exclude=\"{}\" files={} donors={}",
+            "playlist: dir=\"{}\" station=0x{:08x} leaf=\"{}\" match=\"{}\" exclude=\"{}\" files={} donors={} donors_file=\"{}\"",
             config.serve_playlist_dir,
             config.serve_playlist_station,
             config.serve_playlist_leaf,
@@ -590,7 +602,11 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             config.serve_playlist_exclude,
             radio::playlist_count(&config.serve_playlist_dir),
             config.experiment_entries.len(),
+            config.experiment_entries_file,
         ));
+        if config.preset == Preset::Custom && config.experiment_entries.is_empty() {
+            log("playlist: no donor handles loaded (check donors.txt); metadata append is disabled");
+        }
     }
     if config.redirect_awc {
         log(&format!(

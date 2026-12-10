@@ -45,14 +45,17 @@ Proven in the title:
 
 - Pool handle -> wrapper -> bank chain, and the station metadata record layout
   (`0x40 + 12*count` entries + inline lookup table).
-- Safe relocation/append of a station record, with `tracks 19 -> 49`.
+- Safe relocation/append of a station record, with `tracks 19 -> 39`.
 - Foreign donor entries enter the native rotation and play on the target station.
 - Loose AWC serving with a matching `joaat(leaf) & 0x1fffffff` channel id; wrong id = silence.
 - Fully synthetic AWC playback, zero game-file modification.
 - 0.11.2 log confirms an appended donor track became Flash's current track
   (`when_the_lights_go_out`, slot `0xe58bf67b`, 179.43 s).
-- Full-length synthetic test files (donor native duration, start beep, 24 kbps) are generated and
-  in `probe/dist/`.
+- Full-length synthetic test files (donor native duration, start beep) are generated at 128 kbps;
+  0.11.3 uses 20 single-slot donors from `donors.txt`, so every donor hit has a synthetic file.
+- The 0.11.2 "foreign songs on Flash" leak was traced to donor handles that pointed at multi-song
+  program blocks (a 46-slot VCRR block containing COOKIN, SOAK_CITY, FRIEND_DO_REMIX, ...). Those
+  are rejected now; only kind-17 wrappers with one slot and one bank are appended.
 
 Still unmeasured or unresolved:
 
@@ -121,13 +124,16 @@ Acceptance: a custom song plays under its own bank leaf, for its own duration, w
 
 ## M4 — Scheduler and station integration
 
+- [x] Reject multi-song program blocks as donors; load single-slot handles from `donors.txt`.
+- [x] Make every donor hit servable by generating one synthetic AWC per donor leaf.
 - [ ] Add a `[play]` counter keyed by slot hash so preloads are not mistaken for plays.
-- [ ] Measure appended share for `K` = 30, 60, all usable donors; compare with `K/(S+K)`.
+- [ ] Measure appended share for `K` = 20, 40, all usable donors; compare with `K/(S+K)`.
 - [ ] Determine whether selection uses a wheel/weights independent of pool count.
 - [ ] Confirm the 12-byte entry `a/b` semantics and the music/speech/ad role flags.
 - [ ] Dynamic `K` bridge: size the donor list from the catalog, capped and configurable.
 - [ ] Multiple stations: per-station folder, donor list and target in the manifest/INI.
 - [ ] Optional stock retention policy: keep (default), hide, or remove; document the risks.
+      The test switch `experiment_meta_keep_native=off` already exercises full replacement.
 - [ ] Premixed stations: leave alone for v1; design a separate insert path later.
 
 ## M5 — Metadata and UI

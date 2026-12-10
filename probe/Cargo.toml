@@ -1,6 +1,6 @@
 [package]
 name = "extended-radios-probe"
-version = "0.11.2"
+version = "0.11.3"
 edition = "2021"
 description = "Read-only radio structure probe for game_scarlett_master.exe 1.0.2.1"
 license = "GPL-3.0-or-later"

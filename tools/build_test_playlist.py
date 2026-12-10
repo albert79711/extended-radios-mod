@@ -2,14 +2,14 @@
 """Generate the synthetic per-leaf test playlist.
 
 The generated `.awc` files are deliberately not tracked: they are large,
-incompressible, and reproducible from `playlists/flash_fm/leaves.txt` plus the
+incompressible, and reproducible from `playlists/flash_fm/donors.txt` plus the
 catalog durations. `probe/build-dist.sh` calls this automatically when the
 playlist is missing.
 
     python3 tools/build_test_playlist.py
     python3 tools/build_test_playlist.py --force --bitrate 128000
 
-Each leaf is generated at the donor's native duration (or 180 s when the
+Each donor leaf is generated at the donor's native duration (or 180 s when the
 catalog has no duration) with a transposed test pattern. 128 kbps matches the
 stock AWC block structure; lower bitrates make each 0x80000 block much longer
 than the engine expects.
@@ -51,16 +51,35 @@ def main() -> int:
     ap.add_argument("--out-dir", default=str(PLAYLIST))
     ap.add_argument("--bitrate", type=int, default=128000)
     ap.add_argument("--force", action="store_true", help="overwrite existing files")
+    ap.add_argument("--keep-extra", action="store_true", help="keep .awc files not in donors.txt")
     ap.add_argument("--seconds", type=float, default=None, help="override every duration")
     args = ap.parse_args()
 
     out = Path(args.out_dir)
+    donors_file = out / "donors.txt"
     leaves_file = out / "leaves.txt"
-    if not leaves_file.exists():
-        raise SystemExit(f"missing {leaves_file}")
-    leaves = [line.strip() for line in leaves_file.read_text().splitlines() if line.strip()]
+    if donors_file.exists():
+        leaves = []
+        for line in donors_file.read_text().splitlines():
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            parts = line.split()
+            if len(parts) < 2:
+                raise SystemExit(f"bad donor line in {donors_file}: {line!r}")
+            leaves.append(parts[1])
+    elif leaves_file.exists():
+        leaves = [line.strip() for line in leaves_file.read_text().splitlines() if line.strip()]
+    else:
+        raise SystemExit(f"missing {donors_file} or {leaves_file}")
     known = durations()
     out.mkdir(parents=True, exist_ok=True)
+
+    keep = {f"{leaf}.awc" for leaf in leaves}
+    if not args.keep_extra:
+        for path in out.glob("*.awc"):
+            if path.name not in keep:
+                path.unlink()
 
     made = skipped = 0
     for index, leaf in enumerate(leaves):

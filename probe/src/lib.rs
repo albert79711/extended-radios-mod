@@ -27,12 +27,14 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.5.0";
+const VERSION: &str = "0.5.1";
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static BASE: AtomicUsize = AtomicUsize::new(0);
 static LOG_LOCK: Mutex<()> = Mutex::new(());
 static LOG_LINES: AtomicU32 = AtomicU32::new(0);
+/// 0 = not checked, 1 = INI read, 2 = no INI beside the DLL (defaults in use).
+static INI_STATE: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -105,8 +107,10 @@ fn load_config() -> Config {
     };
     let ini = path.with_file_name("extended-radios.ini");
     let Ok(text) = std::fs::read_to_string(&ini) else {
+        INI_STATE.store(2, Relaxed);
         return c;
     };
+    INI_STATE.store(1, Relaxed);
     for line in text.lines() {
         let line = line.split(';').next().unwrap_or("").trim();
         let Some((k, v)) = line.split_once('=') else {
@@ -181,8 +185,18 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             .open(&file);
     }
     log(&format!(
-        "Extended Radios probe {VERSION} loaded (pid {}); config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} poll={}ms heartbeat={}s redump={}s",
+        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) experiment_append_tracks={}; config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} poll={}ms heartbeat={}s redump={}s",
         unsafe { GetCurrentProcessId() },
+        SELF_PATH
+            .get()
+            .map(|p| p.with_file_name("extended-radios.ini").display().to_string())
+            .unwrap_or_else(|| "?".into()),
+        match INI_STATE.load(Relaxed) {
+            1 => "read",
+            2 => "not found, using defaults",
+            _ => "not checked",
+        },
+        if config.experiment_append_tracks { "ON" } else { "off" },
         config.dump_on_start,
         config.trace_add_track,
         config.trace_update,
@@ -193,6 +207,9 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         config.heartbeat_seconds,
         config.redump_seconds,
     ));
+    if config.experiment_append_tracks {
+        log("[experiment] armed: will append 4 copies of Flash FM entry[0] during its init");
+    }
 
     // The runtime maps the title some time after the DLL loads.
     let mut title = 0usize;

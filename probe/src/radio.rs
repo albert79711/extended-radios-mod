@@ -104,6 +104,7 @@ static HOOK_STATION_UPDATE: AtomicU64 = AtomicU64::new(0);
 static HOOK_ADD_TRACK: AtomicU64 = AtomicU64::new(0);
 static SKIPPED_STATIONS: AtomicUsize = AtomicUsize::new(0);
 static EXPERIMENT_DONE: AtomicUsize = AtomicUsize::new(0);
+static EXPERIMENT_WAIT_LOGGED: AtomicUsize = AtomicUsize::new(0);
 
 /// Flash FM's config record is 392 bytes; 19 track entries use 0x124, leaving
 /// 100 bytes of slack. Appending four copies of the first entry stays inside
@@ -113,12 +114,19 @@ const EXPERIMENT_RECORD_SIZE: usize = 392;
 const EXPERIMENT_APPEND: usize = 4;
 
 fn run_append_experiment(station: usize, hash: u32) {
-    if hash != EXPERIMENT_STATION || EXPERIMENT_DONE.swap(1, Ordering::AcqRel) != 0 {
+    if hash != EXPERIMENT_STATION || EXPERIMENT_DONE.load(Ordering::Acquire) != 0 {
         return;
     }
     let meta = u64_at(station + STATION_META).unwrap_or(0) as usize;
     if meta < 0x10000 {
-        log("[experiment] meta not ready; skipped");
+        // The metadata block may not be attached on the very first init call.
+        // Do not burn the one-shot here; retry on the next init.
+        if EXPERIMENT_WAIT_LOGGED.swap(1, Ordering::AcqRel) == 0 {
+            log("[experiment] meta not ready yet; will retry on the next init");
+        }
+        return;
+    }
+    if EXPERIMENT_DONE.swap(1, Ordering::AcqRel) != 0 {
         return;
     }
     let count = u32_at(meta + META_TRACK_COUNT).unwrap_or(0) as usize;

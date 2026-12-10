@@ -20,6 +20,12 @@ mods/extended-radios-probe.dll
 mods/extended-radios.ini
 ```
 
+Delete any older `extended-radios-probe.dll` first; a copy made while the game or loader has the
+old one open silently keeps the old build. The first log line starts with
+`Extended Radios probe 0.5.1 loaded` and lists the INI it read plus
+`experiment_append_tracks=off|ON`. **If that line shows an older version or `not found, using
+defaults`, the game did not load this build/INI.**
+
 Start the title, load a save. **Stay in a vehicle with the radio on**, and tune to these in order:
 
 1. The Wipe — leave it playing for 60–90 seconds so at least one track changes.

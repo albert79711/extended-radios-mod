@@ -22,6 +22,9 @@ Each milestone should end with something runnable and a log, not only a theory.
       and derive the safe append slack.
 - [ ] Run the opt-in append experiment on Flash FM and confirm `tracks 19 -> 23` plus four extra
       `[add]` records.
+  - The first attempt ran **0.4.0**, not v5: the log header said `probe 0.4.0 loaded`, so the
+    mods folder still had the previous DLL. 0.5.1 now logs its version, the INI path it read and
+    the experiment state, so this cannot be misdiagnosed again.
 - [ ] Join `extended-radios.log` with the recovered radio catalog to label hashes.
 - [ ] Confirm the 12-byte entry semantics (hash + role/flags/weight) and which entries are music
       vs speech.

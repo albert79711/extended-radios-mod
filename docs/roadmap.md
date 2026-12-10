@@ -63,6 +63,10 @@ Proven in the title:
 - Current test set is four type-`0x00`/`0x04` programs (7 leaves) in group `0xB2`, which Flash
   already selects: Emotion `DRIVE`/`KISS_YOU_ALL_OVER`, a 3-song program, `I_GUESS...`, and
   `DR_FEELGOOD`. `docs/disasm-trackmap.md` and `docs/disasm-scheduler.md` record the evidence.
+- **Confirmed in the title (2026-12-11):** the type-`0x00` 3-song program `0x002029ec` was
+  selected on Flash; `cooties` became the current slot (`0xd0263f80`, 104.94 s), the loose AWC
+  was served from `vcrr_unlockables\cooties`, and the tail transitioned cleanly into a Flash
+  ident. The `[donor] ACTIVE` line and the clean slot-boundary exit confirm the type rule.
 - Duplicate entries do not raise selection share: a 595-entry run (9 donors x 64 copies) still
   scheduled only native tracks. Only distinct program handles matter.
 

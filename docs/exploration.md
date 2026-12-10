@@ -92,6 +92,12 @@ the record during station init. It also hooks `0x144DD3550` and logs unique `typ
 `trace_track_lookup=on`. Together those are the first step to mapping a station's 12-byte entries
 to actual config records.
 
+Inside `0x1414D88E0`, the station map node is actually a small vector of records for the same key;
+`0x1414D8AB0` appends a 16-byte element and maintains a bitmask at vector `+0x10`. The record's
+`+0x01` flags choose the bit (`(record[1] & 3) == 1` sets it). This is likely how the same song
+can carry multiple contexts (music / DJ / advert variants). Any injector must respect that vector
+and bitmask, not just insert a hash-map node.
+
 ## 3. The 32 radio audio entities
 
 `Radio slot init` at `0x025A8140` runs once and creates **8 station slot groups × 4 audio

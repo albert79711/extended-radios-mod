@@ -1487,7 +1487,11 @@ fn patch_awc_ids(buffer: usize, limit: usize, id: u32) -> Option<Vec<String>> {
     Some(changes)
 }
 
-type DeviceOpenFn = unsafe extern "C" fn(usize, usize, usize, u8) -> usize;
+/// `0x142A89670` takes a 5th, stack-passed argument. The bank reader passes 0
+/// there (a fallback device object); omitting it leaves garbage on the stack
+/// and the function dereferences it (`mov rax,[rbx]` with rbx=1) - a real
+/// crash at world load when the first radio stream opens.
+type DeviceOpenFn = unsafe extern "C" fn(usize, usize, usize, usize, usize) -> usize;
 
 /// Wraps the streaming bank reader's device open (`call 0x142A89670`). The
 /// title's own bank reader reaches this call for every AWC it streams. We let
@@ -1518,7 +1522,8 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
             r.rcx as usize,
             r.rdx as usize,
             r.r8 as usize,
-            (r.r9 & 0xff) as u8,
+            r.r9 as usize, // low byte is the "resolve device" flag
+            0,             // 5th argument: fallback device, as the original call site
         )
     };
     let data = mem::u64(r.r8 as usize).unwrap_or(0) as usize;

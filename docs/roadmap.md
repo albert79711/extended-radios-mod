@@ -93,8 +93,11 @@ Two candidates, decide with evidence:
 - [x] Identify the rejected field: the loaded AWC's channel/stream id is `joaat(bank leaf) &
       0x1fffffff`, and the title resolves the song's channel by that id. A redirected donor file
       carries the donor's id and finds no channel.
-- [ ] Run the in-memory id patch (`patch_awc_id=on`, set by `preset=redirect`) at `0x4888A`: if the
-      donor audio now plays under the scheduled name, the serving contract is name + matching id.
+- [x] Run the in-memory id patch (`patch_awc_id=on`, set by `preset=redirect`): the 0.10.3 hook
+      crashed at world load because the re-issued device open (`0x142A89670`) needs its 5th
+      stack-passed argument. Fixed in 0.10.4 (pass it as 0).
+- [ ] Confirm the id patch: if the donor audio now plays under the scheduled name, the serving
+      contract is name + matching id.
 - [ ] Hook the load boundary and serve a DLL-owned AWC for a donor/custom bank name.
 - [ ] **Archive path**: keep as a fallback only; larp/another host overlay and RPF9 writing are not
       needed if the load boundary works.

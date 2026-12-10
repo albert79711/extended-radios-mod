@@ -367,6 +367,13 @@ So a custom or redirected AWC must answer to the id of the *name it is served as
 id. Probe 0.10.3 patches the mapped AWC at the load boundary in memory and logs
 `[awc] id patch ...`; this settles whether the id (and not size/duration) is the last blocker.
 
+The first 0.10.3 run crashed at world load, exactly when the first radio AWC was opened:
+`0xc0000005` at `larp-image+0x2A896F6` (`mov rax,[rbx]`, `rbx=1`), called from the probe. The hook
+re-issues the device open but only passed four arguments. `0x142A89670` reads a **5th, stack-passed
+argument** at `[rsp+0x180]` (the caller's `[rsp+0x20]`, where `0xfc236` writes `0`); without it the
+callee used stack garbage as the fallback device. Probe 0.10.4 passes the 5th argument as `0` and
+keeps the original `r9` device flag.
+
 The station folder is the station key without `radio_` (`flash_fm`, `dirty_south_classics`, …).
 While one station plays, the game preloads AWCs for others, and the cached slot printed with a
 request can be one song behind; the path leaf is the reliable identifier.

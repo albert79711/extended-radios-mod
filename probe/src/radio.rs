@@ -10,7 +10,7 @@
 //!   - optionally, audio-config track lookups and radio submix volumes.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use crate::hook::{hook_entry, write_live, Patch, Regs};
@@ -26,6 +26,18 @@ pub const RVA_STATION_UPDATE: usize = 0x050E_55F0;
 pub const RVA_ADD_TRACK: usize = 0x014D_88E0;
 pub const RVA_SET_OUTPUT_VOLUMES: usize = 0x04EE_DE30;
 pub const RVA_LOOKUP_RECORD: usize = 0x04DD_3550;
+/// `audRadioStationManager::GetPlayerRadioStation`: rcx = manager, returns the
+/// station object the local player is tuned to (0 when on foot / radio off).
+/// 0x00127200 + mov 0x1c0(rax),rax after the manager lookup.
+pub const RVA_GET_PLAYER_STATION: usize = 0x0012_7200;
+/// `GetCurrentStationHash`: writes the player's station hash through rcx.
+pub const RVA_GET_STATION_HASH: usize = 0x04C0_7EE0;
+/// `GetTimePlayed(hash) -> f32`; `GetTimeRemaining(hash) -> f32`.
+pub const RVA_GET_TIME_PLAYED: usize = 0x04C0_8E80;
+pub const RVA_GET_TIME_REMAINING: usize = 0x04C0_8ED0;
+
+type GetPlayerStationFn = unsafe extern "C" fn(usize) -> usize;
+type GetTimeFn = unsafe extern "C" fn(u32) -> f32;
 
 const ENTRY_INIT_STATIONS: &[u8] = &[
     0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xE0, 0x00, 0x00, 0x00,
@@ -68,6 +80,18 @@ static SEEN_TRACK_ADDS: Mutex<Option<HashSet<(usize, usize)>>> = Mutex::new(None
 static TRACK_HASHES: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
 static SUBMIX_LAST: Mutex<Option<HashMap<u32, u32>>> = Mutex::new(None);
 static LAST_MANAGER: AtomicUsize = AtomicUsize::new(0);
+
+/// The station object the local player is tuned to, refreshed by the worker.
+static PLAYER_STATION: AtomicUsize = AtomicUsize::new(0);
+static PLAYER_HASH: AtomicU32 = AtomicU32::new(0);
+static PLAYER_TRACK: AtomicUsize = AtomicUsize::new(0);
+/// Total times each hook ran, so the heartbeat can prove the hooks are alive
+/// even when a quiet station produces no state change.
+static HOOK_INIT_STATIONS: AtomicU64 = AtomicU64::new(0);
+static HOOK_STATION_INIT: AtomicU64 = AtomicU64::new(0);
+static HOOK_STATION_UPDATE: AtomicU64 = AtomicU64::new(0);
+static HOOK_ADD_TRACK: AtomicU64 = AtomicU64::new(0);
+static SKIPPED_STATIONS: AtomicUsize = AtomicUsize::new(0);
 
 #[inline]
 fn u8_at(a: usize) -> Option<u8> {
@@ -147,6 +171,20 @@ fn station_label(hash: u32) -> String {
         format!("0x{hash:08x}")
     } else {
         format!("0x{hash:08x} ({n})")
+    }
+}
+
+fn is_known_station(hash: u32) -> bool {
+    !station_name(hash).is_empty()
+}
+
+/// Station metadata hash, without dumping the rest of the object.
+fn station_hash(station: usize) -> u32 {
+    let meta = u64_at(station + STATION_META).unwrap_or(0) as usize;
+    if meta > 0x10000 {
+        u32_at(meta + META_HASH).unwrap_or(0)
+    } else {
+        0
     }
 }
 
@@ -283,9 +321,136 @@ fn dump_current_track(tag: &str, station: usize) {
         duration,
     ));
     log(&format!(
-        "[{tag}] current[0..0x80]={}",
-        read_hex(track, 0x80)
+        "[{tag}] current[0..0x100]={}",
+        read_hex(track, 0x100)
     ));
+}
+
+const STATION_SIZE: usize = 0x660;
+
+/// Ask the title which station the local player is tuned to. The getter only reads
+/// the manager and its listener entity, so this is safe to call from the worker.
+pub fn get_player_station(base: usize) -> usize {
+    if base == 0 {
+        return 0;
+    }
+    let mgr = u64_at(base + RVA_STATION_MGR).unwrap_or(0) as usize;
+    if mgr < 0x10000 {
+        return 0;
+    }
+    // Do not call into the title before the station array is populated: early in
+    // startup the manager object exists but its listener lookup is not ready.
+    let num = u32_at(mgr + MGR_NUM_STATIONS).unwrap_or(0);
+    if num == 0 || num > 4096 {
+        return 0;
+    }
+    let get: GetPlayerStationFn = unsafe { std::mem::transmute(base + RVA_GET_PLAYER_STATION) };
+    let station = unsafe { get(mgr) };
+    if station < 0x10000 {
+        0
+    } else {
+        station
+    }
+}
+
+pub fn time_played(base: usize, hash: u32) -> f32 {
+    if base == 0 || hash == 0 {
+        return 0.0;
+    }
+    let get: GetTimeFn = unsafe { std::mem::transmute(base + RVA_GET_TIME_PLAYED) };
+    unsafe { get(hash) }
+}
+
+pub fn player_station() -> usize {
+    PLAYER_STATION.load(Ordering::Acquire)
+}
+
+pub fn player_hash() -> u32 {
+    PLAYER_HASH.load(Ordering::Acquire)
+}
+
+pub fn player_track() -> usize {
+    PLAYER_TRACK.load(Ordering::Acquire)
+}
+
+/// Called by the worker. Logs when the player tunes in/out, switches station, or
+/// when the station's current-track pointer changes. Returns true on a change.
+pub fn poll_player(base: usize) -> bool {
+    let station = get_player_station(base);
+    let prev_station = PLAYER_STATION.load(Ordering::Acquire);
+    if station == 0 {
+        if prev_station != 0 {
+            PLAYER_STATION.store(0, Ordering::Release);
+            PLAYER_HASH.store(0, Ordering::Release);
+            PLAYER_TRACK.store(0, Ordering::Release);
+            log("[player] radio off (getter returned 0)");
+            return true;
+        }
+        return false;
+    }
+
+    let meta = u64_at(station + STATION_META).unwrap_or(0) as usize;
+    let hash = if meta > 0x10000 {
+        u32_at(meta + META_HASH).unwrap_or(0)
+    } else {
+        0
+    };
+    let track = u64_at(station + STATION_CURRENT_TRACK).unwrap_or(0) as usize;
+    let prev_track = PLAYER_TRACK.load(Ordering::Acquire);
+    PLAYER_STATION.store(station, Ordering::Release);
+    PLAYER_HASH.store(hash, Ordering::Release);
+    PLAYER_TRACK.store(track, Ordering::Release);
+
+    if station != prev_station {
+        log(&format!(
+            "[player] tuned station=0x{station:x} hash={} meta=0x{meta:x} track=0x{track:x}",
+            station_label(hash)
+        ));
+        // The whole object is small and only dumped on a tuning change. It shows
+        // where the current track, playlist and mixer pointers live.
+        log(&format!(
+            "[player] station[0..0x660]={}",
+            read_hex(station, STATION_SIZE)
+        ));
+        dump_station("player", station);
+        return true;
+    }
+
+    if track != prev_track {
+        log(&format!(
+            "[player] track change station={} track=0x{track:x}",
+            station_label(hash)
+        ));
+        dump_current_track("player", station);
+        return true;
+    }
+    false
+}
+
+/// One concise line for the worker heartbeat.
+pub fn heartbeat(base: usize) -> String {
+    let station = player_station();
+    let hash = player_hash();
+    let track = player_track();
+    let hash_label = if hash == 0 {
+        "-".to_string()
+    } else {
+        station_label(hash)
+    };
+    let duration = if track > 0x10000 {
+        u32_at(track + 8).unwrap_or(0)
+    } else {
+        0
+    };
+    let played = time_played(base, hash);
+    format!(
+        "[tick] init={} station_init={} update={} add={} skipped={} player=0x{station:x} station={hash_label} track=0x{track:x} pos={played:.1}s dur={duration}ms",
+        HOOK_INIT_STATIONS.load(Ordering::Relaxed),
+        HOOK_STATION_INIT.load(Ordering::Relaxed),
+        HOOK_STATION_UPDATE.load(Ordering::Relaxed),
+        HOOK_ADD_TRACK.load(Ordering::Relaxed),
+        SKIPPED_STATIONS.load(Ordering::Relaxed),
+    )
 }
 
 /// Dump the manager, every station and the 32 radio audio slots named `RadioDjSc_*`, `RadioDSP_*`,
@@ -310,14 +475,26 @@ pub fn dump_manager(base: usize) {
         ));
         return;
     }
+    let player = player_station();
+    let mut known = 0usize;
+    let mut unknown = 0usize;
     for i in 0..num {
         let st = u64_at(mgr + MGR_STATIONS + i as usize * 8).unwrap_or(0) as usize;
-        if st > 0x10000 {
+        if st <= 0x10000 {
+            continue;
+        }
+        let hash = station_hash(st);
+        if is_known_station(hash) || st == player {
             dump_station(&format!("station[{i:02}]"), st);
+            known += 1;
         } else {
-            log(&format!("[station[{i:02}]] empty slot"));
+            unknown += 1;
         }
     }
+    SKIPPED_STATIONS.fetch_add(unknown, Ordering::Relaxed);
+    log(&format!(
+        "[manager] dumped {known} station objects, skipped {unknown} internal/NPC/placed objects"
+    ));
     LAST_MANAGER.store(mgr, Ordering::Release);
 }
 
@@ -342,13 +519,20 @@ pub fn dump_slots(base: usize) {
 // ---- hooks ----
 
 unsafe extern "C" fn before_init_stations(regs: *mut Regs) {
+    HOOK_INIT_STATIONS.fetch_add(1, Ordering::Relaxed);
     let r = unsafe { &*regs };
     log(&format!("[hook] InitStations(mgr=0x{:x}) entered", r.rcx));
 }
 
 unsafe extern "C" fn before_station_init(regs: *mut Regs) {
+    HOOK_STATION_INIT.fetch_add(1, Ordering::Relaxed);
     let station = unsafe { &*regs }.rcx as usize;
     if station < 0x10000 {
+        return;
+    }
+    let hash = station_hash(station);
+    if !is_known_station(hash) {
+        SKIPPED_STATIONS.fetch_add(1, Ordering::Relaxed);
         return;
     }
     let mut seen = SEEN_STATIONS.lock().unwrap_or_else(|e| e.into_inner());
@@ -361,6 +545,7 @@ unsafe extern "C" fn before_station_init(regs: *mut Regs) {
 }
 
 unsafe extern "C" fn before_add_track(regs: *mut Regs) {
+    HOOK_ADD_TRACK.fetch_add(1, Ordering::Relaxed);
     if !CONFIG.get().is_some_and(|c| c.trace_add_track) {
         return;
     }
@@ -370,18 +555,16 @@ unsafe extern "C" fn before_add_track(regs: *mut Regs) {
     if station < 0x10000 || record < 0x10000 {
         return;
     }
+    let station_hash = station_hash(station);
+    if !is_known_station(station_hash) && station != player_station() {
+        return;
+    }
     let mut seen = SEEN_TRACK_ADDS.lock().unwrap_or_else(|e| e.into_inner());
     let set = seen.get_or_insert_with(HashSet::new);
     if set.len() >= 4096 || !set.insert((station, record)) {
         return;
     }
     drop(seen);
-    let meta = u64_at(station + STATION_META).unwrap_or(0) as usize;
-    let station_hash = if meta > 0x10000 {
-        u32_at(meta + META_HASH).unwrap_or(0)
-    } else {
-        0
-    };
     let map_key = u32_at(record + 8).unwrap_or(0);
     log(&format!(
         "[add] station=0x{station:x} hash={} record=0x{record:x} map_key=0x{map_key:08x} r8=0x{:x} r9=0x{:x}",
@@ -393,11 +576,16 @@ unsafe extern "C" fn before_add_track(regs: *mut Regs) {
 }
 
 unsafe extern "C" fn before_station_update(regs: *mut Regs) {
+    HOOK_STATION_UPDATE.fetch_add(1, Ordering::Relaxed);
     if !CONFIG.get().is_some_and(|c| c.trace_update) {
         return;
     }
     let station = unsafe { &*regs }.rcx as usize;
     if station < 0x10000 {
+        return;
+    }
+    let trace_all = CONFIG.get().is_some_and(|c| c.trace_update_all);
+    if !trace_all && station != player_station() {
         return;
     }
     let current = u64_at(station + STATION_CURRENT_TRACK).unwrap_or(0) as usize;
@@ -430,8 +618,8 @@ unsafe extern "C" fn before_station_update(regs: *mut Regs) {
         duration,
     ));
     log(&format!(
-        "[update] current[0..0x80]={}",
-        read_hex(current, 0x80)
+        "[update] current[0..0x100]={}",
+        read_hex(current, 0x100)
     ));
 }
 

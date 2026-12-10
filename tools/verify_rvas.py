@@ -66,6 +66,10 @@ RVAS = {
     "AWC path formatter": (0x0004_8BA0, None),
     "audioconfig.dat init": (0x025A_4E10, None),
     "Current station hash getter": (0x04C0_7EE0, None),
+    "GetPlayerRadioStation": (
+        0x0012_7200,
+        "48 83 EC 28 E8 57 D3 EA 04",
+    ),
 }
 
 

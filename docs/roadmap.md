@@ -6,7 +6,11 @@ Each milestone should end with something runnable and a log, not only a theory.
 
 - [x] Identify manager, station objects, metadata track list, track map, current track, radio slots.
 - [x] Build read-only probe DLL with entry hooks.
-- [ ] Run on a real save, tune several stations, open the radio wheel.
+- [x] First live run: 141 station objects, 23 UI stations, init dumps and resolved track records.
+- [x] Probe v2: `GetPlayerRadioStation` polling, player-only update/add filtering, `[tick]`
+      heartbeat. Removes NPC/placed-radio spam and makes a stalled log obvious.
+- [ ] Run v2 on a real save (The Vault → The Wipe → one music station) and capture `[player]`
+      tuning and track changes.
 - [ ] Join `extended-radios.log` with the recovered radio catalog to label hashes.
 - [ ] Confirm the 12-byte entry semantics (hash + role/flags/weight) and which entries are music
       vs speech.

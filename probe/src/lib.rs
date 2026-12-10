@@ -27,7 +27,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.1.0";
+const VERSION: &str = "0.2.0";
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -39,8 +39,11 @@ pub struct Config {
     pub dump_on_start: bool,
     pub trace_add_track: bool,
     pub trace_update: bool,
+    pub trace_update_all: bool,
     pub trace_track_lookup: bool,
     pub trace_submixes: bool,
+    pub player_poll_ms: u64,
+    pub heartbeat_seconds: u64,
     pub redump_seconds: u64,
     pub max_lines: u32,
 }
@@ -51,8 +54,11 @@ impl Default for Config {
             dump_on_start: true,
             trace_add_track: true,
             trace_update: true,
+            trace_update_all: false,
             trace_track_lookup: false,
             trace_submixes: false,
+            player_poll_ms: 250,
+            heartbeat_seconds: 5,
             redump_seconds: 0,
             max_lines: 200_000,
         }
@@ -115,10 +121,14 @@ fn load_config() -> Config {
             "trace_add_track" if off => c.trace_add_track = false,
             "trace_update" if on => c.trace_update = true,
             "trace_update" if off => c.trace_update = false,
+            "trace_update_all" if on => c.trace_update_all = true,
+            "trace_update_all" if off => c.trace_update_all = false,
             "trace_track_lookup" if on => c.trace_track_lookup = true,
             "trace_track_lookup" if off => c.trace_track_lookup = false,
             "trace_submixes" if on => c.trace_submixes = true,
             "trace_submixes" if off => c.trace_submixes = false,
+            "player_poll_ms" => c.player_poll_ms = v.parse().unwrap_or(c.player_poll_ms),
+            "heartbeat_seconds" => c.heartbeat_seconds = v.parse().unwrap_or(c.heartbeat_seconds),
             "redump_seconds" => c.redump_seconds = v.parse().unwrap_or(0),
             "max_lines" => c.max_lines = v.parse().unwrap_or(c.max_lines),
             _ => {}
@@ -167,13 +177,16 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             .open(&file);
     }
     log(&format!(
-        "Extended Radios probe {VERSION} loaded (pid {}); config dump_on_start={} add_track={} update={} lookup={} submixes={} redump={}s",
+        "Extended Radios probe {VERSION} loaded (pid {}); config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} poll={}ms heartbeat={}s redump={}s",
         unsafe { GetCurrentProcessId() },
         config.dump_on_start,
         config.trace_add_track,
         config.trace_update,
+        config.trace_update_all,
         config.trace_track_lookup,
         config.trace_submixes,
+        config.player_poll_ms,
+        config.heartbeat_seconds,
         config.redump_seconds,
     ));
 
@@ -201,16 +214,46 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         Err(e) => log(&format!("radio hooks NOT installed: {e}")),
     }
 
+    if config.dump_on_start {
+        radio::dump_manager_once(title);
+    }
+
+    let mut last_manager_try = Instant::now();
+    let mut last_poll = Instant::now();
+    let mut last_heartbeat = Instant::now();
     let mut last_redump = Instant::now();
     loop {
-        std::thread::sleep(Duration::from_secs(2));
-        if config.dump_on_start && radio::last_manager() == 0 {
+        std::thread::sleep(Duration::from_millis(100));
+        let now = Instant::now();
+
+        if config.player_poll_ms > 0
+            && now.duration_since(last_poll) >= Duration::from_millis(config.player_poll_ms)
+        {
+            last_poll = now;
+            radio::poll_player(title);
+        }
+
+        // The manager pointer appears a few seconds in; keep trying until the
+        // first successful walk, then never repeat unless redump_seconds is set.
+        if config.dump_on_start
+            && radio::last_manager() == 0
+            && now.duration_since(last_manager_try) >= Duration::from_secs(2)
+        {
+            last_manager_try = now;
             radio::dump_manager_once(title);
         }
-        if config.redump_seconds > 0
-            && last_redump.elapsed() >= Duration::from_secs(config.redump_seconds)
+
+        if config.heartbeat_seconds > 0
+            && now.duration_since(last_heartbeat) >= Duration::from_secs(config.heartbeat_seconds)
         {
-            last_redump = Instant::now();
+            last_heartbeat = now;
+            log(&radio::heartbeat(title));
+        }
+
+        if config.redump_seconds > 0
+            && now.duration_since(last_redump) >= Duration::from_secs(config.redump_seconds)
+        {
+            last_redump = now;
             radio::dump_manager(title);
         }
     }

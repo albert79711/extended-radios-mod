@@ -158,6 +158,7 @@ station count in the manager is separate from this 16-slot audio bank loop.
 | `GetRadioStationUiData` | `0x04C07E20` | wrapper around manager UI table (`mgr+0x08`, count `mgr+0x10`) |
 | current station hash getter | `0x04C07EE0` | manager → current station → `+0x1C0` → `+0x360` → `+0x08` |
 | current station getter | `0x04C07EA0` | manager → `0x140127200` → worker |
+| `GetPlayerRadioStation` | `0x00127200` | rcx = manager; returns `[listener+0x1C0]`, 0 if none |
 | `GetTimePlayed` | `0x04C08E80` | station hash → current track |
 | `GetTimeRemaining` | `0x04C08ED0` | station hash → current track |
 | `GetTrackDuration` | `0x04C08F70` | current track `+0x2F8` → `+0x08` |
@@ -165,6 +166,30 @@ station count in the manager is separate from this 16-slot audio bank loop.
 The radio wheel (`WeaponWheelRoot` / `WeaponWheelController`) is a separate UI system; bbc-mods
 documents its hashes and field offsets (`0xAAE9639C` / `0xD00D4C5F`). We will need it for showing
 custom track titles/progress in the wheel, but it is not required to prove the station pool.
+
+### Player-station probe (v2)
+
+The first log showed two problems that are now fixed in the probe:
+
+1. `audRadioStation::Init` runs for every internal audio object, not just the 23 UI stations
+   (141 objects, 23 known hashes). NPC vehicles and placed radios then keep calling `Update`,
+   which flooded `[update]` and buried the actual test.
+2. The log stopped at 12:13 even though play continued, so we could not tell whether the hooks
+   kept running. There was no liveness signal.
+
+The probe now resolves **the local player's station** through
+`GetPlayerRadioStation` (`RVA 0x127200`, `rcx = g_RadioStationManager`, returns
+`[listener+0x1C0]`), polls it every 250 ms, and logs:
+
+- `[player] tuned ...` when the player enters a vehicle/starts a station,
+- `[player] station[0..0x660]=...` once per tuning change (the whole station object),
+- `[player] track change ...` plus the current-track bytes when `station+0x2F8` changes,
+- `[tick] ...` every 5 s with hook counters and player station/track/duration.
+
+`[update]` and `[add]` are now filtered to the 23 known station hashes (or the current player
+station), and the manager dump skips internal objects. The raw `+0x2F8` values seen at
+`InitStations` time are not pointers yet; they only become valid once the station is playing.
+That is why the first log's "current track" values looked like floats or debris.
 
 ## 6. The premixed exception
 

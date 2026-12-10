@@ -65,12 +65,15 @@ dumping the real station/track structures and the audio-config lookups.
 1. finds the mapped title build,
 2. hooks `InitStations`, `audRadioStation::Init`, `audRadioStation::Update`, and optionally the
    audio-config lookup / radio submix volume function,
-3. writes `extended-radios.log` beside the DLL with:
+3. resolves **the local player's station** through `GetPlayerRadioStation` (`0x127200`) and
+   filters station traffic to that object (NPC vehicles and placed radios are ignored),
+4. writes `extended-radios.log` beside the DLL with:
+   - a 5-second `[tick]` heartbeat with hook counters and the player's station/track/duration,
    - the manager, station count, wheel count,
-   - every station's hash, flags, wheel position, metadata block,
+   - each of the 23 UI stations' hash, flags, wheel position and metadata block,
    - every 12-byte track-list entry,
    - the station's track hash map (key → data pointer),
-   - the current track when it changes (pointer, duration, hash-map key),
+   - the whole player station object and current-track bytes on each tuning change,
    - the 32 `RadioDjSc/DSP/M/S` slot IDs.
 
 It never writes game memory. Install instructions and the log format are in
@@ -108,11 +111,15 @@ extended-radios-probe.dll prebuilt probe
 ```sh
 cd probe
 cargo xwin build --release --target x86_64-pc-windows-msvc
-# output: target/x86_64-pc-windows-msvc/release/extended_radios_probe.dll
+# Cargo names the output extended_radios_probe.dll; publish it under the
+# canonical hyphenated name used by the repo and the log file:
+cp target/x86_64-pc-windows-msvc/release/extended_radios_probe.dll \
+   ../extended-radios-probe.dll
 ```
 
-Copy the DLL and `extended-radios.ini` into a larp `mods` folder, start the title, load a save,
-tune a few stations, then send `extended-radios.log`.
+Copy `extended-radios-probe.dll` and `probe/extended-radios.ini` into a larp `mods` folder, start
+the title, load a save, tune The Vault, then The Wipe, then a normal music station, and send
+`extended-radios.log`.
 
 ## Attribution / license
 

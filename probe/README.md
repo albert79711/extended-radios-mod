@@ -20,14 +20,21 @@ mods/extended-radios-probe.dll
 mods/extended-radios.ini
 ```
 
-Start the title, load a save, tune to several stations (including one music station and one talk
-station), open the radio wheel, wait a few seconds, then close the title.
+Start the title, load a save. **Stay in a vehicle with the radio on for at least 20 seconds per
+station**, and tune to these in order:
+
+1. The Vault Radio (the premixed station).
+2. The Wipe.
+3. One normal music station, e.g. Flash FM or V-Rock.
+
+Leave the game running for a minute after tuning, then exit normally.
 
 ## What it writes
 
 `extended-radios.log` beside the DLL, cleared at each start. Important lines:
 
 ```
+[tick] init=... station_init=... update=... add=... skipped=... player=0x... station=0x... (Name) track=0x... pos=...s dur=...ms
 [manager] ptr=... num_stations=23 num_wheel=...
 [slots] RadioDjSc_0..7 = [...]
 [slots] RadioDSP_0..7 = [...]
@@ -37,15 +44,21 @@ station), open the radio wheel, wait a few seconds, then close the title.
 [station[00]] meta[0..0x40]=...
 [station[00]] track[000] hash=0x... a=0x... b=0x... raw=...
 [station[00]] map[0000/00] node=0x... key=0x... data=0x... raw=...
-[station[00]] current track=0x... key=... duration=...ms ...
+[player] tuned station=0x... hash=0x... (Name) meta=0x... track=0x...
+[player] station[0..0x660]=...
+[player] track change station=0x... (Name) track=0x...
 [update] station=0x... (Name) current=0x... key=... duration=...ms
 ```
 
+- `[tick]` is the liveness heartbeat (every 5 s). It proves the worker and the hooks are still
+  alive, and shows the player's current station even when nothing changes.
+- `[player]` is driven by `GetPlayerRadioStation` (`RVA 0x127200`) and is **only the local
+  player**, not NPC vehicles or placed radios.
 - `[station[...]]` blocks are dumped from `audRadioStation::Init` and from the manager after
-  startup.
+  startup, filtered to the 23 UI stations (plus the player's station if it is new).
 - `track[...]` is the **native pool**: 12-byte entries from `meta+0x40`.
 - `map[...]` is the station's resolved track hash map.
-- `[update]` is the live current track when it changes.
+- `[update]` is the current track when the **player's** station changes it.
 - `[lookup]` (optional) is the audio-config record lookup of type `0x1C`.
 - `[submix]` (optional) is a radio submix volume change.
 
@@ -57,20 +70,25 @@ station), open the radio wheel, wait a few seconds, then close the title.
 dump_on_start=on
 trace_add_track=on
 trace_update=on
+trace_update_all=off
+player_poll_ms=250
+heartbeat_seconds=5
 trace_track_lookup=off
 trace_submixes=off
 redump_seconds=0
 max_lines=200000
 ```
 
-Turn `trace_track_lookup=on` for a short run when mapping track records. Turn
-`trace_submixes=on` only for a short experiment (it runs on the audio thread).
+`trace_update` now logs only the local player's station. Set `trace_update_all=on` only for a
+short experiment if you need NPC/placed-radio traffic. Turn `trace_track_lookup=on` for a short
+run when mapping track records. Turn `trace_submixes=on` only for a short experiment (it runs on
+the audio thread).
 
 ## Send back
 
-`extended-radios.log` plus which stations you tuned and whether the log shows 23 stations. If the
-manager dump is missing, set `redump_seconds=10` and run again; the title may have passed
-`InitStations` before the DLL loaded.
+`extended-radios.log` plus which stations you tuned, and the wall-clock time you started playing.
+If the log stops before you exited, that itself is the clue: the process ended, the DLL was
+unloaded, or the title build changed. The `[tick]` heartbeat makes that obvious.
 
 ## Safety
 

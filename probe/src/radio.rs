@@ -1621,8 +1621,8 @@ unsafe extern "C" fn before_adat_parse(regs: *mut Regs) {
     // Playlist serving: only the file the hook actually opened may be patched.
     // Consume the marker once so a later stock parse is left untouched.
     if c.serve_playlist {
-        let served = LAST_SERVED.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if served.as_deref() != Some(lower.as_str()) {
+        let key = bank_key(&lower);
+        if !served_take(&key) {
             return;
         }
     }
@@ -1719,8 +1719,46 @@ unsafe fn probe_host_paths(open: DeviceOpenFn) {
 
 /// Playlist files already discovered for `serve_playlist_dir`, sorted by name.
 static PLAYLIST_FILES: Mutex<Option<Vec<String>>> = Mutex::new(None);
-static PLAYLIST_NEXT: AtomicUsize = AtomicUsize::new(0);
 static PLAYLIST_LOGGED: AtomicUsize = AtomicUsize::new(0);
+/// Bank keys the playlist hook actually opened, consumed by the parser so the
+/// id rewrite touches only those files (never a stock song).
+static SERVED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+/// Normalize a device path or builder name to `core.radiostation.<folder>\<leaf>`.
+fn bank_key(path: &str) -> String {
+    let lower = path.to_ascii_lowercase();
+    let start = lower.find("core.radiostation.").unwrap_or(0);
+    let mut key = &lower[start..];
+    if let Some(end) = key.rfind(".awc") {
+        key = &key[..end];
+    }
+    key.to_string()
+}
+
+fn served_contains(key: &str) -> bool {
+    SERVED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|set| set.contains(key))
+}
+
+fn served_take(key: &str) -> bool {
+    SERVED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+        .is_some_and(|set| set.remove(key))
+}
+
+fn served_mark(key: String) {
+    let mut guard = SERVED.lock().unwrap_or_else(|e| e.into_inner());
+    let set = guard.get_or_insert_with(HashSet::new);
+    if set.len() > 4096 {
+        set.clear();
+    }
+    set.insert(key);
+}
 
 fn playlist_scan(dir: &str) -> Vec<String> {
     let mut files = Vec::new();
@@ -1740,13 +1778,26 @@ fn playlist_scan(dir: &str) -> Vec<String> {
     files
 }
 
-/// Number of `.awc` files in the playlist folder; used to size the metadata
-/// append before the title starts.
+/// Number of `.awc` files in the playlist folder.
 pub fn playlist_count(dir: &str) -> usize {
     playlist_scan(dir).len()
 }
 
-fn playlist_next(dir: &str) -> Option<String> {
+/// Lower-case bank leaf (the last component of a bank key).
+fn leaf_name(key: &str) -> &str {
+    key.rsplit(['\\', '/']).next().unwrap_or(key)
+}
+
+/// Prefer a file generated specifically for this donor leaf
+/// (`<playlist_dir>\<leaf>.awc`), so its AWC already declares the right id.
+fn playlist_leaf_file(dir: &str, leaf: &str) -> Option<String> {
+    let path = std::path::Path::new(dir).join(format!("{leaf}.awc"));
+    path.is_file().then(|| path.display().to_string())
+}
+
+/// Stable file choice: the same donor always gets the same file, even when the
+/// engine opens it twice, while different donors spread across the playlist.
+fn playlist_for(dir: &str, key: &str) -> Option<String> {
     let mut cache = PLAYLIST_FILES.lock().unwrap_or_else(|e| e.into_inner());
     if cache.is_none() {
         *cache = Some(playlist_scan(dir));
@@ -1755,13 +1806,13 @@ fn playlist_next(dir: &str) -> Option<String> {
     if files.is_empty() {
         return None;
     }
-    let index = PLAYLIST_NEXT.fetch_add(1, Ordering::Relaxed) % files.len();
-    Some(files[index].clone())
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in key.as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    Some(files[(hash as usize) % files.len()].clone())
 }
-
-/// Last AWC path the playlist hook served, consumed by the ADAT parser so the
-/// id rewrite touches only that file (never a stock song).
-static LAST_SERVED: Mutex<Option<String>> = Mutex::new(None);
 
 /// Wraps the streaming bank reader's device open (`call 0x142A89670`). The
 /// title's own bank reader reaches this call for every AWC it streams. We let
@@ -1803,6 +1854,16 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
     if config.serve_playlist {
         let leaf = config.serve_playlist_leaf.to_ascii_lowercase();
         let leaf_ok = leaf.is_empty() || lower.contains(&leaf);
+        let required = if config.serve_playlist_match.is_empty() {
+            true
+        } else {
+            config
+                .serve_playlist_match
+                .split(',')
+                .map(|part| part.trim().to_ascii_lowercase())
+                .filter(|part| !part.is_empty())
+                .any(|part| lower.contains(&part))
+        };
         let excluded = !config.serve_playlist_exclude.is_empty()
             && config
                 .serve_playlist_exclude
@@ -1812,8 +1873,17 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
         let station = player_hash();
         let matches_station =
             config.serve_playlist_station == 0 || station == config.serve_playlist_station;
-        if matches_station && leaf_ok && !excluded && !config.serve_playlist_dir.is_empty() {
-            if let Some(file) = playlist_next(&config.serve_playlist_dir) {
+        if matches_station
+            && leaf_ok
+            && required
+            && !excluded
+            && !config.serve_playlist_dir.is_empty()
+        {
+            let key = bank_key(&path);
+            let leaf = leaf_name(&key);
+            let file = playlist_leaf_file(&config.serve_playlist_dir, leaf)
+                .or_else(|| playlist_for(&config.serve_playlist_dir, &key));
+            if let Some(file) = file {
                 let Ok(serve) = CString::new(file.clone()) else {
                     r.rax = 0;
                     return;
@@ -1831,15 +1901,12 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
                 let size = mem::u64(r.r8 as usize).unwrap_or(0);
                 if PLAYLIST_LOGGED.fetch_add(1, Ordering::Relaxed) < 64 {
                     log(&format!(
-                        "[playlist] station=0x{station:08x} \"{path}\" -> \"{file}\" ret=0x{ret:x} status=0x{status:08x} size=0x{size:x}"
+                        "[playlist] station=0x{station:08x} \"{key}\" -> \"{file}\" ret=0x{ret:x} status=0x{status:08x} size=0x{size:x}"
                     ));
                 }
                 let ok = status != u32::MAX && size != 0;
                 if ok {
-                    // The builder's `LAST_AWC_REQUEST` has no `.awc`, while the
-                    // device path does; normalize so the parser can match it.
-                    let served = lower.strip_suffix(".awc").unwrap_or(&lower).to_string();
-                    *LAST_SERVED.lock().unwrap_or_else(|e| e.into_inner()) = Some(served);
+                    served_mark(key);
                 }
                 r.rax = if ok { 1 } else { 0 };
                 return;
@@ -2000,11 +2067,8 @@ unsafe extern "C" fn after_awc_loaded(regs: *mut Regs) {
     // Playlist serving: leave stock files alone; only the file the hook opened
     // may be rewritten. Peek here (the ADAT parser consumes the marker).
     if c.serve_playlist {
-        let served = LAST_SERVED
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        if served.as_deref() != Some(name.to_ascii_lowercase().as_str()) {
+        let key = bank_key(&name);
+        if !served_contains(&key) {
             return;
         }
     }

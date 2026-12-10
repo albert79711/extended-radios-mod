@@ -154,6 +154,8 @@ pub struct Config {
     pub serve_playlist: bool,
     pub serve_playlist_dir: String,
     pub serve_playlist_leaf: String,
+    /// Comma-separated path fragments; when non-empty at least one must match.
+    pub serve_playlist_match: String,
     /// Comma-separated path fragments that must *not* be served (e.g. the
     /// target station's own folder, so stock songs are untouched).
     pub serve_playlist_exclude: String,
@@ -195,6 +197,7 @@ impl Default for Config {
             serve_playlist: false,
             serve_playlist_dir: String::new(),
             serve_playlist_leaf: "i_guess_thats_why_they_call_it_the_blues".into(),
+            serve_playlist_match: String::new(),
             serve_playlist_exclude: String::new(),
             serve_playlist_station: 0x8929_0E4E,
             serve_playlist_folder: "flash_fm".into(),
@@ -339,10 +342,10 @@ fn apply_preset(c: &mut Config) {
             c.experiment_entries = CUSTOM_DONORS.to_vec();
             c.experiment_meta_copies = 1;
             c.serve_playlist = true;
-            // Serve any radio path that is not Flash FM's own folder: the
-            // appended donors come from other stations, so this covers all of
-            // them without listing every leaf.
+            // Only the donor stations' folders are served, so Flash's own
+            // songs/idents and shared adverts are untouched.
             c.serve_playlist_leaf.clear();
+            c.serve_playlist_match = "emotion,vice_city_fm,vcrr".into();
             c.serve_playlist_exclude = "flash_fm".into();
             c.patch_awc_id = true;
             c.trace_awc = true;
@@ -461,6 +464,7 @@ fn load_config() -> Config {
             "serve_playlist" if off => c.serve_playlist = false,
             "serve_playlist_dir" => c.serve_playlist_dir = v.to_string(),
             "serve_playlist_leaf" => c.serve_playlist_leaf = v.to_string(),
+            "serve_playlist_match" => c.serve_playlist_match = v.to_string(),
             "serve_playlist_exclude" => c.serve_playlist_exclude = v.to_string(),
             "serve_playlist_folder" => c.serve_playlist_folder = v.to_string(),
             "serve_playlist_station" => {
@@ -577,10 +581,11 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     ));
     if config.serve_playlist {
         log(&format!(
-            "playlist: dir=\"{}\" station=0x{:08x} leaf=\"{}\" exclude=\"{}\" files={} donors={}",
+            "playlist: dir=\"{}\" station=0x{:08x} leaf=\"{}\" match=\"{}\" exclude=\"{}\" files={} donors={}",
             config.serve_playlist_dir,
             config.serve_playlist_station,
             config.serve_playlist_leaf,
+            config.serve_playlist_match,
             config.serve_playlist_exclude,
             radio::playlist_count(&config.serve_playlist_dir),
             config.experiment_entries.len(),

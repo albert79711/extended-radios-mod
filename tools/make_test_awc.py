@@ -49,8 +49,13 @@ def load_opus() -> ctypes.CDLL:
     return lib
 
 
-def synth(seconds: float) -> list[tuple[float, float]]:
-    """A copyright-free arpeggio: four chords, a bass note, and a soft pulse."""
+def synth(seconds: float, transpose: float = 0.0) -> list[tuple[float, float]]:
+    """A copyright-free arpeggio: four chords, a bass note, and a soft pulse.
+
+    `transpose` shifts the whole pattern by that many semitones, so a playlist
+    generated from one tool has clearly distinguishable tracks.
+    """
+    factor = 2.0 ** (transpose / 12.0)
     # C major, A minor, F major, G major (two seconds each, repeated).
     chords = [
         (261.63, 329.63, 392.00),
@@ -65,14 +70,14 @@ def synth(seconds: float) -> list[tuple[float, float]]:
         t = i / RATE
         bar = int(t // 2.0) % len(chords)
         step = int((t % 2.0) * 4) % 3  # arpeggio index, 4 notes per 2 s
-        freq = chords[bar][step]
+        freq = chords[bar][step] * factor
         env = math.exp(-3.0 * (t % 0.5) / 0.5)
         lead = 0.32 * env * math.sin(2 * math.pi * freq * t)
-        low = 0.22 * math.sin(2 * math.pi * bass[bar] * t)
+        low = 0.22 * math.sin(2 * math.pi * bass[bar] * factor * t)
         beat = 0.0
         phase = t % 0.5
         if phase < 0.04:
-            beat = 0.18 * math.sin(2 * math.pi * 82.0 * t) * (1.0 - phase / 0.04)
+            beat = 0.18 * math.sin(2 * math.pi * 82.0 * factor * t) * (1.0 - phase / 0.04)
         # Slight stereo movement on the lead.
         pan = 0.5 + 0.25 * math.sin(2 * math.pi * 0.1 * t)
         left = low + lead * (1.0 - pan) * 1.2 + beat
@@ -113,6 +118,12 @@ def main() -> int:
     ap.add_argument("--name", default="fame_is_a_gun")
     ap.add_argument("--seconds", type=float, default=12.0)
     ap.add_argument(
+        "--transpose",
+        type=float,
+        default=0.0,
+        help="semitone shift for the generated pattern (distinct test tones)",
+    )
+    ap.add_argument(
         "--extra",
         default="0,0,0",
         help="comma-separated ADAT extra table; a stock donor's values are safest",
@@ -121,7 +132,7 @@ def main() -> int:
     extra = tuple(int(x, 0) for x in args.extra.split(","))
 
     lib = load_opus()
-    samples = synth(args.seconds)
+    samples = synth(args.seconds, args.transpose)
     packets = encode(lib, samples)
     frames = sum(awc_mux.packet_frames(p) for p in packets)
     channel_id = awc_mux.joaat(args.name) & 0x1FFFFFFF

@@ -52,10 +52,13 @@ Proven in the title:
 - 0.11.2 log confirms an appended donor track became Flash's current track
   (`when_the_lights_go_out`, slot `0xe58bf67b`, 179.43 s).
 - Full-length synthetic test files (donor native duration, start beep) are generated at 128 kbps;
-  0.11.3 uses 20 single-slot donors from `donors.txt`, so every donor hit has a synthetic file.
+  0.11.3 now ships 18 normal single-slot donors from `donors.txt`, so every donor hit has a
+  synthetic file.
 - The 0.11.2 "foreign songs on Flash" leak was traced to donor handles that pointed at multi-song
   program blocks (a 46-slot VCRR block containing COOKIN, SOAK_CITY, FRIEND_DO_REMIX, ...). Those
   are rejected now; only kind-17 wrappers with one slot and one bank are appended.
+- Duplicate entries do not raise selection share: a 595-entry run (9 donors x 64 copies) still
+  scheduled only native tracks. Only distinct donor handles matter.
 
 Still unmeasured or unresolved:
 

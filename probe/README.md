@@ -62,7 +62,7 @@ normally.
 | `custom` | production path: appends the single-song donor handles in `donors.txt` to Flash FM, then serves `extended-radios\flash_fm\<leaf>.awc` when Flash schedules that donor leaf; each file is full-length for the donor slot. Station-gated; Flash's own stock folder is excluded, so the donor stations and Flash's own songs are untouched |
 
 The shipped INI uses `preset=custom`: copy `probe/dist/` into `mods`, tune to Flash FM, and the log
-should show `playlist: ... files=9 donors=9`, `[experiment] Append ... count 19 -> 28`, and
+should show `playlist: ... files=18 donors=18`, `[experiment] Append ... count 19 -> 37`, and
 `[playlist] station=0x89290e4e "core.radiostation.<folder>\<leaf>" -> "...\<leaf>.awc"`. Emotion
 98.3 still plays its own donor song normally. Donors are single-slot wrappers: station pool entries
 can be multi-song program blocks, which would play a whole foreign block instead of one test tone.
@@ -169,7 +169,7 @@ hashes; empty means four copies of entry[0]):
 ```ini
 experiment_meta=append
 experiment_meta_entries=0x002028c6   ; Emotion 98.3 entry[1]
-experiment_meta_copies=1             ; repeat the entry to raise its pool share
+experiment_meta_copies=1             ; copies are deduped; they do not raise the share
 ```
 
 A duplicate of entry[0] resolves to the same wrapper and is de-duplicated by the registry key, so

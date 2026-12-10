@@ -35,9 +35,15 @@ pub const RVA_GET_STATION_HASH: usize = 0x04C0_7EE0;
 /// `GetTimePlayed(hash) -> f32`; `GetTimeRemaining(hash) -> f32`.
 pub const RVA_GET_TIME_PLAYED: usize = 0x04C0_8E80;
 pub const RVA_GET_TIME_REMAINING: usize = 0x04C0_8ED0;
+/// Picks the station's active program/segment from the vector at
+/// `station+0x18` (count at `station+0x14`). `GetTimePlayed`,
+/// `GetTrackDuration` and `GetTrackDuration`'s `+0x2F8` read all operate on
+/// the returned object, not on the station object itself.
+pub const RVA_GET_ACTIVE_PROGRAM: usize = 0x0510_3000;
 
 type GetPlayerStationFn = unsafe extern "C" fn(usize) -> usize;
 type GetTimeFn = unsafe extern "C" fn(u32) -> f32;
+type GetActiveProgramFn = unsafe extern "C" fn(usize) -> usize;
 
 const ENTRY_INIT_STATIONS: &[u8] = &[
     0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xE0, 0x00, 0x00, 0x00,
@@ -59,7 +65,10 @@ const ENTRY_LOOKUP_RECORD: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20];
 
 // `audRadioStation` offsets (verified against bbc-mods and this build's init/update code).
 const STATION_META: usize = 0x360;
-const STATION_CURRENT_TRACK: usize = 0x2F8;
+const STATION_PROGRAM_COUNT: usize = 0x14;
+const STATION_PROGRAMS: usize = 0x18;
+/// On the active program object, not on the station object.
+const PROGRAM_CURRENT_TRACK: usize = 0x2F8;
 const STATION_TRACK_MAP: usize = 0x3B8;
 const STATION_TRACK_MAP_COUNT: usize = 0x3C0;
 const META_FLAGS: usize = 0x01;
@@ -84,6 +93,7 @@ static LAST_MANAGER: AtomicUsize = AtomicUsize::new(0);
 /// The station object the local player is tuned to, refreshed by the worker.
 static PLAYER_STATION: AtomicUsize = AtomicUsize::new(0);
 static PLAYER_HASH: AtomicU32 = AtomicU32::new(0);
+static PLAYER_PROGRAM: AtomicUsize = AtomicUsize::new(0);
 static PLAYER_TRACK: AtomicUsize = AtomicUsize::new(0);
 /// Total times each hook ran, so the heartbeat can prove the hooks are alive
 /// even when a quiet station produces no state change.
@@ -153,7 +163,7 @@ pub fn station_name(hash: u32) -> &'static str {
         0xBD4F_1E73 => "Honey FM",
         0xC93A_6878 => "V-Rock",
         0xCBC0_2B72 => "Dirty South Classics",
-        0xCBBA_9AA8 => "The Wipe",
+        0xCBCA_9AA8 => "The Wipe",
         0xCBEC_B4F9 => "Stockyard FM",
         0xE3D4_F136 => "CircoLoco Records Radio",
         0xEF31_C3E4 => "Kaleidoscope FM",
@@ -249,7 +259,6 @@ pub fn dump_station(tag: &str, station: usize) {
         }
     }
     dump_track_map(tag, station);
-    dump_current_track(tag, station);
 }
 
 fn dump_track_map(tag: &str, station: usize) {
@@ -303,9 +312,60 @@ fn find_track_key(station: usize, target: usize) -> Option<u32> {
     None
 }
 
-fn dump_current_track(tag: &str, station: usize) {
-    let track = u64_at(station + STATION_CURRENT_TRACK).unwrap_or(0) as usize;
+/// `station+0x14`/`+0x18` is a vector of program/segment objects; the title's
+/// `0x5103000` picks the active one (locking `station+0x158` internally).
+pub fn get_active_program(station: usize) -> usize {
+    if station < 0x10000 {
+        return 0;
+    }
+    let base = crate::base();
+    if base == 0 {
+        return 0;
+    }
+    let get: GetActiveProgramFn = unsafe { std::mem::transmute(base + RVA_GET_ACTIVE_PROGRAM) };
+    let program = unsafe { get(station) };
+    if program < 0x10000 {
+        0
+    } else {
+        program
+    }
+}
+
+fn dump_program_vector(tag: &str, station: usize) {
+    let count = u32_at(station + STATION_PROGRAM_COUNT).unwrap_or(0);
+    let array = u64_at(station + STATION_PROGRAMS).unwrap_or(0) as usize;
+    log(&format!("[{tag}] programs count={count} array=0x{array:x}"));
+    if array < 0x10000 || count == 0 || count > 32 {
+        return;
+    }
+    for i in 0..count as usize {
+        let program = u64_at(array + i * 8).unwrap_or(0) as usize;
+        log(&format!("[{tag}] program[{i:02}]=0x{program:x}"));
+    }
+}
+
+pub fn dump_active_program(tag: &str, station: usize) -> usize {
+    let program = get_active_program(station);
+    log(&format!("[{tag}] active program=0x{program:x}"));
+    dump_program_vector(tag, station);
+    if program < 0x10000 {
+        log(&format!("[{tag}] active program is 0 (nothing playing)"));
+        return 0;
+    }
+    log(&format!(
+        "[{tag}] program[0..0x360]={}",
+        read_hex(program, 0x360)
+    ));
+    dump_current_track(tag, station, program);
+    program
+}
+
+fn dump_current_track(tag: &str, station: usize, program: usize) {
+    let track = u64_at(program + PROGRAM_CURRENT_TRACK).unwrap_or(0) as usize;
     if track < 0x10000 {
+        log(&format!(
+            "[{tag}] current track=0 (program=0x{program:x} has no track pointer)"
+        ));
         return;
     }
     let duration = u32_at(track + 8).unwrap_or(0);
@@ -369,6 +429,10 @@ pub fn player_hash() -> u32 {
     PLAYER_HASH.load(Ordering::Acquire)
 }
 
+pub fn player_program() -> usize {
+    PLAYER_PROGRAM.load(Ordering::Acquire)
+}
+
 pub fn player_track() -> usize {
     PLAYER_TRACK.load(Ordering::Acquire)
 }
@@ -382,6 +446,7 @@ pub fn poll_player(base: usize) -> bool {
         if prev_station != 0 {
             PLAYER_STATION.store(0, Ordering::Release);
             PLAYER_HASH.store(0, Ordering::Release);
+            PLAYER_PROGRAM.store(0, Ordering::Release);
             PLAYER_TRACK.store(0, Ordering::Release);
             log("[player] radio off (getter returned 0)");
             return true;
@@ -395,33 +460,50 @@ pub fn poll_player(base: usize) -> bool {
     } else {
         0
     };
-    let track = u64_at(station + STATION_CURRENT_TRACK).unwrap_or(0) as usize;
+    let program = get_active_program(station);
+    let track = if program > 0x10000 {
+        u64_at(program + PROGRAM_CURRENT_TRACK).unwrap_or(0) as usize
+    } else {
+        0
+    };
+    let prev_program = PLAYER_PROGRAM.load(Ordering::Acquire);
     let prev_track = PLAYER_TRACK.load(Ordering::Acquire);
     PLAYER_STATION.store(station, Ordering::Release);
     PLAYER_HASH.store(hash, Ordering::Release);
+    PLAYER_PROGRAM.store(program, Ordering::Release);
     PLAYER_TRACK.store(track, Ordering::Release);
 
     if station != prev_station {
         log(&format!(
-            "[player] tuned station=0x{station:x} hash={} meta=0x{meta:x} track=0x{track:x}",
+            "[player] tuned station=0x{station:x} hash={} meta=0x{meta:x} program=0x{program:x} track=0x{track:x}",
             station_label(hash)
         ));
         // The whole object is small and only dumped on a tuning change. It shows
-        // where the current track, playlist and mixer pointers live.
+        // the program vector and where the playback fields live.
         log(&format!(
             "[player] station[0..0x660]={}",
             read_hex(station, STATION_SIZE)
         ));
         dump_station("player", station);
+        dump_active_program("player", station);
+        return true;
+    }
+
+    if program != prev_program {
+        log(&format!(
+            "[player] program change station={} program=0x{program:x} track=0x{track:x}",
+            station_label(hash)
+        ));
+        dump_active_program("player", station);
         return true;
     }
 
     if track != prev_track {
         log(&format!(
-            "[player] track change station={} track=0x{track:x}",
+            "[player] track change station={} program=0x{program:x} track=0x{track:x}",
             station_label(hash)
         ));
-        dump_current_track("player", station);
+        dump_current_track("player", station, program);
         return true;
     }
     false
@@ -431,6 +513,7 @@ pub fn poll_player(base: usize) -> bool {
 pub fn heartbeat(base: usize) -> String {
     let station = player_station();
     let hash = player_hash();
+    let program = player_program();
     let track = player_track();
     let hash_label = if hash == 0 {
         "-".to_string()
@@ -444,7 +527,7 @@ pub fn heartbeat(base: usize) -> String {
     };
     let played = time_played(base, hash);
     format!(
-        "[tick] init={} station_init={} update={} add={} skipped={} player=0x{station:x} station={hash_label} track=0x{track:x} pos={played:.1}s dur={duration}ms",
+        "[tick] init={} station_init={} update={} add={} skipped={} player=0x{station:x} station={hash_label} program=0x{program:x} track=0x{track:x} pos={played:.1}s dur={duration}ms",
         HOOK_INIT_STATIONS.load(Ordering::Relaxed),
         HOOK_STATION_INIT.load(Ordering::Relaxed),
         HOOK_STATION_UPDATE.load(Ordering::Relaxed),
@@ -588,7 +671,14 @@ unsafe extern "C" fn before_station_update(regs: *mut Regs) {
     if !trace_all && station != player_station() {
         return;
     }
-    let current = u64_at(station + STATION_CURRENT_TRACK).unwrap_or(0) as usize;
+    // The update hook must not call into the title: it may already hold the
+    // program lock. Read the worker's cached active program instead.
+    let program = player_program();
+    let current = if program > 0x10000 {
+        u64_at(program + PROGRAM_CURRENT_TRACK).unwrap_or(0) as usize
+    } else {
+        0
+    };
     let meta = u64_at(station + STATION_META).unwrap_or(0) as usize;
     if meta < 0x10000 {
         return;

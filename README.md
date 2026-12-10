@@ -73,7 +73,8 @@ dumping the real station/track structures and the audio-config lookups.
    - each of the 23 UI stations' hash, flags, wheel position and metadata block,
    - every 12-byte track-list entry,
    - the station's track hash map (key → data pointer),
-   - the whole player station object and current-track bytes on each tuning change,
+   - the whole player station object, its program vector, the active program object and the
+     current-track bytes on each tuning change,
    - the 32 `RadioDjSc/DSP/M/S` slot IDs.
 
 It never writes game memory. Install instructions and the log format are in

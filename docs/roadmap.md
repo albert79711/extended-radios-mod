@@ -9,8 +9,13 @@ Each milestone should end with something runnable and a log, not only a theory.
 - [x] First live run: 141 station objects, 23 UI stations, init dumps and resolved track records.
 - [x] Probe v2: `GetPlayerRadioStation` polling, player-only update/add filtering, `[tick]`
       heartbeat. Removes NPC/placed-radio spam and makes a stalled log obvious.
-- [ ] Run v2 on a real save (The Vault → The Wipe → one music station) and capture `[player]`
-      tuning and track changes.
+- [x] Run v2 on a real save: player station, playback position and station switching captured;
+      NPC/placed traffic gone. The log also proved the old `station+0x2F8` track offset was wrong.
+- [x] Identify the active-program chain: `station+0x14/+0x18` → `GetActiveProgram` (`0x05103000`)
+      → `program+0x2F8` → current track.
+- [x] Correct The Wipe hash to `0xcbca9aa8` (the catalog agrees; the earlier table was a typo).
+- [ ] Run v3 and capture `[player] active program`, `program+0x2F8`, track bytes and a real song
+      change on a normal music station.
 - [ ] Join `extended-radios.log` with the recovered radio catalog to label hashes.
 - [ ] Confirm the 12-byte entry semantics (hash + role/flags/weight) and which entries are music
       vs speech.

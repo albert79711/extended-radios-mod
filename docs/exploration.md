@@ -51,18 +51,27 @@ For each entry, init takes the first u32 (the entry hash), resolves it through t
 the playable record into the station's track hash map. The entry hash is therefore the lookup
 name; the map key is the record's own identity.
 
+The station **is not** the playback head. It owns a small vector of program/segment objects:
+
 | Offset | Meaning |
 |---|---|
-| `station+0x2F8` | current track pointer |
+| `station+0x14` | program count (`u32`) |
+| `station+0x18` | program-pointer array (usually points at `station+0x20`) |
+| `program+0x2F8` | current track pointer (on the **active program**, not the station) |
 | `station+0x3B8` | track hash map: array of bucket heads |
 | `station+0x3C0` | bucket count |
 | node `+0x00` | track hash |
 | node `+0x08` | track data pointer |
 | node `+0x10` | next node |
 
-`audRadioStation::Update` (`0x050E55F0`) drives the station every frame. The time/duration getters
-(`0x04C08E80`, `0x04C08ED0`, `0x04C08F70`) resolve a station hash through the manager, get the
-current track, and read the duration as a `u32` at `track+0x08`.
+`GetActiveProgram` (`RVA 0x05103000`) selects the current program from `station+0x14`/`+0x18`
+(locking `station+0x158`). The time/duration getters (`0x04C08E80`, `0x04C08ED0`, `0x04C08F70`)
+resolve a station hash through the manager, call `0x05103000`, and read the active program's
+current track; the duration is a `u32` at `track+0x08`.
+
+The live log settled this: reading `station+0x2F8` directly returns non-pointer debris such as
+`0x493a9cd4c` for Flash FM, while `GetTimePlayed(hash)` still advances correctly. Probe v3 resolves
+`program = GetActiveProgram(station)` first, then reads `program+0x2F8`.
 
 ### What this means for adding songs
 
@@ -161,7 +170,8 @@ station count in the manager is separate from this 16-slot audio bank loop.
 | `GetPlayerRadioStation` | `0x00127200` | rcx = manager; returns `[listener+0x1C0]`, 0 if none |
 | `GetTimePlayed` | `0x04C08E80` | station hash → current track |
 | `GetTimeRemaining` | `0x04C08ED0` | station hash → current track |
-| `GetTrackDuration` | `0x04C08F70` | current track `+0x2F8` → `+0x08` |
+| `GetActiveProgram` | `0x05103000` | station → active program from `station+0x14/+0x18` |
+| `GetTrackDuration` | `0x04C08F70` | station hash → active program → duration |
 
 The radio wheel (`WeaponWheelRoot` / `WeaponWheelController`) is a separate UI system; bbc-mods
 documents its hashes and field offsets (`0xAAE9639C` / `0xD00D4C5F`). We will need it for showing

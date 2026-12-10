@@ -366,13 +366,14 @@ fn run_meta_experiment(station: usize, hash: u32) {
         }
     }
     let extra = extras.len();
-    // A replace test only makes sense when there is something to replace the
-    // native pool with; otherwise keep the stock metadata intact.
+    // A replace test keeps the old record count/table indices valid but
+    // overwrites every native entry with a donor. Shrinking the entry array
+    // would leave the preserved lookup table pointing past its own count, which
+    // makes the station register no programs at all (observed as silence).
     let replace = mode == crate::MetaExperiment::Append
         && !config.experiment_meta_keep_native
         && !extras.is_empty();
-    let base_count = if replace { 0 } else { count };
-    let new_count = base_count + extra;
+    let new_count = if replace { count.max(extra) } else { count + extra };
     let new_used = META_TRACKS + new_count * META_TRACK_STRIDE;
     let new_len = new_used + tables.end - tables.used;
     let mut tail = vec![0u8; tables.end - tables.used];
@@ -381,12 +382,19 @@ fn run_meta_experiment(station: usize, hash: u32) {
         return;
     }
     let mut buffer = vec![0u8; new_len];
-    let copied = if replace { META_TRACKS } else { tables.used };
-    buffer[..copied].copy_from_slice(&header[..copied]);
+    buffer[..tables.used].copy_from_slice(&header);
     buffer[new_used..new_used + tail.len()].copy_from_slice(&tail);
-    for (i, entry) in extras.iter().enumerate() {
-        let at = META_TRACKS + (base_count + i) * META_TRACK_STRIDE;
-        buffer[at..at + META_TRACK_STRIDE].copy_from_slice(entry);
+    if replace {
+        for i in 0..new_count {
+            let entry = &extras[i % extra];
+            let at = META_TRACKS + i * META_TRACK_STRIDE;
+            buffer[at..at + META_TRACK_STRIDE].copy_from_slice(entry);
+        }
+    } else {
+        for (i, entry) in extras.iter().enumerate() {
+            let at = META_TRACKS + (count + i) * META_TRACK_STRIDE;
+            buffer[at..at + META_TRACK_STRIDE].copy_from_slice(entry);
+        }
     }
     if extra > 0 {
         buffer[META_TRACK_COUNT..META_TRACK_COUNT + 4]
@@ -402,7 +410,7 @@ fn run_meta_experiment(station: usize, hash: u32) {
         "[experiment] {mode:?}{} meta 0x{meta:x} -> 0x{dst:x} count {count} -> {new_count} \
          len=0x{new_len:x} (used 0x{:x}, table 0x{:x}) bucket_count={} chain_count={}",
         if replace { " (native pool replaced)" } else { "" },
-        copied,
+        tables.used,
         tables.end - tables.used,
         tables.bucket_count,
         tables.chain_count,

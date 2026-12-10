@@ -73,9 +73,9 @@ For a fast all-synthetic test, add this override to the INI:
 experiment_meta_keep_native=off
 ```
 
-Flash then schedules only the 20 donors (count `19 -> 20`, log says
-`native pool replaced`), so every song is a test tone. Remove the line to
-return to the default keep-stock behavior.
+Flash's 19 stock entries are overwritten with donors (the pool shape is kept,
+so the lookup table stays valid), so every song is a test tone. Remove the line
+to return to the default keep-stock behavior.
 
 ## Block length and bitrate
 

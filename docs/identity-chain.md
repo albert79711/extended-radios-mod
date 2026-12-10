@@ -201,6 +201,21 @@ The next experiment should identify the family-86 load path. The native report g
 `0xFC2240`. The install hook should target the entry read/decompression or the family-86 parser,
 not the AWC device path.
 
+Candidate hook points for the next probe:
+
+- `0xFC21C0` (RPF9 archive open) and `0xFC2240` (directory parse).
+- The manager pointer array at `0x764E3A0`; `0x144DDB100(index)` returns one manager (audio config
+  is index 2).
+- `0x145171CA0` is a lazy manager initializer reached from the handle resolver; it calls
+  `0x145171D60` (initialized check) and `0x145171E80` (manager attach) for the manager indices set
+  in the handle `c` word.
+- The family-86 entry is archive 15 / entry 6, hash64 `721304c4e3b39fd6`, 169 zlib chunks, decoded
+  size 11,030,779.
+
+A `configprobe` build should hook these points and log the caller/entry identity; a later
+`configserve` build can substitute the cloned buffer at the identified point. No RPF write is
+needed either way.
+
 ## Remaining identity work
 
 - Clone the family-166 provider/wave record so the slot duration is ours, not the donor's.

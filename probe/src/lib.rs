@@ -445,7 +445,9 @@ fn load_config() -> Config {
         }
         let count = crate::radio::playlist_count(&c.serve_playlist_dir);
         if count > 0 {
-            c.experiment_meta_copies = count.min(64) as u32;
+            // At least eight donor slots so a short test playlist is actually
+            // reached within a rotation; files themselves still cycle 1:1.
+            c.experiment_meta_copies = count.max(8).min(64) as u32;
         } else {
             // No files yet: do not modify the station at all.
             c.experiment_meta = MetaExperiment::Off;

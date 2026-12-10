@@ -23,7 +23,7 @@ flash_fm/
   02_test_45s.awc
 ```
 
-The number of `.awc` files sets how many donor entries are appended (max 64).
+The number of `.awc` files sets the playlist; at least 8 donor slots are appended (max 64).
 Files are played round-robin, sorted by name.
 
 ## Expected log

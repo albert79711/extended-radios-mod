@@ -223,10 +223,21 @@ the next step toward the AWC.
 ### Music reactions
 
 A test session on a bike (Flash FM, music program) showed a subtle additive head-nod in time with
-the song. It did not appear during the ad/DJ segments of the same session. This is a native
-in-vehicle music reaction, not part of the pool append. Candidate drivers are the active music
-program/station mood or a per-track energy/tempo field; strings such as `Dancing Tunables`,
-`INTERACTIVE_MUSIC%d` and `MUSIC_SESSION_%02d` exist in the binary. Not mapped yet.
+the song, and a later run showed different additive dance animations on different songs. This is a
+native in-vehicle music reaction, not part of the pool append.
+
+The per-track driver is in the AWC `0xbd` marker chunk. Every one of the 800 song AWCs carries
+`LOW`, `MEDIUM` and `HIGH` section markers plus `BEAT` positions (tag hashes:
+`0x0c801d6c`, `0x74e06fac`, `0x3a423fe8`, `0xe89ae78c`). The parser at `0x1871d19` maps the three
+energy tags to levels 1/2/3 and calls `0x1872150`, which builds a 12-byte-entry mood timeline at
+`object+0xa8/+0xac/+0xb0`; `BEAT` goes to a separate timeline at `+0xc8/+0xcc/+0xd0`. `INTRO` and
+`OUTRO` use levels 4 and 5 in the same timeline. The BEAT float value is ignored, only its frame
+position is used.
+
+So the character reaction follows a per-song energy timeline, not the station alone. Examples:
+Fame is a Gun is MEDIUM → HIGH → MEDIUM → LOW → HIGH → MEDIUM → LOW; Forever More is
+MEDIUM → HIGH at 69 s → LOW at 223 s. A custom AWC needs generated markers or the reaction will not
+match the music.
 
 ### What this means for adding songs
 

@@ -53,6 +53,54 @@ def joaat(text: str) -> int:
     return h
 
 
+# Marker tags recovered from the AWC `0xbd` chunk (hashes of the names).
+TAG_TRACKID = joaat("TRACKID")
+TAG_INTRO = joaat("INTRO")
+TAG_OUTRO = joaat("OUTRO")
+TAG_DJ = joaat("DJ")
+TAG_BEAT = joaat("BEAT")
+TAG_LOW = joaat("LOW")
+TAG_MEDIUM = joaat("MEDIUM")
+TAG_HIGH = joaat("HIGH")
+ENERGY_TAGS = {"LOW": TAG_LOW, "MEDIUM": TAG_MEDIUM, "HIGH": TAG_HIGH}
+
+
+def song_markers(
+    frames: int,
+    *,
+    track_id: int | None = None,
+    intro_frames: int = 24000,
+    outro_frames: int | None = None,
+    energy: list[tuple[str, int]] | None = None,
+    beats: list[int] | None = None,
+    dj: list[int] | None = None,
+) -> bytes:
+    """Build a `0xbd` marker chunk.
+
+    `energy` is `[(("LOW"|"MEDIUM"|"HIGH"), position_frames)]`; `beats` are
+    frame positions. Positions must be within `frames`. The engine builds a
+    per-track mood timeline from the energy tags and a beat timeline from BEAT.
+    """
+    events: list[tuple[int, float, int]] = []
+    if track_id is not None:
+        events.append((TAG_TRACKID, float(track_id), 0))
+    events.append((TAG_INTRO, 0.0, max(0, min(intro_frames, frames))))
+    for level, position in energy or []:
+        tag = ENERGY_TAGS.get(level.upper())
+        if tag is None:
+            raise ValueError(f"unknown energy level {level!r}")
+        events.append((tag, 0.0, max(0, min(int(position), frames))))
+    for position in beats or []:
+        events.append((TAG_BEAT, 0.0, max(0, min(int(position), frames))))
+    for position in dj or []:
+        events.append((TAG_DJ, 0.0, max(0, min(int(position), frames))))
+    events.append(
+        (TAG_OUTRO, 0.0, frames if outro_frames is None else max(0, min(int(outro_frames), frames)))
+    )
+    events.sort(key=lambda event: event[2])
+    return markers_blob(events)
+
+
 def packet_frames(packet: bytes) -> int:
     """Opus TOC duration in 48 kHz frames. Framing only, no payload decode."""
     if not packet:

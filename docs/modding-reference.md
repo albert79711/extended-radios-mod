@@ -244,7 +244,24 @@ Two routes, in increasing effort:
    unlimited user songs.
 
 Either route ends at the same place: the title builds a path string and asks the device layer for
-it. Probe 0.10 logs the live name for every song; probe 0.10.1 adds an opt-in **name-swap test**:
+it. Probe 0.10 logs the live name for every song; probe 0.10.2 adds an opt-in **name-swap test**.
+
+The fast test is one line:
+
+```ini
+preset=redirect
+```
+
+It rewrites every `Core.RadioStation.flash_fm\...` request to
+`Core.RadioStation.flash_fm\fame_is_a_gun`. The Flash AWCs are preloaded shortly after startup, so
+tuning to Flash should immediately play Fame is a Gun for the current segment. Both AWCs already
+exist in `audio.rpf`; no file is written. The log shows each swap:
+
+```
+[awc] redirect "Core.RadioStation.flash_fm\forever_more" -> "Core.RadioStation.flash_fm\fame_is_a_gun"
+```
+
+The controlled version targets one song only:
 
 ```ini
 preset=awc
@@ -253,11 +270,9 @@ redirect_awc_from=forever_more
 redirect_awc_to=Core.RadioStation.flash_fm\fame_is_a_gun
 ```
 
-When the builder is about to format a name containing `forever_more`, it is handed
-`...\fame_is_a_gun` instead. Both AWCs already exist in `audio.rpf`, so this proves the load
-boundary without writing a file: if the station plays Fame is a Gun where Forever More should be,
-the requested name is the only thing the engine needs. If it rejects the swap, the AWC's internal
-stream id or size is validated and a custom file must preserve those fields.
+If either swap is heard, the requested name is the only thing the engine needs. If it rejects the
+swap (silence or the original song), the AWC's internal stream id or size is validated and a custom
+file must preserve those fields.
 
 ## Hash namespaces
 
@@ -328,19 +343,50 @@ possibly modulated by station mood or a per-track energy/tempo field. It was not
 the ad/DJ segments in the same session.
 
 The song AWC has a `0xbd` marker stream of 16-byte records
-`{tag, f32 value, position_frames, 0}`. Besides `TRACKID`, `INTRO`, `OUTRO` and `DJ`, the stock
-files carry **`BEAT`** markers (`joaat("BEAT") = 0xe89ae78c`) at musical positions. That is the
-most likely per-track driver for the head-nod; it also means a custom AWC should synthesize beat
-markers (from BPM/onset detection) if the reaction matters. This is a hypothesis, not mapped to the
-animation code yet.
+`{tag, f32 value, position_frames, 0}`. All 800 song AWCs in the package carry it, with these tags:
 
-Impact on custom tracks: a custom pool entry plays as a normal music program, so if the trigger is
-program/station driven, the reaction will still happen. If it needs the `BEAT` markers or another
-per-track field, the custom AWC must supply them. This is unverified.
+| Tag | Hash | Meaning |
+|---|---|---|
+| `TRACKID` | `0xa6d93246` | native track id (as a float) |
+| `INTRO` | `0xda8f5f53` | start marker |
+| `OUTRO` | `0x5d40b28d` | end marker |
+| `DJ` | `0x08dba0f8` | host/DJ segment marker |
+| `BEAT` | `0xe89ae78c` | beat position |
+| `LOW` | `0x0c801d6c` | low energy/intensity section |
+| `MEDIUM` | `0x74e06fac` | medium energy section |
+| `HIGH` | `0x3a423fe8` | high energy section |
 
-To test: observe one known song through a music program vs a DJ/ad break, then the same song on
-another station; compare files with and without `BEAT` markers; later, a custom track. Add findings
-to `docs/exploration.md`.
+The parser at `0x1871d19` compares the tags and routes them as follows:
+
+```
+LOW    -> level 1, call 0x1872150
+MEDIUM -> level 2, call 0x1872150
+HIGH   -> level 3, call 0x1872150
+INTRO  -> level 4, call 0x1872150
+OUTRO  -> level 5, call 0x1872150
+BEAT   -> 0x187202c, appends a beat position to a second timeline
+```
+
+`0x1872150` builds a 12-byte-entry timeline (start, end, level) in the object at
+`+0xa8/+0xac/+0xb0`; the beat positions go to `+0xc8/+0xcc/+0xd0`. This is per-track **mood/energy
+metadata**, not station metadata. It is the strongest candidate for the different additive dance
+animations observed on different songs: the LOW/MEDIUM/HIGH sections change over the song, and the
+BEAT timeline supplies the rhythm. The BEAT float value is not used by this parser, only its
+position.
+
+Examples from the live run:
+
+| Song | Energy timeline |
+|---|---|
+| Fame is a Gun | MEDIUM at 1 s, HIGH at 39 s, HIGH at 74 s, MEDIUM at 116 s, LOW at 144 s, HIGH at 146 s, MEDIUM at 174 s, LOW at 181 s |
+| Forever More | MEDIUM at 1 s, HIGH at 69 s, LOW at 223 s |
+
+Impact on custom tracks: a custom AWC should synthesize `LOW`/`MEDIUM`/`HIGH` sections and `BEAT`
+positions (from RMS/energy and onset/BPM analysis) or the character reaction may stay flat. This is
+now a first-class part of the writer, not an optional extra.
+
+To test: compare a custom AWC with and without the energy/beat markers; observe the in-vehicle
+reaction. Add findings to `docs/exploration.md`.
 
 ## Rules
 

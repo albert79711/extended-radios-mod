@@ -87,9 +87,9 @@ Two candidates, decide with evidence:
       through the device table at `0x48C90`; the load boundary is identified.
 - [ ] Decide the first serving route: donor slot (an unused music bank whose `.awc` is redirected)
       vs. cloned kind-15/kind-12 records plus a new audio-config lookup entry.
-- [ ] Run the name-swap test (`redirect_awc_from=forever_more`,
-      `redirect_awc_to=Core.RadioStation.flash_fm\fame_is_a_gun`): if Flash plays Fame is a Gun,
-      the load boundary is sufficient and only the file source remains.
+- [ ] Run the fast name-swap test (`preset=redirect`): every Flash AWC request becomes
+      `fame_is_a_gun`. If Flash plays Fame is a Gun, the load boundary is sufficient and only the
+      file source remains. The controlled one-song version uses the explicit redirect keys.
 - [ ] Hook the load boundary and serve a DLL-owned AWC for a donor/custom bank name.
 - [ ] **Archive path**: keep as a fallback only; larp/another host overlay and RPF9 writing are not
       needed if the load boundary works.
@@ -119,16 +119,19 @@ Two candidates, decide with evidence:
 
 ## M5 — Native music reactions (open)
 
-In-vehicle additive head-nod observed while a music program played on Flash FM. It is native and
-independent of the pool append.
+In-vehicle additive head-nod and different dance animations observed while music programs played.
+The per-track driver is the AWC `0xbd` marker chunk: `LOW`/`MEDIUM`/`HIGH` section markers and
+`BEAT` positions are parsed by `0x1871d19` into a mood timeline (`0x1872150`, entries at
+`+0xa8/+0xac/+0xb0`) and a beat timeline (`+0xc8/+0xcc/+0xd0`).
 
-- [ ] Determine the trigger: music program vs ad/DJ, station mood, or per-track energy/tempo.
+- [x] Identify the per-track energy field: AWC marker tags `LOW=0x0c801d6c`, `MEDIUM=0x74e06fac`,
+      `HIGH=0x3a423fe8`, `BEAT=0xe89ae78c`; `INTRO`/`OUTRO` use levels 4/5.
+- [ ] Correlate a specific energy level with a specific additive dance animation (watch one song
+      through its LOW→MEDIUM→HIGH changes).
+- [ ] Generate `LOW`/`MEDIUM`/`HIGH` sections (RMS/energy) and `BEAT` positions (onset/BPM) in the
+      AWC writer; test whether the custom reaction follows them.
 - [ ] Check the strings `Dancing Tunables`, `INTERACTIVE_MUSIC%d`, `MUSIC_SESSION_%02d` and the
-      `SfxMusicLoudness_*` metadata path for the driving state.
-- [ ] Test whether the `BEAT` markers in the AWC `0xbd` chunk drive the reaction (stock songs have
-      them; a custom AWC needs generated ones).
-- [ ] If it is per-track, find the field and populate it for custom tracks; otherwise confirm that
-      a custom music entry inherits the reaction.
+      `SfxMusicLoudness_*` metadata path for any additional gating.
 
 ## M6 — Loudness normalization (after custom audio works)
 

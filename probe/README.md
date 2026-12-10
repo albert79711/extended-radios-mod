@@ -22,7 +22,7 @@ mods/extended-radios.ini
 
 Delete any older `extended-radios-probe.dll` first; a copy made while the game or loader has the
 old one open silently keeps the old build. The first log line starts with
-`Extended Radios probe 0.10.1 loaded` and lists the INI it read, the preset and the effective
+`Extended Radios probe 0.10.2 loaded` and lists the INI it read, the preset and the effective
 `experiment_meta` plus the trace switches. **If that line shows an older version or
 `not found, using defaults`, the game did not load this build/INI.**
 
@@ -48,7 +48,7 @@ normally.
 | `foreign` | append Emotion 98.3 entry[1] x8 plus the audio-chain dump and AWC names |
 | `audio` | no write; audio-chain dump plus AWC names |
 | `awc` | no write; only the live AWC/bank name requests |
-| `awc` + redirect keys | name swap at the AWC builder (write test, no file written) |
+| `redirect` | write test: every Flash FM AWC request becomes Fame is a Gun |
 
 The shipped INI uses `preset=awc`: tune a station, let a song play, and the log shows the bank
 name the streamer asks for. The probe logs `preset=...` plus the effective experiment and trace

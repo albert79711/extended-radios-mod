@@ -1,7 +1,7 @@
 {
  "format": "extended-radios.radio-stations/1",
  "game_build": "GTA VI Xbox 1.0.2.1",
- "generated": "2026-12-10T14:24:39Z",
+ "generated": "2026-12-10T14:32:38Z",
  "sources": {
   "stations_structure": "gta6-explorer radio_catalog.json (audio.rpf membership)",
   "public_credits": [

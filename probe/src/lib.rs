@@ -27,7 +27,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.10.1";
+const VERSION: &str = "0.10.2";
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -45,6 +45,7 @@ pub enum Preset {
     Foreign,
     Audio,
     Awc,
+    Redirect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -184,6 +185,20 @@ fn apply_preset(c: &mut Config) {
             c.trace_add_track = false;
             c.trace_update = true;
         }
+        // Fast write test: every Flash FM AWC request becomes Fame is a Gun.
+        // Tune to Flash and the current/next preloaded segment should be the
+        // other song; no file is written. Explicit redirect keys override it.
+        Preset::Redirect => {
+            c.trace_audio_chain = false;
+            c.trace_awc = true;
+            c.trace_awc_paths = false;
+            c.dump_on_start = false;
+            c.trace_add_track = false;
+            c.trace_update = true;
+            c.redirect_awc = true;
+            c.redirect_awc_from = "Core.RadioStation.flash_fm\\".into();
+            c.redirect_awc_to = "Core.RadioStation.flash_fm\\fame_is_a_gun".into();
+        }
     }
 }
 
@@ -214,6 +229,7 @@ fn load_config() -> Config {
                 "foreign" => Preset::Foreign,
                 "audio" => Preset::Audio,
                 "awc" => Preset::Awc,
+                "redirect" => Preset::Redirect,
                 _ => Preset::Off,
             };
             apply_preset(&mut c);

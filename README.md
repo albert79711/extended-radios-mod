@@ -8,10 +8,10 @@ same build the first-person mod and the other runtime mods target. Run under lar
 host that loads `mods\*.dll`). All addresses are RVAs from the preferred image base
 `0x140000000`.
 
-> **Status:** research + probe. The probe is read-only by default; opt-in experiments relocate
-> Flash FM's metadata record and rewrite the loaded AWC's channel id in memory. Both the load
-> boundary and the byte source are proven: `preset=serve` plays an AWC from a loose file under
-> `mods\` while displaying another song's name, and no game files are modified. The probe DLL is
+> **Status:** engine work proven, mod in progress. The probe DLL shows that the title plays an
+> AWC written from a loose file in `mods\` — including a fully synthetic, self-authored one — under
+> any scheduled song's name, with no RPF changes. The remaining work is the user-facing mod:
+> decode MP3/WAV/OGG/FLAC, encode Opus, append pool entries, and cache. The probe DLL is
 > `extended-radios-probe.dll` (source in `probe/`).
 
 ## The short answer

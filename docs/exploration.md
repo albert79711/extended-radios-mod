@@ -432,6 +432,11 @@ The next gate is content, not plumbing. `tools/make_test_awc.py` synthesizes a c
 through `opus_decode`. Dropping that file at `mods\extended-radios\test.awc` tests whether the engine
 plays *non-stock* audio, which is the last check before wiring the user-audio transcode path.
 
+**Confirmed live:** the 30 s synthetic file (`size=0x7fc88`) played under *Candy* and *Pumped Up
+Kicks*. The engine decodes and plays a self-authored Opus/AWC container from a loose mods-folder
+file. There is no remaining engine-side unknown: the rest is decoding user formats, encoding Opus,
+muxing, appending pool entries, and caching.
+
 The station folder is the station key without `radio_` (`flash_fm`, `dirty_south_classics`, …).
 While one station plays, the game preloads AWCs for others, and the cached slot printed with a
 request can be one song behind; the path leaf is the reliable identifier.

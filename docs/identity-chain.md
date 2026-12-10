@@ -144,7 +144,7 @@ Example (Flash FM, donor `I_GUESS...` to a new bank `EXTENDED_TEST_SONG`):
 
 ```
 python3 tools/family86_clone.py \
-  --resource family86.bin \
+  --carve /path/to/audio.rpf \
   --station 0x89290e4e \
   --donor-bank I_GUESS_THATS_WHY_THEY_CALL_IT_THE_BLUES \
   --name EXTENDED_TEST_SONG \

@@ -9,8 +9,9 @@ Read-only structure probe for `game_scarlett_master.exe` 1.0.2.1.
 ```
 
 That runs `cargo xwin build --release --target x86_64-pc-windows-msvc` and copies the DLL, INI
-and test playlist into `probe/dist/`. Use `./build-dist.sh --dist` to refresh the bundle from the
-existing release DLL without rebuilding.
+and test playlist into `probe/dist/`. If the synthetic playlist is missing, it runs
+`tools/build_test_playlist.py` first (the `.awc` files are generated, not tracked). Use
+`./build-dist.sh --dist` to refresh the bundle from the existing release DLL without rebuilding.
 
 The copy-to-`mods` bundle is `probe/dist/`.
 

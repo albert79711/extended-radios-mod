@@ -17,10 +17,12 @@ data/
 family86*.bin
 *_clone.bin
 
-# keep the shipped probe (canonical location: probe/dist/)
+# generated test audio (recreate with tools/build_test_playlist.py)
+playlists/**/*.awc
+probe/dist/**/*.awc
+
+# keep the shipped probe
 !extended-radios-probe.dll
-!playlists/**/*.awc
-!probe/dist/extended-radios/**/*.awc
 
 # python caches
 __pycache__/

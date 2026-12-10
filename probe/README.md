@@ -5,32 +5,38 @@ Read-only structure probe for `game_scarlett_master.exe` 1.0.2.1.
 ## Build
 
 ```sh
-cargo xwin build --release --target x86_64-pc-windows-msvc
-# target/x86_64-pc-windows-msvc/release/extended_radios_probe.dll
+./build-dist.sh
 ```
 
-The prebuilt DLL is at the repo root as `extended-radios-probe.dll`.
+That runs `cargo xwin build --release --target x86_64-pc-windows-msvc` and copies the DLL, INI
+and test playlist into `probe/dist/`. Use `./build-dist.sh --dist` to refresh the bundle from the
+existing release DLL without rebuilding.
+
+The copy-to-`mods` bundle is `probe/dist/`.
 
 ## Install
 
-Put both files in any larp `mods` folder (or load the DLL the way you load the first-person mod):
+Copy the **contents** of `probe/dist/` into any larp `mods` folder (or load the DLL the way you
+load the first-person mod):
 
 ```
 mods/extended-radios-probe.dll
 mods/extended-radios.ini
+mods/extended-radios/flash_fm/*.awc
 ```
 
 Delete any older `extended-radios-probe.dll` first; a copy made while the game or loader has the
 old one open silently keeps the old build. The first log line starts with
-`Extended Radios probe 0.10.9 loaded` and lists the INI it read, the preset and the effective
+`Extended Radios probe 0.11.1 loaded` and lists the INI it read, the preset and the effective
 `experiment_meta` plus the trace switches. **If that line shows an older version or
 `not found, using defaults`, the game did not load this build/INI.**
 
 Start the title, load a save. **Stay in a vehicle with the radio on**, and tune to these in order:
 
-1. The Wipe — leave it playing for 60–90 seconds so at least one track changes.
-2. Flash FM — leave it playing until the current song ends and the next one starts.
-3. The Vault Radio — 20–30 seconds is enough (premixed station).
+1. Flash FM — let a couple of songs run; the `custom` preset appends a donor and serves the
+   playlist when it is scheduled.
+2. Emotion 98.3 — briefly confirm its own donor song still plays normally.
+3. The Wipe — 20–30 seconds is enough (premixed station).
 
 `[player] active program` and `[player] current track` should now be real pointers, and the tick
 line should show a nonzero `dur=`. Leave the game running for a minute after tuning, then exit
@@ -52,11 +58,11 @@ normally.
 | `hostprobe` | no write; tries several path forms for the probe DLL through the title's device layer and logs which one opens |
 | `serve` | redirect Flash FM to Fame is a Gun, then open the AWC from `serve_awc_path` (a loose host file) instead of the mounted RPF; the parser still rewrites the id per requested song |
 | `map` | no write; dumps station metadata and traces entry hash → config key → kind-1C slot → streamer name id → bank name for the synthetic-record design |
+| `custom` | production path: appends 30 distinct foreign music entries (Emotion 98.3, Vice City FM, VCRR) to Flash FM, then serves `extended-radios\flash_fm\*.awc` round-robin when Flash schedules one; station-gated and stock Flash paths excluded, so the donor stations and Flash's own songs are untouched |
 
-The shipped INI uses `preset=serve`: put a stock-copy or custom AWC at
-`mods\extended-radios\test.awc`, tune to Flash FM, and the log should show `[serve] ... size=0x...`
-followed by `[awc] id patch ...`. The station plays the loose file's audio under the scheduled
-song's name.
+The shipped INI uses `preset=custom`: copy `probe/dist/` into `mods`, tune to Flash FM, and the log
+should show `playlist: ... files=N`, `[experiment] Append ... count 19 -> 27`, and
+`[playlist] ... -> "...\01_test_30s.awc"`. Emotion 98.3 still plays its own donor song normally.
 
 ## What it writes
 

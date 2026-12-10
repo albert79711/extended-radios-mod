@@ -1618,6 +1618,14 @@ unsafe extern "C" fn before_adat_parse(regs: *mut Regs) {
     if !lower.contains("radiostation") {
         return;
     }
+    // Playlist serving: only the file the hook actually opened may be patched.
+    // Consume the marker once so a later stock parse is left untouched.
+    if c.serve_playlist {
+        let served = LAST_SERVED.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if served.as_deref() != Some(lower.as_str()) {
+            return;
+        }
+    }
     // Only names the redirect actually rewrote may be patched to a new id.
     if c.redirect_awc
         && !c.redirect_awc_from.is_empty()
@@ -1751,6 +1759,10 @@ fn playlist_next(dir: &str) -> Option<String> {
     Some(files[index].clone())
 }
 
+/// Last AWC path the playlist hook served, consumed by the ADAT parser so the
+/// id rewrite touches only that file (never a stock song).
+static LAST_SERVED: Mutex<Option<String>> = Mutex::new(None);
+
 /// Wraps the streaming bank reader's device open (`call 0x142A89670`). The
 /// title's own bank reader reaches this call for every AWC it streams. We let
 /// the real open run, inspect the mapping it produced (out pointer in `r8`),
@@ -1788,12 +1800,19 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
     // Production playlist: when the appended donor is scheduled on the target
     // station, serve the next loose AWC instead of the donor's mounted bank.
     // The station gate keeps the donor's native station untouched.
-    if config.serve_playlist && !config.serve_playlist_leaf.is_empty() {
+    if config.serve_playlist {
         let leaf = config.serve_playlist_leaf.to_ascii_lowercase();
+        let leaf_ok = leaf.is_empty() || lower.contains(&leaf);
+        let excluded = !config.serve_playlist_exclude.is_empty()
+            && config
+                .serve_playlist_exclude
+                .split(',')
+                .map(|part| part.trim().to_ascii_lowercase())
+                .any(|part| !part.is_empty() && lower.contains(&part));
         let station = player_hash();
         let matches_station =
             config.serve_playlist_station == 0 || station == config.serve_playlist_station;
-        if matches_station && lower.contains(&leaf) && !config.serve_playlist_dir.is_empty() {
+        if matches_station && leaf_ok && !excluded && !config.serve_playlist_dir.is_empty() {
             if let Some(file) = playlist_next(&config.serve_playlist_dir) {
                 let Ok(serve) = CString::new(file.clone()) else {
                     r.rax = 0;
@@ -1816,6 +1835,9 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
                     ));
                 }
                 let ok = status != u32::MAX && size != 0;
+                if ok {
+                    *LAST_SERVED.lock().unwrap_or_else(|e| e.into_inner()) = Some(lower.clone());
+                }
                 r.rax = if ok { 1 } else { 0 };
                 return;
             }

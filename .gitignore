@@ -15,8 +15,10 @@ data/
 *.awc
 *.adat
 
-# keep the shipped probe
+# keep the shipped probe (canonical location: probe/dist/)
 !extended-radios-probe.dll
+!playlists/**/*.awc
+!probe/dist/extended-radios/**/*.awc
 
 # python caches
 __pycache__/

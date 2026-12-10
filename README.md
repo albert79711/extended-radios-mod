@@ -11,8 +11,8 @@ host that loads `mods\*.dll`). All addresses are RVAs from the preferred image b
 > **Status:** engine work proven, mod in progress. The probe DLL shows that the title plays an
 > AWC written from a loose file in `mods\` — including a fully synthetic, self-authored one — under
 > any scheduled song's name, with no RPF changes. The remaining work is the user-facing mod:
-> decode MP3/WAV/OGG/FLAC, encode Opus, append pool entries, and cache. The probe DLL is
-> `extended-radios-probe.dll` (source in `probe/`).
+> decode MP3/WAV/OGG/FLAC, encode Opus, append pool entries, and cache. The probe DLL and its
+> copy-to-`mods` bundle are in `probe/dist/` (source in `probe/`).
 
 ## The short answer
 
@@ -118,29 +118,36 @@ docs/roadmap.md           concrete next milestones
 catalog/radio_stations.json  machine-readable station/song catalog
 catalog/station_songs.csv    flat station,title,artist,hashes,AWC table (public credits + probe slots)
 catalog/native_slots.json    800 validated slot -> bank -> AWC rows
-probe/                    read-only probe DLL (Rust, larp mods folder)
+probe/                    probe DLL source and the copy-to-`mods` bundle
+probe/dist/               prebuilt DLL + INI + test playlist (copy this)
 tools/pe_tools.py         PE/RVA/xref/disasm helper
 tools/verify_rvas.py      checks every RVA/entry signature against the EXE
 tools/join_log.py         joins probe hashes with gta6-explorer's radio catalog
 tools/build_catalog.py    regenerates catalog/ and docs/radio-catalog.md
 tools/import_native_report.py  reduces a gta6x native report to native_slots.json
-extended-radios-probe.dll prebuilt probe
 ```
 
 ## Build the probe
 
 ```sh
 cd probe
-cargo xwin build --release --target x86_64-pc-windows-msvc
-# Cargo names the output extended_radios_probe.dll; publish it under the
-# canonical hyphenated name used by the repo and the log file:
-cp target/x86_64-pc-windows-msvc/release/extended_radios_probe.dll \
-   ../extended-radios-probe.dll
+./build-dist.sh
 ```
 
-Copy `extended-radios-probe.dll` and `probe/extended-radios.ini` into a larp `mods` folder, start
-the title, load a save, tune The Vault, then The Wipe, then a normal music station, and send
-`extended-radios.log`.
+That builds `extended_radios_probe.dll` with `cargo xwin` and refreshes `probe/dist/`:
+
+```
+probe/dist/
+  extended-radios-probe.dll
+  extended-radios.ini
+  extended-radios/flash_fm/*.awc
+```
+
+`./build-dist.sh --dist` refreshes the bundle from the existing release DLL without rebuilding.
+
+Copy the **contents** of `probe/dist/` into a larp `mods` folder, start the title, load a save,
+tune Flash FM, and let a song change; then send `extended-radios.log`. The shipped INI uses
+`preset=custom`, which appends a foreign donor to Flash FM and serves the playlist above.
 
 ## Attribution / license
 

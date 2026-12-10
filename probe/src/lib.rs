@@ -27,7 +27,48 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.11.0";
+const VERSION: &str = "0.11.1";
+
+/// Thirty distinct music pool entries from other stations (Emotion 98.3, Vice
+/// City FM, VCRR). Distinct handles cannot be de-duplicated by the track
+/// registry, so a randomized native rotation reaches one quickly. They are
+/// only carriers: the playlist hook serves the user's audio for each of them
+/// on the target station, and the donor stations' own playback is untouched.
+pub const CUSTOM_DONORS: [u32; 30] = [
+    // Emotion 98.3 (11)
+    0x0020_280D,
+    0x0020_28C6,
+    0x0020_28C7,
+    0x0020_28C8,
+    0x0020_28C9,
+    0x0020_28CA,
+    0x0020_28CB,
+    0x0020_28CC,
+    0x0020_28CD,
+    0x0020_28CE,
+    0x0020_28CF,
+    // Vice City FM (11)
+    0x0020_2880,
+    0x0020_2881,
+    0x0020_2882,
+    0x0020_2883,
+    0x0020_2884,
+    0x0020_2885,
+    0x0020_2886,
+    0x0020_2887,
+    0x0020_2857,
+    0x0020_2888,
+    0x0020_2889,
+    // VCRR (first 8)
+    0x0020_2894,
+    0x0020_2895,
+    0x0020_2896,
+    0x0020_2897,
+    0x0020_2898,
+    0x0020_2899,
+    0x0020_289A,
+    0x0020_289B,
+];
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -113,6 +154,9 @@ pub struct Config {
     pub serve_playlist: bool,
     pub serve_playlist_dir: String,
     pub serve_playlist_leaf: String,
+    /// Comma-separated path fragments that must *not* be served (e.g. the
+    /// target station's own folder, so stock songs are untouched).
+    pub serve_playlist_exclude: String,
     pub serve_playlist_station: u32,
     pub serve_playlist_folder: String,
     /// Donor pool entry appended in `Custom` mode (Emotion 98.3 entry[1]).
@@ -151,6 +195,7 @@ impl Default for Config {
             serve_playlist: false,
             serve_playlist_dir: String::new(),
             serve_playlist_leaf: "i_guess_thats_why_they_call_it_the_blues".into(),
+            serve_playlist_exclude: String::new(),
             serve_playlist_station: 0x8929_0E4E,
             serve_playlist_folder: "flash_fm".into(),
             custom_donor: 0x0020_28C6,
@@ -291,9 +336,15 @@ fn apply_preset(c: &mut Config) {
         // station, and the redirect is gated to the target station.
         Preset::Custom => {
             c.experiment_meta = MetaExperiment::Append;
-            c.experiment_entries = vec![c.custom_donor];
+            c.experiment_entries = CUSTOM_DONORS.to_vec();
             c.experiment_meta_copies = 1;
             c.serve_playlist = true;
+            // Serve any radio path that is not Flash FM's own folder: the
+            // appended donors come from other stations, so this covers all of
+            // them without listing every leaf.
+            c.serve_playlist_leaf.clear();
+            c.serve_playlist_exclude = "flash_fm".into();
+            c.patch_awc_id = true;
             c.trace_awc = true;
             c.trace_awc_paths = false;
             c.dump_on_start = false;
@@ -410,6 +461,7 @@ fn load_config() -> Config {
             "serve_playlist" if off => c.serve_playlist = false,
             "serve_playlist_dir" => c.serve_playlist_dir = v.to_string(),
             "serve_playlist_leaf" => c.serve_playlist_leaf = v.to_string(),
+            "serve_playlist_exclude" => c.serve_playlist_exclude = v.to_string(),
             "serve_playlist_folder" => c.serve_playlist_folder = v.to_string(),
             "serve_playlist_station" => {
                 let t = v.trim_start_matches("0x").trim_start_matches("0X");
@@ -444,11 +496,7 @@ fn load_config() -> Config {
             }
         }
         let count = crate::radio::playlist_count(&c.serve_playlist_dir);
-        if count > 0 {
-            // At least eight donor slots so a short test playlist is actually
-            // reached within a rotation; files themselves still cycle 1:1.
-            c.experiment_meta_copies = count.max(8).min(64) as u32;
-        } else {
+        if count == 0 {
             // No files yet: do not modify the station at all.
             c.experiment_meta = MetaExperiment::Off;
         }
@@ -529,13 +577,13 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     ));
     if config.serve_playlist {
         log(&format!(
-            "playlist: dir=\"{}\" station=0x{:08x} leaf=\"{}\" files={} copies={} donor=0x{:08x}",
+            "playlist: dir=\"{}\" station=0x{:08x} leaf=\"{}\" exclude=\"{}\" files={} donors={}",
             config.serve_playlist_dir,
             config.serve_playlist_station,
             config.serve_playlist_leaf,
+            config.serve_playlist_exclude,
             radio::playlist_count(&config.serve_playlist_dir),
-            config.experiment_meta_copies,
-            config.custom_donor,
+            config.experiment_entries.len(),
         ));
     }
     if config.redirect_awc {

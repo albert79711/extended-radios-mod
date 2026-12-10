@@ -355,6 +355,10 @@ Pool entries (live order):
 | It’s Goin’ Down | Yung Joc | 0xb2c2310a | its_goin_down.awc | 230.68 | yes |
 | It’s Goin’ Down | Young Joc ft. Nitti | 0xb2c2310a | its_goin_down.awc | 230.68 | yes |
 
+Live AWC requests (probe 0.10):
+
+- `Core.RadioStation.dirty_south_classics\holidae_in.awc`
+
 </details>
 
 <details><summary><b>Emotion 98.3</b> — 38 public credits, 11 pool entries</summary>
@@ -525,15 +529,14 @@ Observed plays:
 
 | Slot hash | Duration | Native bank / AWC | Best candidates |
 |---|---:|---|---|
-| 0x5ed5b4de | 168.45 | MIDNIGHT_SUN / `midnight_sun.awc` @ `0x17895e000` | MIDNIGHT_SUN, DIGITS (foreign), I_SAW_THE_LIGHT (foreign), skylarking (foreign) |
-| 0x93af197c | 182.01 | SPINNING_AROUND / `spinning_around.awc` @ `0x17bf54000` | fla_flow (foreign), NO_SUCKER (foreign), SPINNING_AROUND, LAWYERS_GUNS_AND_MONEY (foreign) |
-| 0xd153253b | 37.18 |  | (non-song), (non-song) (foreign), (non-song) (foreign), (non-song) (foreign) |
-| 0xc1f0d3aa | 41.14 |  | (non-song) (foreign), (non-song) (foreign), (non-song), (non-song) |
-| 0x8d4a78d1 | 37.31 |  | (non-song) (foreign), (non-song), (non-song), (non-song) (foreign) |
-| 0x0cc3462e | 10.91 |  | (non-song) (foreign), (non-song) (foreign), (non-song) (foreign), (non-song) (foreign) |
-| 0xcc5ef86f | 9.50 |  | (non-song) (foreign), (non-song) (foreign), (non-song) (foreign), (non-song) |
-| 0x5ebec62e | 203.59 | hold_on_were_going_home / `hold_on_were_going_home.awc` @ `0x17648b000` | (non-song) (foreign), hold_on_were_going_home, STEP_IN_THE_ARENA (foreign), BRUJERIA (foreign) |
-| 0xb70b7289 | 192.08 | SHINE / `shine.awc` @ `0x17b85f000` | SHINE, ONE_OF_THEM_ONES (foreign), ROCK_N_ROLL_FANTASY (foreign), (non-song) (foreign) |
+| 0xe3624823 | 181.61 | FAME_IS_A_GUN / `fame_is_a_gun.awc` @ `0x172355000` | TENNESSEE_FLAT_TOP_BOX (foreign), (non-song) (foreign), FAME_IS_A_GUN, YOU_CAN_HAVE_HER (foreign) |
+| 0x19dfcadd | 224.63 | FOREVER_MORE / `forever_more.awc` @ `0x174476000` | mr_cop (foreign), FOREVER_MORE, THE_CONVERSATION (foreign), CANALLA (foreign) |
+
+Live AWC requests (probe 0.10):
+
+- `Core.RadioStation.flash_fm\fame_is_a_gun.awc`
+- `Core.RadioStation.flash_fm\flash_ident_q_5.awc`
+- `Core.RadioStation.flash_fm\forever_more.awc`
 
 </details>
 

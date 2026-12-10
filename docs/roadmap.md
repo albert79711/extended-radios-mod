@@ -87,6 +87,9 @@ Two candidates, decide with evidence:
       through the device table at `0x48C90`; the load boundary is identified.
 - [ ] Decide the first serving route: donor slot (an unused music bank whose `.awc` is redirected)
       vs. cloned kind-15/kind-12 records plus a new audio-config lookup entry.
+- [ ] Run the name-swap test (`redirect_awc_from=forever_more`,
+      `redirect_awc_to=Core.RadioStation.flash_fm\fame_is_a_gun`): if Flash plays Fame is a Gun,
+      the load boundary is sufficient and only the file source remains.
 - [ ] Hook the load boundary and serve a DLL-owned AWC for a donor/custom bank name.
 - [ ] **Archive path**: keep as a fallback only; larp/another host overlay and RPF9 writing are not
       needed if the load boundary works.

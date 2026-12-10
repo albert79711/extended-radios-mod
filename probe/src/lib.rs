@@ -27,7 +27,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.10.0";
+const VERSION: &str = "0.10.1";
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -69,6 +69,8 @@ pub struct Config {
     /// Also log every file path the device resolver (0x48C90) is asked for.
     /// Hot on a streaming title; short experiments only.
     pub trace_awc_paths: bool,
+    /// Log resident/SFX bank requests too, not just `.RadioStation.` paths.
+    pub trace_awc_all: bool,
     pub player_poll_ms: u64,
     pub heartbeat_seconds: u64,
     pub experiment_meta: MetaExperiment,
@@ -79,6 +81,11 @@ pub struct Config {
     pub experiment_meta_copies: u32,
     pub redump_seconds: u64,
     pub max_lines: u32,
+    /// Opt-in write test: replace the name handed to the AWC builder when it
+    /// contains `redirect_awc_from` with `redirect_awc_to` (without `.awc`).
+    pub redirect_awc: bool,
+    pub redirect_awc_from: String,
+    pub redirect_awc_to: String,
 }
 
 impl Default for Config {
@@ -94,6 +101,7 @@ impl Default for Config {
             trace_audio_chain: false,
             trace_awc: false,
             trace_awc_paths: false,
+            trace_awc_all: false,
             player_poll_ms: 250,
             heartbeat_seconds: 5,
             experiment_meta: MetaExperiment::Off,
@@ -101,6 +109,9 @@ impl Default for Config {
             experiment_meta_copies: 1,
             redump_seconds: 0,
             max_lines: 200_000,
+            redirect_awc: false,
+            redirect_awc_from: String::new(),
+            redirect_awc_to: String::new(),
         }
     }
 }
@@ -235,6 +246,8 @@ fn load_config() -> Config {
             "trace_awc" if off => c.trace_awc = false,
             "trace_awc_paths" if on => c.trace_awc_paths = true,
             "trace_awc_paths" if off => c.trace_awc_paths = false,
+            "trace_awc_all" if on => c.trace_awc_all = true,
+            "trace_awc_all" if off => c.trace_awc_all = false,
             "player_poll_ms" => c.player_poll_ms = v.parse().unwrap_or(c.player_poll_ms),
             "heartbeat_seconds" => c.heartbeat_seconds = v.parse().unwrap_or(c.heartbeat_seconds),
             "experiment_meta_entries" => {
@@ -258,6 +271,10 @@ fn load_config() -> Config {
             }
             "redump_seconds" => c.redump_seconds = v.parse().unwrap_or(0),
             "max_lines" => c.max_lines = v.parse().unwrap_or(c.max_lines),
+            "redirect_awc" if on => c.redirect_awc = true,
+            "redirect_awc" if off => c.redirect_awc = false,
+            "redirect_awc_from" => c.redirect_awc_from = v.to_string(),
+            "redirect_awc_to" => c.redirect_awc_to = v.to_string(),
             _ => {}
         }
     }
@@ -304,7 +321,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             .open(&file);
     }
     log(&format!(
-        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} audio_chain={} awc={} awc_paths={} poll={}ms heartbeat={}s redump={}s",
+        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} audio_chain={} awc={} awc_paths={} awc_all={} poll={}ms heartbeat={}s redump={}s",
         unsafe { GetCurrentProcessId() },
         SELF_PATH
             .get()
@@ -326,10 +343,17 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         config.trace_audio_chain,
         config.trace_awc,
         config.trace_awc_paths,
+        config.trace_awc_all,
         config.player_poll_ms,
         config.heartbeat_seconds,
         config.redump_seconds,
     ));
+    if config.redirect_awc {
+        log(&format!(
+            "[experiment] redirect armed: AWC name containing \"{}\" -> \"{}\"",
+            config.redirect_awc_from, config.redirect_awc_to
+        ));
+    }
     if config.experiment_meta != MetaExperiment::Off {
         log(&format!(
             "[experiment] armed: {:?} Flash FM's metadata during its init \

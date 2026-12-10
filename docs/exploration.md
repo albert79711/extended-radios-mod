@@ -320,14 +320,27 @@ station count in the manager is separate from this 16-slot audio bank loop.
 Disassembling `0x48BA0` shows:
 
 ```
-sprintf_s(out, 0x100, "%s%s.awc", directory, stored_bank_name)
+sprintf_s(out, 0x100, "%s%s.awc", directory, name)
 ```
 
-The `stored_bank_name` argument comes from `0x48A40(id)` → the readable string in a kind-12
-bank record. The three callers are wave-pack loaders (`0x48866`, `0xFC221`, `0x1101E4`); the
-result is passed to `0x48C90`, a general finder that tries the mounted device table (35 static
-call sites). So the engine never hashes the AWC name to find a member: it builds a virtual path
-and asks the device layer.
+The `name` argument comes from `0x48A40(id)` → the runtime string table, i.e. a **full virtual
+path**, not the kind-12 leaf on its own. Probe 0.10 confirmed the format live on Flash FM:
+
+```
+Core.RadioStation.flash_fm\fame_is_a_gun.awc
+Core.RadioStation.flash_fm\forever_more.awc
+Core.RadioStation.flash_fm\flash_ident_q_5.awc
+```
+
+The three callers are wave-pack loaders (`0x48866`, `0xFC221`, `0x1101E4`); the result is passed
+to `0x48C90`, a general finder that tries the mounted device table (35 static call sites). So the
+engine never hashes the AWC name to find a member: it builds a virtual path and asks the device
+layer. The builder also runs for resident/SFX banks (`core.resident\...`), so a trace must filter
+on `.RadioStation.`.
+
+The station folder is the station key without `radio_` (`flash_fm`, `dirty_south_classics`, …).
+While one station plays, the game preloads AWCs for others, and the cached slot printed with a
+request can be one song behind; the path leaf is the reliable identifier.
 
 A gta6x native report (`radio --config-links`) ties the config chain together offline:
 
@@ -335,8 +348,8 @@ A gta6x native report (`radio --config-links`) ties the config chain together of
 kind-15 slot (20 B)
   +0x08 slot hash, +0x10 -> kind-12 bank record
 kind-12 bank
-  +0x0C stored name string (e.g. MIDNIGHT_SUN)
-  -> parser matches <name>.awc by full hash64/hash32 and size
+  +0x0C stored leaf (e.g. MIDNIGHT_SUN; runtime path adds the station folder and lowercases)
+  -> parser matches <leaf>.awc by full hash64/hash32 and size
 provider record
   +0x0F duration_ms, +0x15 -> wave record
 wave record

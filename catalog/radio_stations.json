@@ -1,7 +1,7 @@
 {
  "format": "extended-radios.radio-stations/1",
  "game_build": "GTA VI Xbox 1.0.2.1",
- "generated": "2026-12-10T14:16:00Z",
+ "generated": "2026-12-10T14:24:39Z",
  "sources": {
   "stations_structure": "gta6-explorer radio_catalog.json (audio.rpf membership)",
   "public_credits": [
@@ -24,7 +24,8 @@
   "channel/stream id. The engine finds the file by the stored bank name, not this hash.",
   "observedPlays candidates are duration matches (+-0.5 s); membership helps but a foreign appended entry can violate it.",
   "nativeSlot is authoritative when present: the kind-15 slot resolves through a kind-12 bank record to the stored name and verified *.awc member.",
-  "The game builds '<dir><bankName>.awc' at RVA 0x48BA0; the member is found through the mounted device table, not by hashing the AWC name."
+  "The game builds '<dir><bankName>.awc' at RVA 0x48BA0; the member is found through the mounted device table, not by hashing the AWC name.",
+  "Live bank names are full virtual paths: 'Core.RadioStation.<station_key>\\<lowercase leaf>' (probe 0.10)."
  ],
  "stations": [
   {
@@ -3769,7 +3770,15 @@
     }
    ],
    "observedPlays": [],
-   "awcRequests": []
+   "awcRequests": [
+    {
+     "bank": "Core.RadioStation.dirty_south_classics\\holidae_in",
+     "awcPath": "Core.RadioStation.dirty_south_classics\\holidae_in.awc",
+     "folder": "dirty_south_classics",
+     "slotHash": "0xe3624823",
+     "nativeSlot": null
+    }
+   ]
   },
   {
    "name": "Emotion 98.3",
@@ -6168,104 +6177,55 @@
    ],
    "observedPlays": [
     {
-     "slotHash": "0x5ed5b4de",
-     "durationS": 168.45,
+     "slotHash": "0xe3624823",
+     "durationS": 181.61,
      "nativeSlot": {
-      "bankName": "MIDNIGHT_SUN",
-      "bankId": "0xcf9d1dbf",
-      "kind15Offset": 6187756,
+      "bankName": "FAME_IS_A_GUN",
+      "bankId": "0x49b990ce",
+      "kind15Offset": 6187256,
       "status": "unique_filename_size_candidate",
-      "providerKey": "0xf9a8e86f",
-      "durationMs": 168447,
-      "streamId29": 185115290,
-      "channelHash32": "0xeb08a29a",
-      "bankKey32": "0xb3010451",
+      "providerKey": "0xcde38a35",
+      "durationMs": 181607,
+      "streamId29": 326775045,
+      "channelHash32": "0xd37a3105",
+      "bankKey32": "0x67aecd55",
       "recordingIndices": [
-       742
+       628
       ],
       "nativeSelectionStatus": "unique_native_candidate",
-      "awc": "midnight_sun.awc",
-      "awcOffset": 6318055424,
-      "awcOffsetInArchive": 189976576,
-      "awcSize": 2885952,
+      "awc": "fame_is_a_gun.awc",
+      "awcOffset": 6211063808,
+      "awcOffsetInArchive": 82984960,
+      "awcSize": 3111568,
       "archiveId": 17,
       "archiveStart": 6128078848,
-      "entryIndex": 100,
-      "hash64": "85b9ca58bbff38d9",
-      "hash32": "95567870",
+      "entryIndex": 33,
+      "hash64": "313794684e6c20d2",
+      "hash32": "28f59351",
       "candidates": 1
      },
      "candidates": [
       {
-       "nativeName": "MIDNIGHT_SUN",
-       "durationS": 168.5,
+       "nativeName": "TENNESSEE_FLAT_TOP_BOX",
+       "durationS": 181.6,
+       "inStationMembers": false,
+       "role": "music"
+      },
+      {
+       "nativeName": null,
+       "durationS": 181.6,
+       "inStationMembers": false,
+       "role": "non-song"
+      },
+      {
+       "nativeName": "FAME_IS_A_GUN",
+       "durationS": 181.66,
        "inStationMembers": true,
        "role": "music"
       },
       {
-       "nativeName": "DIGITS",
-       "durationS": 168.32,
-       "inStationMembers": false,
-       "role": "music"
-      },
-      {
-       "nativeName": "I_SAW_THE_LIGHT",
-       "durationS": 168.66,
-       "inStationMembers": false,
-       "role": "music"
-      },
-      {
-       "nativeName": "skylarking",
-       "durationS": 168.69,
-       "inStationMembers": false,
-       "role": "music"
-      },
-      {
-       "nativeName": "INTOCABLE",
-       "durationS": 168.82,
-       "inStationMembers": false,
-       "role": "music"
-      },
-      {
-       "nativeName": "SOMEONE_TO_GIVE_MY_LOVE_TO",
-       "durationS": 168.9,
-       "inStationMembers": false,
-       "role": "music"
-      }
-     ]
-    },
-    {
-     "slotHash": "0x93af197c",
-     "durationS": 182.01,
-     "nativeSlot": {
-      "bankName": "SPINNING_AROUND",
-      "bankId": "0xf8f145e9",
-      "kind15Offset": 6188076,
-      "status": "unique_filename_size_candidate",
-      "providerKey": "0x2fb093ab",
-      "durationMs": 182011,
-      "streamId29": 299420816,
-      "channelHash32": "0xd1d8cc90",
-      "bankKey32": "0x0b4bb734",
-      "recordingIndices": [
-       758
-      ],
-      "nativeSelectionStatus": "unique_native_candidate",
-      "awc": "spinning_around.awc",
-      "awcOffset": 6374637568,
-      "awcOffsetInArchive": 246558720,
-      "awcSize": 3121584,
-      "archiveId": 17,
-      "archiveStart": 6128078848,
-      "entryIndex": 159,
-      "hash64": "7b647b3ec38babf7",
-      "hash32": "f7524b2a",
-      "candidates": 1
-     },
-     "candidates": [
-      {
-       "nativeName": "fla_flow",
-       "durationS": 182.01,
+       "nativeName": "YOU_CAN_HAVE_HER",
+       "durationS": 181.54,
        "inStationMembers": false,
        "role": "music"
       },
@@ -6276,376 +6236,104 @@
        "role": "music"
       },
       {
-       "nativeName": "SPINNING_AROUND",
-       "durationS": 182.06,
-       "inStationMembers": true,
-       "role": "music"
-      },
-      {
-       "nativeName": "LAWYERS_GUNS_AND_MONEY",
-       "durationS": 182.28,
-       "inStationMembers": false,
-       "role": "music"
-      },
-      {
-       "nativeName": "FAME_IS_A_GUN",
-       "durationS": 181.66,
-       "inStationMembers": true,
-       "role": "music"
-      },
-      {
-       "nativeName": "TENNESSEE_FLAT_TOP_BOX",
-       "durationS": 181.6,
+       "nativeName": "fla_flow",
+       "durationS": 182.01,
        "inStationMembers": false,
        "role": "music"
       }
      ]
     },
     {
-     "slotHash": "0xd153253b",
-     "durationS": 37.18,
-     "nativeSlot": null,
-     "candidates": [
-      {
-       "nativeName": null,
-       "durationS": 37.24,
-       "inStationMembers": true,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 37.1,
-       "inStationMembers": false,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 37.36,
-       "inStationMembers": false,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 37.0,
-       "inStationMembers": false,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 37.36,
-       "inStationMembers": true,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 37.0,
-       "inStationMembers": true,
-       "role": "non-song"
-      }
-     ]
-    },
-    {
-     "slotHash": "0xc1f0d3aa",
-     "durationS": 41.14,
-     "nativeSlot": null,
-     "candidates": [
-      {
-       "nativeName": null,
-       "durationS": 41.16,
-       "inStationMembers": false,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 41.2,
-       "inStationMembers": false,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 41.2,
-       "inStationMembers": true,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 41.08,
-       "inStationMembers": true,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 41.24,
-       "inStationMembers": false,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 41.0,
-       "inStationMembers": false,
-       "role": "non-song"
-      }
-     ]
-    },
-    {
-     "slotHash": "0x8d4a78d1",
-     "durationS": 37.31,
-     "nativeSlot": null,
-     "candidates": [
-      {
-       "nativeName": null,
-       "durationS": 37.36,
-       "inStationMembers": false,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 37.36,
-       "inStationMembers": true,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 37.24,
-       "inStationMembers": true,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 37.46,
-       "inStationMembers": false,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 37.48,
-       "inStationMembers": false,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 37.1,
-       "inStationMembers": false,
-       "role": "non-song"
-      }
-     ]
-    },
-    {
-     "slotHash": "0x0cc3462e",
-     "durationS": 10.91,
-     "nativeSlot": null,
-     "candidates": [
-      {
-       "nativeName": null,
-       "durationS": 10.9,
-       "inStationMembers": false,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 10.9,
-       "inStationMembers": false,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 10.88,
-       "inStationMembers": false,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 10.94,
-       "inStationMembers": false,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 10.96,
-       "inStationMembers": false,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 10.96,
-       "inStationMembers": true,
-       "role": "non-song"
-      }
-     ]
-    },
-    {
-     "slotHash": "0xcc5ef86f",
-     "durationS": 9.5,
-     "nativeSlot": null,
-     "candidates": [
-      {
-       "nativeName": null,
-       "durationS": 9.52,
-       "inStationMembers": false,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 9.52,
-       "inStationMembers": false,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 9.46,
-       "inStationMembers": false,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 9.54,
-       "inStationMembers": true,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 9.46,
-       "inStationMembers": false,
-       "role": "non-song"
-      },
-      {
-       "nativeName": null,
-       "durationS": 9.46,
-       "inStationMembers": false,
-       "role": "non-song"
-      }
-     ]
-    },
-    {
-     "slotHash": "0x5ebec62e",
-     "durationS": 203.59,
+     "slotHash": "0x19dfcadd",
+     "durationS": 224.63,
      "nativeSlot": {
-      "bankName": "hold_on_were_going_home",
-      "bankId": "0x362b291d",
-      "kind15Offset": 6187536,
+      "bankName": "FOREVER_MORE",
+      "bankId": "0xecf4e035",
+      "kind15Offset": 6187336,
       "status": "unique_filename_size_candidate",
-      "providerKey": "0xe1638181",
-      "durationMs": 203592,
-      "streamId29": 292190756,
-      "channelHash32": "0x116a7a24",
-      "bankKey32": "0x5e48f949",
+      "providerKey": "0x16c018ec",
+      "durationMs": 224635,
+      "streamId29": 59003759,
+      "channelHash32": "0x2384536f",
+      "bankKey32": "0xc3420d45",
       "recordingIndices": [
-       731
+       721
       ],
       "nativeSelectionStatus": "unique_native_candidate",
-      "awc": "hold_on_were_going_home.awc",
-      "awcOffset": 6279442432,
-      "awcOffsetInArchive": 151363584,
-      "awcSize": 3486080,
+      "awc": "forever_more.awc",
+      "awcOffset": 6245801984,
+      "awcOffsetInArchive": 117723136,
+      "awcSize": 3850576,
       "archiveId": 17,
       "archiveStart": 6128078848,
-      "entryIndex": 28,
-      "hash64": "05f3315ae74c40b1",
-      "hash32": "1e0e526f",
+      "entryIndex": 80,
+      "hash64": "6955e065c38effac",
+      "hash32": "7ec6fb50",
       "candidates": 1
      },
      "candidates": [
       {
-       "nativeName": null,
-       "durationS": 203.62,
+       "nativeName": "mr_cop",
+       "durationS": 224.66,
        "inStationMembers": false,
-       "role": "non-song"
+       "role": "music"
       },
       {
-       "nativeName": "hold_on_were_going_home",
-       "durationS": 203.64,
+       "nativeName": "FOREVER_MORE",
+       "durationS": 224.68,
        "inStationMembers": true,
        "role": "music"
       },
       {
-       "nativeName": "STEP_IN_THE_ARENA",
-       "durationS": 203.48,
+       "nativeName": "THE_CONVERSATION",
+       "durationS": 224.7,
        "inStationMembers": false,
        "role": "music"
       },
       {
-       "nativeName": "BRUJERIA",
-       "durationS": 203.26,
+       "nativeName": "CANALLA",
+       "durationS": 224.38,
        "inStationMembers": false,
        "role": "music"
       },
       {
-       "nativeName": "SKRILLA",
-       "durationS": 203.16,
+       "nativeName": "NAME_AND_NUMBER",
+       "durationS": 224.94,
        "inStationMembers": false,
        "role": "music"
-      }
-     ]
-    },
-    {
-     "slotHash": "0xb70b7289",
-     "durationS": 192.08,
-     "nativeSlot": {
-      "bankName": "SHINE",
-      "bankId": "0x53a8036f",
-      "kind15Offset": 6188036,
-      "status": "unique_filename_size_candidate",
-      "providerKey": "0xfbee1665",
-      "durationMs": 192084,
-      "streamId29": 354599937,
-      "channelHash32": "0x5522c401",
-      "bankKey32": "0x55710ef7",
-      "recordingIndices": [
-       756
-      ],
-      "nativeSelectionStatus": "unique_native_candidate",
-      "awc": "shine.awc",
-      "awcOffset": 6367342592,
-      "awcOffsetInArchive": 239263744,
-      "awcSize": 3289728,
-      "archiveId": 17,
-      "archiveStart": 6128078848,
-      "entryIndex": 166,
-      "hash64": "7358440aa604a4c6",
-      "hash32": "fd2c3c31",
-      "candidates": 1
-     },
-     "candidates": [
+      },
       {
-       "nativeName": "SHINE",
-       "durationS": 192.14,
+       "nativeName": "GOT_YOUR_MONEY",
+       "durationS": 225.04,
        "inStationMembers": true,
-       "role": "music"
-      },
-      {
-       "nativeName": "ONE_OF_THEM_ONES",
-       "durationS": 192.14,
-       "inStationMembers": false,
-       "role": "music"
-      },
-      {
-       "nativeName": "ROCK_N_ROLL_FANTASY",
-       "durationS": 192.2,
-       "inStationMembers": false,
-       "role": "music"
-      },
-      {
-       "nativeName": null,
-       "durationS": 191.92,
-       "inStationMembers": false,
-       "role": "music"
-      },
-      {
-       "nativeName": "SEEN_IT_ALL",
-       "durationS": 192.28,
-       "inStationMembers": false,
-       "role": "music"
-      },
-      {
-       "nativeName": "DEY_KNOW",
-       "durationS": 192.4,
-       "inStationMembers": false,
        "role": "music"
       }
      ]
     }
    ],
-   "awcRequests": []
+   "awcRequests": [
+    {
+     "bank": "Core.RadioStation.flash_fm\\fame_is_a_gun",
+     "awcPath": "Core.RadioStation.flash_fm\\fame_is_a_gun.awc",
+     "folder": "flash_fm",
+     "slotHash": null,
+     "nativeSlot": null
+    },
+    {
+     "bank": "Core.RadioStation.flash_fm\\flash_ident_q_5",
+     "awcPath": "Core.RadioStation.flash_fm\\flash_ident_q_5.awc",
+     "folder": "flash_fm",
+     "slotHash": "0xe3624823",
+     "nativeSlot": null
+    },
+    {
+     "bank": "Core.RadioStation.flash_fm\\forever_more",
+     "awcPath": "Core.RadioStation.flash_fm\\forever_more.awc",
+     "folder": "flash_fm",
+     "slotHash": "0xe3624823",
+     "nativeSlot": null
+    }
+   ]
   },
   {
    "name": "Gloriana Blues Radio",
@@ -16497,7 +16185,68 @@
    "awcRequests": []
   }
  ],
- "native_awc_requests": [],
+ "native_awc_requests": [
+  {
+   "bank": "Core.RadioStation.flash_fm\\fame_is_a_gun",
+   "awcPath": "Core.RadioStation.flash_fm\\fame_is_a_gun.awc",
+   "folder": "flash_fm",
+   "stationKey": "radio_flash_fm",
+   "stationName": "Flash FM",
+   "stationHash": "0x00000000",
+   "slotHash": null,
+   "slotMatch": false
+  },
+  {
+   "bank": "Core.RadioStation.muzak_country\\muzak_country_05_easy_streets",
+   "awcPath": "Core.RadioStation.muzak_country\\muzak_country_05_easy_streets.awc",
+   "folder": "muzak_country",
+   "stationKey": "radio_muzak_country",
+   "stationName": null,
+   "stationHash": "0x00000000",
+   "slotHash": null,
+   "slotMatch": false
+  },
+  {
+   "bank": "Core.RadioStation.dirty_south_classics\\holidae_in",
+   "awcPath": "Core.RadioStation.dirty_south_classics\\holidae_in.awc",
+   "folder": "dirty_south_classics",
+   "stationKey": "radio_dirty_south_classics",
+   "stationName": "Dirty South Classics",
+   "stationHash": "0x89290e4e",
+   "slotHash": "0xe3624823",
+   "slotMatch": false
+  },
+  {
+   "bank": "Core.RadioStation.muzak_country\\muzak_country_12_country_strong",
+   "awcPath": "Core.RadioStation.muzak_country\\muzak_country_12_country_strong.awc",
+   "folder": "muzak_country",
+   "stationKey": "radio_muzak_country",
+   "stationName": null,
+   "stationHash": "0x89290e4e",
+   "slotHash": "0xe3624823",
+   "slotMatch": false
+  },
+  {
+   "bank": "Core.RadioStation.flash_fm\\flash_ident_q_5",
+   "awcPath": "Core.RadioStation.flash_fm\\flash_ident_q_5.awc",
+   "folder": "flash_fm",
+   "stationKey": "radio_flash_fm",
+   "stationName": "Flash FM",
+   "stationHash": "0x89290e4e",
+   "slotHash": "0xe3624823",
+   "slotMatch": false
+  },
+  {
+   "bank": "Core.RadioStation.flash_fm\\forever_more",
+   "awcPath": "Core.RadioStation.flash_fm\\forever_more.awc",
+   "folder": "flash_fm",
+   "stationKey": "radio_flash_fm",
+   "stationName": "Flash FM",
+   "stationHash": "0x89290e4e",
+   "slotHash": "0xe3624823",
+   "slotMatch": false
+  }
+ ],
  "known_entry_mappings": [
   {
    "station": "Emotion 98.3",

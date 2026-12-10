@@ -113,34 +113,49 @@ is the title's own duration getter; `track+8` is the slot hash, not a duration.
 ### The chain is now resolved
 
 The group step (3) is a kind-15 **slot record** (20 bytes). Its `+0x10` reference points at a
-kind-12 **bank record**; the bank record stores the bank name as a readable string at `+0x0C`.
-The runtime then formats that name into an AWC path:
+kind-12 **bank record**; the bank record stores a leaf name at `+0x0C`. At runtime the name
+passed to the AWC builder is a **full virtual path**:
 
 ```
-RVA 0x48BA0: sprintf_s(out, 0x100, "%s%s.awc", directory, stored_bank_name)
+Core.RadioStation.<station folder>\<lowercase leaf>.awc
+```
+
+Probe 0.10 confirmed this live on Flash FM:
+
+```
+Core.RadioStation.flash_fm\fame_is_a_gun.awc
+Core.RadioStation.flash_fm\forever_more.awc
+Core.RadioStation.flash_fm\flash_ident_q_5.awc
+```
+
+The builder is:
+
+```
+RVA 0x48BA0: sprintf_s(out, 0x100, "%s%s.awc", directory, name)
              callers: 0x48866, 0xFC221, 0x1101E4 (wave pack loaders)
 RVA 0x48C90: resolves the built virtual path over the mounted device table
              (general finder, 35 call sites)
 ```
 
-The engine does **not** look up the AWC by name hash. It builds `<dir><bank name>.awc` and asks
-the device layer for that path. That is the interception point for mod-supplied audio.
+The engine does **not** look up the AWC by name hash. It builds `<dir><name>.awc` and asks the
+device layer for that path. That is the interception point for mod-supplied audio. The builder is
+also used for resident/SFX banks (`core.resident\...`), so filter on `.RadioStation.` when tracing.
 
 The offline join is in [`../catalog/native_slots.json`](../catalog/native_slots.json), produced by
 `tools/import_native_report.py` from a gta6x native report. For every observed slot it holds:
 
 | Field | Meaning |
 |---|---|
-| `bankName` | stored kind-12 name (the `%s` in the path) |
+| `bankName` | kind-12 leaf name (uppercase in the config; runtime lowercases it) |
 | `bankId` | kind-12 record hash |
-| `awc`, `awcOffset`, `awcSize` | verified member name and absolute `audio.rpf` offset |
+| `awc`, `awcOffset`, `awcSize` | verified member leaf and absolute `audio.rpf` offset |
 | `streamId29` | low 29 bits of `joaat(lowercase bank name)` |
 | `durationMs` | provider duration; matches the slot duration |
 | `recordingIndices` | gta6x catalog recording rows for the same AWC |
 
 `catalog/native_slots.json` has all **800** validated slot records. Examples:
 
-| Slot | Bank | AWC |
+| Slot | Bank leaf | AWC leaf |
 |---|---|---|
 | `0x5ed5b4de` | `MIDNIGHT_SUN` | `midnight_sun.awc` |
 | `0x5ebec62e` | `hold_on_were_going_home` | `hold_on_were_going_home.awc` |
@@ -148,6 +163,11 @@ The offline join is in [`../catalog/native_slots.json`](../catalog/native_slots.
 | `0xa613fbea` | `1901` | `1901.awc` |
 
 This also resolves the earlier 190.50 s ambiguity: it is **1901**, not Bulletproof or Sexy Magic.
+
+The station folder is the station key without the `radio_` prefix (`flash_fm`,
+`dirty_south_classics`, …). The live log also shows the game preloading other stations' AWCs while
+one station plays, and the cached slot printed beside an AWC request can be one song behind, so
+match a request by its path leaf, not by the slot field.
 
 ## AWC container (what a custom track must be)
 
@@ -224,8 +244,20 @@ Two routes, in increasing effort:
    unlimited user songs.
 
 Either route ends at the same place: the title builds a path string and asks the device layer for
-it. The next probe (`preset=awc`, RVA `0x48BA0`) logs the live name for every song and confirms the
-offline table against the running build.
+it. Probe 0.10 logs the live name for every song; probe 0.10.1 adds an opt-in **name-swap test**:
+
+```ini
+preset=awc
+redirect_awc=on
+redirect_awc_from=forever_more
+redirect_awc_to=Core.RadioStation.flash_fm\fame_is_a_gun
+```
+
+When the builder is about to format a name containing `forever_more`, it is handed
+`...\fame_is_a_gun` instead. Both AWCs already exist in `audio.rpf`, so this proves the load
+boundary without writing a file: if the station plays Fame is a Gun where Forever More should be,
+the requested name is the only thing the engine needs. If it rejects the swap, the AWC's internal
+stream id or size is validated and a custom file must preserve those fields.
 
 ## Hash namespaces
 

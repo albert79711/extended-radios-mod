@@ -134,8 +134,18 @@ def parse_logs(paths: list[str]):
                     continue
                 match = AWC_RE.search(line)
                 if match:
+                    bank = match.group(1)
+                    # The builder is also used for every resident/SFX bank; keep
+                    # only the radio-station paths (`Core.RadioStation.<key>\...`).
+                    if "radiostation" not in bank.lower():
+                        continue
+                    folder = bank.split(".", 2)[-1].split("\\", 1)[0]
                     request = {
-                        "bank": match.group(1),
+                        "bank": bank,
+                        "awcPath": bank + ".awc",
+                        "folder": folder,
+                        "stationKey": "radio_" + folder,
+                        "leaf": bank.rsplit("\\", 1)[-1],
                         "stationHash": int(match.group(2), 16),
                         "slotHash": int(match.group(3), 16),
                     }
@@ -240,6 +250,7 @@ def main() -> int:
         )
         name_hash.setdefault((norm(title), ""), int(entry["hash32"], 16))
 
+    key_by_name = {station["name"]: station["key"] for station in catalog["stations"]}
     stations_out = []
     rows = []
     station_names = sorted({s["name"] for s in catalog["stations"]} | set(log_stations))
@@ -371,11 +382,28 @@ def main() -> int:
                 "awcRequests": [
                     {
                         "bank": request["bank"],
-                        "slotHash": f"0x{request['slotHash']:08x}",
-                        "nativeSlot": native_slots.get(f"0x{request['slotHash']:08x}"),
+                        "awcPath": request["awcPath"],
+                        "folder": request["folder"],
+                        "slotHash": (
+                            f"0x{request['slotHash']:08x}" if request["slotHash"] else None
+                        ),
+                        "nativeSlot": (
+                            native_slots.get(f"0x{request['slotHash']:08x}")
+                            if (
+                                native_slots.get(f"0x{request['slotHash']:08x}")
+                                and (
+                                    native_slots[f"0x{request['slotHash']:08x}"].get(
+                                        "bankName", ""
+                                    )
+                                    .lower()
+                                    == request["leaf"].lower()
+                                )
+                            )
+                            else None
+                        ),
                     }
                     for request in awc_requests
-                    if log.get("hash") and request["stationHash"] == log["hash"]
+                    if request["stationKey"] == key_by_name.get(name)
                 ],
             }
         )
@@ -409,14 +437,33 @@ def main() -> int:
             "a kind-12 bank record to the stored name and verified *.awc member.",
             "The game builds '<dir><bankName>.awc' at RVA 0x48BA0; the member is found "
             "through the mounted device table, not by hashing the AWC name.",
+            "Live bank names are full virtual paths: "
+            "'Core.RadioStation.<station_key>\\<lowercase leaf>' (probe 0.10).",
         ],
         "stations": stations_out,
         "native_awc_requests": [
             {
                 "bank": request["bank"],
+                "awcPath": request["awcPath"],
+                "folder": request["folder"],
+                "stationKey": request["stationKey"],
+                "stationName": next(
+                    (
+                        s["name"]
+                        for s in catalog["stations"]
+                        if s["key"] == request["stationKey"]
+                    ),
+                    None,
+                ),
                 "stationHash": f"0x{request['stationHash']:08x}",
-                "slotHash": f"0x{request['slotHash']:08x}",
-                "nativeSlot": native_slots.get(f"0x{request['slotHash']:08x}"),
+                "slotHash": (
+                    f"0x{request['slotHash']:08x}" if request["slotHash"] else None
+                ),
+                "slotMatch": bool(
+                    native_slots.get(f"0x{request['slotHash']:08x}")
+                    and native_slots[f"0x{request['slotHash']:08x}"].get("bankName", "").lower()
+                    == request["leaf"].lower()
+                ),
             }
             for request in awc_requests
         ],
@@ -567,6 +614,11 @@ def main() -> int:
                     handle.write(
                         f"| {play['slotHash']} | {play['durationS']:.2f} | {native} | {candidates} |\n"
                     )
+                handle.write("\n")
+            if station["awcRequests"]:
+                handle.write("Live AWC requests (probe 0.10):\n\n")
+                for request in station["awcRequests"]:
+                    handle.write(f"- `{request['awcPath']}`\n")
                 handle.write("\n")
             handle.write("</details>\n\n")
         handle.write("## Extra credit groups\n\n")

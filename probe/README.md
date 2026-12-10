@@ -22,7 +22,7 @@ mods/extended-radios.ini
 
 Delete any older `extended-radios-probe.dll` first; a copy made while the game or loader has the
 old one open silently keeps the old build. The first log line starts with
-`Extended Radios probe 0.10.0 loaded` and lists the INI it read, the preset and the effective
+`Extended Radios probe 0.10.1 loaded` and lists the INI it read, the preset and the effective
 `experiment_meta` plus the trace switches. **If that line shows an older version or
 `not found, using defaults`, the game did not load this build/INI.**
 
@@ -48,6 +48,7 @@ normally.
 | `foreign` | append Emotion 98.3 entry[1] x8 plus the audio-chain dump and AWC names |
 | `audio` | no write; audio-chain dump plus AWC names |
 | `awc` | no write; only the live AWC/bank name requests |
+| `awc` + redirect keys | name swap at the AWC builder (write test, no file written) |
 
 The shipped INI uses `preset=awc`: tune a station, let a song play, and the log shows the bank
 name the streamer asks for. The probe logs `preset=...` plus the effective experiment and trace
@@ -59,8 +60,8 @@ state at startup.
 
 ```
 [tick] init=... station_init=... update=... add=... awc=... find=... skipped=... player=0x... station=0x... (Name) track=0x... pos=...s dur=...ms
-[awc] bank="MIDNIGHT_SUN" caller=RVA 0x48866
-[awc] find "audio:/.../MIDNIGHT_SUN.awc" flag=1 obj=0x...
+[awc] bank="Core.RadioStation.flash_fm\forever_more" station=0x89290e4e slot=0x... caller=RVA 0xfc226
+[awc] find "Core.RadioStation.flash_fm\forever_more.awc" flag=1 obj=0x...
 [manager] ptr=... num_stations=23 num_wheel=...
 [slots] RadioDjSc_0..7 = [...]
 [slots] RadioDSP_0..7 = [...]

@@ -10,6 +10,7 @@
 //!   - optionally, audio-config track lookups and radio submix volumes.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::CString;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
@@ -132,6 +133,10 @@ static SEEN_AWC_NAMES: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static SEEN_AWC_PATHS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static HOOK_BUILD_AWC: AtomicU64 = AtomicU64::new(0);
 static HOOK_FIND_FILE: AtomicU64 = AtomicU64::new(0);
+/// Leaked C string handed to the AWC builder when a redirect matches. The
+/// pointer is process-lifetime; the title may read it from any thread.
+static REDIRECT_TO: AtomicUsize = AtomicUsize::new(0);
+static SEEN_REDIRECTS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
 /// Flash FM's config record is 392 bytes (0x188). The first 0x124 bytes are the
 /// header and the 19 entries; the remaining 0x64 bytes are **not slack**: they
@@ -1215,13 +1220,47 @@ unsafe extern "C" fn before_submix(regs: *mut Regs) {
 /// the live answer to "which AWC does the streamer ask for?".
 unsafe extern "C" fn before_build_awc_name(regs: *mut Regs) {
     HOOK_BUILD_AWC.fetch_add(1, Ordering::Relaxed);
-    if !CONFIG.get().is_some_and(|c| c.trace_awc) {
-        return;
-    }
     let r = unsafe { &*regs };
     let Some(name) = read_cstr(r.r8 as usize, 128) else {
         return;
     };
+
+    // Opt-in write test: swap the name before the builder appends ".awc".
+    let mut rewritten = false;
+    if let Some(c) = CONFIG.get() {
+        let target = REDIRECT_TO.load(Ordering::Relaxed);
+        if c.redirect_awc
+            && target != 0
+            && !c.redirect_awc_from.is_empty()
+            && name
+                .to_ascii_lowercase()
+                .contains(&c.redirect_awc_from.to_ascii_lowercase())
+        {
+            unsafe { (*regs).r8 = target as u64 };
+            rewritten = true;
+            let mut seen = SEEN_REDIRECTS.lock().unwrap_or_else(|e| e.into_inner());
+            let set = seen.get_or_insert_with(HashSet::new);
+            if set.len() < 4096 && set.insert(name.clone()) {
+                drop(seen);
+                log(&format!(
+                    "[awc] redirect \"{name}\" -> \"{}\"",
+                    c.redirect_awc_to
+                ));
+            }
+        }
+    }
+
+    if !CONFIG.get().is_some_and(|c| c.trace_awc) {
+        return;
+    }
+    // Resident/SFX banks dominate the builder calls; radio songs are the
+    // `Core.RadioStation.<folder>\<leaf>` paths.
+    if !rewritten
+        && !CONFIG.get().is_some_and(|c| c.trace_awc_all)
+        && !name.to_ascii_lowercase().contains("radiostation")
+    {
+        return;
+    }
     let mut seen = SEEN_AWC_NAMES.lock().unwrap_or_else(|e| e.into_inner());
     let set = seen.get_or_insert_with(HashSet::new);
     if set.len() >= 4096 || !set.insert(name.clone()) {
@@ -1229,7 +1268,15 @@ unsafe extern "C" fn before_build_awc_name(regs: *mut Regs) {
     }
     drop(seen);
     let caller = r.ret.wrapping_sub(crate::base() as u64);
-    let track = player_track();
+    // The worker's cached track can lag (or the streamer preloads the next
+    // song). Prefer the program's live current-track pointer, a plain memory
+    // read; never call into the title from this hook.
+    let program = player_program();
+    let track = if program > 0x10000 {
+        u64_at(program + PROGRAM_CURRENT_TRACK).unwrap_or(0) as usize
+    } else {
+        player_track()
+    };
     let slot = if track > 0x10000 {
         u32_at(track + 8).unwrap_or(0)
     } else {
@@ -1311,6 +1358,23 @@ pub fn install(base: usize) -> Result<String, String> {
     let mut patches: Vec<Patch> = Vec::new();
     let mut notes: Vec<String> = Vec::new();
 
+    // Prepare the opt-in redirect target once, as a leaked C string: the title
+    // may read it from the streaming thread after this function returns.
+    if let Some(c) = CONFIG.get() {
+        if c.redirect_awc && !c.redirect_awc_to.is_empty() {
+            let mut to = c.redirect_awc_to.trim().to_string();
+            if to.to_ascii_lowercase().ends_with(".awc") {
+                to.truncate(to.len() - 4);
+            }
+            match CString::new(to) {
+                Ok(text) => {
+                    REDIRECT_TO.store(text.into_raw() as usize, Ordering::Relaxed);
+                }
+                Err(_) => notes.push("redirect_awc_to contains a NUL".into()),
+            }
+        }
+    }
+
     let mut place = |rva: usize, entry: &[u8], before: crate::hook::Before, what: &'static str| {
         match hook_entry(base + rva, entry, before, what) {
             Ok(p) => patches.push(p),
@@ -1361,10 +1425,10 @@ pub fn install(base: usize) -> Result<String, String> {
     );
     // The AWC builder is low-volume (three call sites). The device finder is a
     // general, hot helper, so its hook is installed only when explicitly asked
-    // for; both are skipped entirely when the trace is off.
+    // for; both are skipped entirely when the trace/redirect is off.
     let awc_trace = CONFIG
         .get()
-        .is_some_and(|c| c.trace_awc || c.trace_awc_paths);
+        .is_some_and(|c| c.trace_awc || c.trace_awc_paths || c.redirect_awc);
     if awc_trace {
         place(
             RVA_BUILD_AWC_NAME,

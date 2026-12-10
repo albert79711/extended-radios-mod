@@ -1,0 +1,210 @@
+# Track identity chain and offline cloning
+
+Status: **offline clone validated**, runtime install still open.
+
+This document records the exact chain from a station pool entry to a playable AWC, the serialized
+tables that back it, and the first working offline clone. It is the basis for replacing donor
+carriers with real per-song identities.
+
+## Chain
+
+```
+station metadata (kind 16)
+  12-byte entry[0..N]
+      entry.u32 = handle/reference row index
+          row -> wrapper key (kind 17)
+  wrapper
+      +0x08 = group handle index -> kind-28 (0x1C) group
+      +0x48 = counted array length (usually 1)
+      +0x4C = slot reference row -> kind-15 slot
+  slot (kind 15, 20 bytes)
+      +0x08 = slot key
+      +0x0C = provider reference row (family 166 provider)
+      +0x10 = bank reference row -> kind-12 bank
+  bank (kind 12, 108 bytes)
+      +0x08 = bank key
+      +0x0C = stored bank name (64-byte field)
+      +0x60 = count (1)
+```
+
+The engine builds the AWC path from the stored bank name and derives the channel id from the
+lowercase name:
+
+```
+path       audio:/sfx/Core.RadioStation.<folder>\<bank name lowercased>.awc
+channel id joaat(lowercase bank name) & 0x1fffffff
+```
+
+The donor's provider record supplies the slot duration; the bank name supplies the file identity.
+They are separate on purpose.
+
+## Family-86 resource layout
+
+The decoded resource is 11,030,779 bytes for 1.0.2.1 (`raw_family=86`, 86,715 records).
+
+```
++0x00  u32 family (86)
++0x04  u32 data size
++0x08  data region (ends at 8 + data size)
+         first 4 bytes are a data word; records start at offset 4
+         records are packed; the index gives each record's start
++index 16-byte footer `04 00.. 04 00..`
+       u32 record count
+       count * (u32 key, u32 data-region offset)
++tail  five counted arrays:
+       1. u32 count + count*u32 offsets   (2,001 in 1.0.2.1; role unresolved)
+       2. u32 count + count*u32 offsets   (empty)
+       3. u32 count + count*u32 offsets   (empty)
+       4. u32 count + count*(u32 key, u32 flags)  (98,212 reference rows)
+       5. u32 count + count*u32 absolute offsets   (599,015 reference-word locations)
+```
+
+The fourth array is the reference/handle row table. The fifth lists every word that may contain an
+ordinal into it. A word is a reference only if its absolute resource offset is in the fifth array.
+
+## Record layouts
+
+| Kind | Size | Fields |
+|---|---:|---|
+| 16 station | 392 (Flash) | +0x3C count; +0x40 12-byte entries; then counted 8-byte array; then counted 12-byte array; records end exactly after the last array |
+| 17 wrapper | 80 | +0x08 group handle row; +0x48 array count (1); +0x4C slot reference ordinal |
+| 15 slot | 20 | +0x08 slot key; +0x0C provider reference ordinal (flags 2); +0x10 bank reference ordinal (flags 4) |
+| 12 bank | 108 | +0x08 bank key; +0x0C name; +0x60 count (1) |
+| 28 group | 32 | +0x08 registry hash; +0x10 nested group; +0x18 stream count |
+
+The station entry is 12 bytes:
+
+```
+u32 handle/reference row index
+u32 0xffffffff
+u32 0
+```
+
+At runtime the station entry is turned into the full handle `0x00200000 | row_index`
+(manager 2, category 0). The probe prints the full handle, while the serialized resource stores the
+19-bit row index.
+
+## Handle table vs. reference rows
+
+Two related structures are involved:
+
+- The **reference rows** in the family-86 tail are `{key, flags}`. Kind-15/17 fields store ordinals
+  into this table. Flags `4` identify record targets; flags `2` identify provider/wave targets.
+- The runtime **handle table** is 10-byte `{a, b, c}` entries. `a` is the record key (the wrapper
+  key for a station entry), `b` is the record pointer/offset, and `c` is derived from the row flags.
+  The serialized family-86 tail only stores the key and flags; the handle table is derived when the
+  config manager loads the resource.
+
+This is why a new handle can be added by appending a row and a record in the offline resource: the
+engine rebuilds the runtime table on load.
+
+## Runtime handle table
+
+The runtime resolver at `0x144E6290` confirms the serialized model:
+
+```
+manager = 0x144DDB100(handle_bits_20_23)
+category = [manager+0x58] + (handle_bits_24_31)*0xF8
+if [category+0xF1] != 1: fail
+index = handle & 0x7ffff
+if handle & 0x80000:        # alternate table
+    count = [category+0x1c]; table = [category+0x28]   # 8-byte {key, flags}
+else:                       # normal table
+    count = [category+0x94]; table = [category+0x98]   # 10-byte {a, b, c}
+entry = table[index]
+return {a, b, c}
+```
+
+`0x144DD3330` returns `b`; `0x144DD3550` then looks up a record from that value. The normal 10-byte
+entry is the one used by the stock station entries (bit 19 clear). The family-86 tail's 8-byte
+`{key, flags}` rows are the alternate/reference rows; the normal 10-byte table is derived when the
+config manager loads the resource. `c` is small (flags `4` -> `c=2` in the observed kind-1C case),
+so the normal entry is effectively `{key, record offset/pointer, flags/2}`.
+
+This is why the offline clone can append a row and a record: the engine rebuilds the runtime table
+from the serialized rows and index at load. Runtime virtualization would need to append a 10-byte
+entry and either extend or intercept the alternate reference table for the wrapper `+0x4C` slot
+ordinal.
+
+## Offline clone experiment
+
+`tools/family86_clone.py` performs the first working clone. It:
+
+1. parses the stock family-86 resource;
+2. finds a donor bank -> slot -> wrapper -> group chain;
+3. appends a new kind-12 bank with a new name and key;
+4. appends a new kind-15 slot pointing at the donor provider and the new bank;
+5. appends a new kind-17 wrapper with a new group handle and the new slot;
+6. clones the kind-28 group with a new registry hash;
+7. appends a new 12-byte entry to the target station and rebuilds its counted tail;
+8. appends the new reference rows, locations and index pairs;
+9. validates the result with the gta6x strict parsers when available.
+
+Example (Flash FM, donor `I_GUESS...` to a new bank `EXTENDED_TEST_SONG`):
+
+```
+python3 tools/family86_clone.py \
+  --resource family86.bin \
+  --station 0x89290e4e \
+  --donor-bank I_GUESS_THATS_WHY_THEY_CALL_IT_THE_BLUES \
+  --name EXTENDED_TEST_SONG \
+  --out family86_clone.bin \
+  --gta6x /path/to/gta6-explorer
+```
+
+Observed result:
+
+```
+station_entries: 20
+new_bank_key: 0xef4f46ff
+new_slot_key: 0x2d8f8148
+new_wrapper_key: 0x58ea3490
+new_group_key: 0xdfd65825
+wrapper_row: 98213
+handle: 0x00217fa5
+awc_leaf: extended_test_song
+awc_channel_id: 0x15c9bc2b
+parse_index: 86720 records; station paths: 20; new path: yes
+```
+
+The gta6x station parser follows the new station entry through wrapper -> slot -> bank and reports
+`stored_bank_record_path` with `stored_bank_name: EXTENDED_TEST_SONG`. The clone is structurally
+valid; the original station record and all donor records remain in place.
+
+The AWC file for the clone is generated with the lower-case leaf:
+
+```sh
+python3 tools/make_test_awc.py --out extended_test_song.awc \
+  --name extended_test_song --seconds 180 --bitrate 24000
+```
+
+The engine expects channel id `joaat("extended_test_song") & 0x1fffffff = 0x15c9bc2b`.
+
+## What still blocks runtime use
+
+The offline resource is consistent, but the game currently loads the stock family-86 resource from
+`audio.rpf`. We need one of:
+
+1. **Resource-load hook (preferred).** Intercept the family-86 resource read/decompression at
+   startup and return the cloned 11 MB buffer. Then the engine builds its handle table, station
+   records and banks exactly as it does for stock data. No runtime record surgery, no RPF.
+2. **Virtual records at lookup.** Hook `0x144DD3330` (handle -> key) and `0x144DD3550`
+   (key -> record) to return the cloned wrapper/slot/bank/group buffers, and extend or intercept the
+   reference resolver for the wrapper's +0x4C ordinal. More hooks, more fragile.
+3. **Runtime record allocation.** Build the clones in heap memory, append a handle-table entry, and
+   patch the reference tables. This is the most invasive and least proven option.
+
+The next experiment should identify the family-86 load path. The native report gives the source:
+`audio.rpf` archive 15 / entry 6, offset 7,651,328, stored size 3,523,152, decoded size 11,030,779,
+169 zlib chunks, no cipher, hash64 `721304c4e3b39fd6`. The archive open is at `0xFC21C0`
+(it checks the `RPF9` magic and allocates a 0x60-byte archive object); the directory parser is
+`0xFC2240`. The install hook should target the entry read/decompression or the family-86 parser,
+not the AWC device path.
+
+## Remaining identity work
+
+- Clone the family-166 provider/wave record so the slot duration is ours, not the donor's.
+- Find the title/artist source (credit or config record) and return `.meta` values.
+- Confirm the in-game handle construction from the 19-bit station entry.
+- Test on a second station and with a second clone in the same resource.
+- Add a compact JSON manifest so the DLL can install a generated resource when the load hook exists.

@@ -57,7 +57,7 @@ Proven in the title:
 Still unmeasured or unresolved:
 
 - Actual appended-track selection frequency and scheduler weighting.
-- Cloning/repointing a record safely, and allocating a config key offline or at runtime.
+- Installing a cloned family-86 resource without RPF (record cloning itself now works offline).
 - Title/artist source and the cleanest UI hook.
 - Music vs speech/ad role flags.
 - Marker generation and loudness normalization for user audio.
@@ -101,16 +101,19 @@ on the target station with no runtime transcode spike.
 
 ## M3 — Own identity: cloned records (critical path)
 
-This removes the donor title/duration and the carrier ratio. Do it offline first; only then decide
-the runtime install path.
+This removes the donor title/duration and the carrier ratio. See
+[`identity-chain.md`](identity-chain.md) for the decoded layouts and the first working clone.
 
-- [ ] Map the complete kind-2 / kind-15 / kind-12 / kind-1C / provider record layouts and sizes.
-- [ ] Map the config DB index and key allocation. Question: can a new key be appended, or must a
-      donor key be reused? Handle index space is 19 bits (~524k; 98,212 in use).
-- [ ] Clone a donor record per song; patch bank leaf, duration, group and stream id.
+- [x] Map the complete station -> wrapper -> slot -> bank chain and the family-86 serialized tables.
+- [x] Map the family-86 index/key allocation and the reference-row/location tables. New keys are
+      append-only; the runtime handle table is derived from the serialized rows on load.
+- [x] Clone wrapper/slot/bank/group records offline and append a new station entry
+      (`tools/family86_clone.py`). Validated with the gta6x strict station parser.
+- [ ] **Install the cloned family-86 resource without RPF.** This is the current critical blocker.
+      Preferred: hook the config resource load/decompression and return the cloned buffer.
+      Fallback: virtualize `0x144DD3330`/`0x144DD3550` and the wrapper +0x4C reference resolver.
+- [ ] Clone the family-166 provider/wave record so the slot duration is ours, not the donor's.
 - [ ] Set the title/artist source (see M5) or keep it as a separate hook.
-- [ ] Rebuild the station metadata record offline (`chain_end == byte_length`) and validate.
-- [ ] Install the prebuilt fragment at runtime from a sidecar; no RPF.
 - [ ] Test one custom song with its own leaf, correct duration and no donor identity.
 - [ ] Scale test: 100-500 appended entries, table validity, memory, startup time.
 
@@ -154,8 +157,10 @@ Acceptance: a custom song plays under its own bank leaf, for its own duration, w
 
 ## Blockers and open questions
 
-1. **Record cloning and key allocation** — the critical blocker for own identity. Everything else
-   can ship with donor carriers, but title/duration and the count ceiling cannot.
+1. **Installing the cloned resource** — record cloning and key allocation now work offline; the
+   remaining blocker is getting the cloned family-86 resource into the config manager without an
+   RPF. Everything else can ship with donor carriers, but title/duration and the count ceiling
+   cannot.
 2. **Title/artist source** — is it the track record, the credit table, or a UI getter? A hook is
    needed either way; the `.meta` JSON is ready.
 3. **Duration source** — the log says the slot duration comes from the donor/provider record, not
@@ -170,15 +175,17 @@ Acceptance: a custom song plays under its own bank leaf, for its own duration, w
 
 ## Next steps (leverage order)
 
-1. **Build the generator + manifest.** No new reverse engineering, unblocks real audio and makes
+1. **Find and hook the family-86 resource load.** This is the current critical blocker. Preferred
+   hook: the resource decompressor or family-86 parser; fallback: virtual record lookups.
+2. **Clone the family-166 provider/wave record.** Gives the custom song its own duration instead of
+   the donor's.
+3. **Build the generator + manifest.** No new reverse engineering; unblocks real audio and makes
    every later test repeatable.
-2. **Add the play counter and run a scale test.** Settles the scheduler question before investing
+4. **Add the play counter and run a scale test.** Settles the scheduler question before investing
    in dynamic `K`.
-3. **Clone records offline, then install the fragment at runtime.** This is the biggest identity
-   win and removes the carrier ceiling.
-4. **Hook the title/artist getter.** Can run in parallel with the clone work.
-5. **Add multi-station + stock-retention config.** Only after identity is stable.
-6. **Generate markers and normalize loudness.** Last, once the audio path is correct.
+5. **Hook the title/artist getter.** Can run in parallel with the loader work.
+6. **Add multi-station + stock-retention config.** Only after identity is stable.
+7. **Generate markers and normalize loudness.** Last, once the audio path is correct.
 
 ## Definition of done for v1
 

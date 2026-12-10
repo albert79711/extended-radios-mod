@@ -29,12 +29,19 @@ Each milestone should end with something runnable and a log, not only a theory.
       `AddTrack` call counter went from 473 to 477 — it really processed the four extra entries.
       Duplicates resolve to the same wrapper record as entry[0], so they were de-duplicated by the
       registry key; the mechanics are proven, not new audio.
-- [ ] Append one **foreign** pool entry (e.g. Emotion 98.3's `0x002028c6`) and confirm a new
-      registry node plus audible playback on Flash. This validates arbitrary config tracks in a
-      station pool before any custom AWC work.
+- [x] Append a **foreign** pool entry (Emotion 98.3 `0x002028c6`) and hear it on Flash FM.
+      `tracks=20`, 20 `AddTrack` calls, and the played slot (`0x29a55305`, 277.79 s) matches
+      `i_guess_thats_why_they_call_it_the_blues.awc` (277.84 s). A non-native track entered a
+      native station's rotation with no game file modified.
+- [ ] Map the audio reference for a pool entry: entry hash → wrapper → kind-1C record → slot/AWC.
+      Dump the registry objects and the active program list for two known tracks (COLA vs the
+      Elton track) and diff them.
   - Probe 0.5.1's in-place append crashed the title (`0x80000003`, terminate path reached from
     `AddTrack`): it overwrote the table's bucket count. 0.5.0 also never ran — the mods folder had
     the previous DLL. 0.5.1+ logs the version, INI path and experiment mode at startup.
+- [ ] Build an offline station-record editor that inserts entries and rebuilds the lookup table,
+      verified by `chain_end == byte_length`. That is the data-side counterpart of the runtime
+      append and is needed if custom audio goes into the config/RPF instead of memory.
 - [ ] Join `extended-radios.log` with the recovered radio catalog to label hashes.
 - [ ] Confirm the 12-byte entry semantics (hash + role/flags/weight) and which entries are music
       vs speech.

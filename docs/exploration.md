@@ -166,6 +166,36 @@ remaining work is creating the config record/AWC for our own audio.
 Probe 0.7.0 adds `experiment_meta_entries=<hash,...>` for that test and dumps the registry nodes,
 so the log shows directly whether a new track was registered.
 
+### A foreign track really plays
+
+Probe 0.7.0 appended Emotion 98.3's entry[1] (`0x002028c6`) to Flash FM:
+
+```
+[experiment] Append meta ... count 19 -> 20 len=0x194 (used 0x130, table 0x64)
+[init] ... tracks=20
+[add] ... record=0x10dfa6f28 map_key=0x002000b2   (20th, new wrapper)
+```
+
+and the session that followed was clean. The player log then showed two tracks on Flash:
+
+| Slot hash | Duration | Track |
+|---|---:|---|
+| `0x51217220` | 213.57 s | COLA — a native Flash FM song |
+| `0x29a55305` | 277.79 s | I_GUESS_THATS_WHY_THEY_CALL_IT_THE_BLUES — Emotion 98.3 |
+
+The catalog durations are 213.62 s for `cola.awc` and 277.84 s for
+`i_guess_thats_why_they_call_it_the_blues.awc`, so the appended Elton John track was resolved and
+played on Flash FM. That is the core mechanism working end to end: **a foreign audio-config track
+appended to a native station's pool becomes part of its rotation**, with no game file modified.
+
+Open questions this run left:
+
+- Flash's registry (`station+0x3D0`) had 14 nodes before `Init` and 23 after, while 20 `AddTrack`
+  calls ran. The registry is keyed by kind-1C record names, not by pool entry, so it dedupes
+  group members; it does not appear to be the rotation list itself.
+- The audio reference is still unmapped: pool entry `0x2028c6` → slot `0x29a55305` → AWC. That is
+  the chain a custom track must reproduce.
+
 ### What this means for adding songs
 
 Appending a track means inserting a 12-byte entry and rebuilding the record around it (the table

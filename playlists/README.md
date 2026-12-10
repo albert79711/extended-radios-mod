@@ -40,12 +40,23 @@ playlist: dir="...\mods\extended-radios\flash_fm" ... files=30 donors=30
 [playlist] station=0x89290e4e "core.radiostation.vcrr\bills_paid" -> "...\bills_paid.awc" ...
 ```
 
+## Block length and bitrate
+
+The stock AWCs use blocks of about 30 s each: 254 subblocks of 2 KiB per 524,288-byte block, at
+roughly 128 kbps. At 24 kbps the same 254 subblocks cover about 162 s. The engine appears to stop
+after a very long first block (observed as ~2 minutes of silence at the end of a 3.5-minute track),
+so full-length test files should use a stock-like bitrate.
+
+`people_are_people.awc` is currently a 128 kbps diagnostic file (7 blocks, ~30 s each). The other
+30 test files are still 24 kbps and may show the same tail silence. If the diagnostic plays fully,
+regenerate the set at 128 kbps or cap the writer's block duration.
+
 ## Regenerate
 
 ```sh
 python3 tools/make_test_awc.py --out playlists/flash_fm/<leaf>.awc \
   --name <leaf> --seconds <donor_duration> --transpose <semitones> \
-  --bitrate 24000
+  --bitrate 128000
 ```
 
 `--name` must be the lowercase bank leaf (`father_figure`, `bills_paid`, ...),

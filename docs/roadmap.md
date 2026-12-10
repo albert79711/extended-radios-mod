@@ -98,11 +98,15 @@ Two candidates, decide with evidence:
       stack-passed argument. Fixed in 0.10.4 (pass it as 0).
 - [x] 0.10.4 ran without the crash but stayed silent: the device open returns `{status, size}`,
       not a mapped buffer. The container buffer reaches the resource parser `0x1107C0`.
-- [ ] Confirm the id patch at `0x1107C0`: if the donor audio now plays under the scheduled name,
-      the serving contract is name + matching id.
+- [x] Confirm the id patch at `0x1107C0`: Flash played Fame is a Gun under *Robyn — Show Me Love*
+      and *Earthquake*. The serving contract is the bank name plus a matching `0x48` channel id;
+      file size and declared duration are not validated.
+- [ ] Find where the streamed bytes can be substituted: a larp/loose-file overlay for
+      `audio:/sfx/...`, or hook the device read used by `0xFC1B0` (`0x140B48A10`) and serve a
+      DLL-owned AWC buffer.
 - [ ] Hook the load boundary and serve a DLL-owned AWC for a donor/custom bank name.
 - [ ] **Archive path**: keep as a fallback only; larp/another host overlay and RPF9 writing are not
-      needed if the load boundary works.
+      needed if the stream substitution works.
 - [ ] Encode a test tone/song to the title's supported AWC codec (Opus/XMA2) and verify it plays.
 - [ ] Add an in-process transcode path: decode MP3/FLAC/WAV/OGG (Symphonia, `opus`) and mux Opus
       into ADAT/AWC, caching the result beside the source (`<song>.awc`), so users keep regular

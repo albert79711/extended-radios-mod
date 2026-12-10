@@ -394,6 +394,12 @@ stream id changed. The audio channel id lives in the `0x48` descriptor, which is
 writer compared the descriptor offset against `header_size` and skipped it. Probe 0.10.7 bounds it
 by the file size instead, so both the stream id and `channel0` are rewritten.
 
+**Confirmed:** with both fields patched, Flash played Fame is a Gun while displaying *Robyn — Show
+Me Love* and then *Earthquake*. The UI kept the scheduled durations (223.5 s, 188.3 s) while the
+donor file is 181.6 s, so size and duration are not validated. The file-side contract is exactly
+the channel id (and the marker stream id). This is the load boundary solved: a custom AWC only has
+to declare the id of the bank name it is served as.
+
 The station folder is the station key without `radio_` (`flash_fm`, `dirty_south_classics`, …).
 While one station plays, the game preloads AWCs for others, and the cached slot printed with a
 request can be one song behind; the path leaf is the reliable identifier.

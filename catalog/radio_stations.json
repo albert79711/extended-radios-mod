@@ -1,7 +1,7 @@
 {
  "format": "extended-radios.radio-stations/1",
  "game_build": "GTA VI Xbox 1.0.2.1",
- "generated": "2026-12-10T14:32:38Z",
+ "generated": "2026-12-10T15:24:30Z",
  "sources": {
   "stations_structure": "gta6-explorer radio_catalog.json (audio.rpf membership)",
   "public_credits": [
@@ -2671,7 +2671,15 @@
     }
    ],
    "observedPlays": [],
-   "awcRequests": []
+   "awcRequests": [
+    {
+     "bank": "Core.RadioStation.cocoteo_fm\\mariposas_en_el_estomago",
+     "awcPath": "Core.RadioStation.cocoteo_fm\\mariposas_en_el_estomago.awc",
+     "folder": "cocoteo_fm",
+     "slotHash": null,
+     "nativeSlot": null
+    }
+   ]
   },
   {
    "name": "DJ Stevie J",
@@ -3770,15 +3778,7 @@
     }
    ],
    "observedPlays": [],
-   "awcRequests": [
-    {
-     "bank": "Core.RadioStation.dirty_south_classics\\holidae_in",
-     "awcPath": "Core.RadioStation.dirty_south_classics\\holidae_in.awc",
-     "folder": "dirty_south_classics",
-     "slotHash": "0xe3624823",
-     "nativeSlot": null
-    }
-   ]
+   "awcRequests": []
   },
   {
    "name": "Emotion 98.3",
@@ -6177,161 +6177,202 @@
    ],
    "observedPlays": [
     {
-     "slotHash": "0xe3624823",
-     "durationS": 181.61,
+     "slotHash": "0xdfef7d9a",
+     "durationS": 223.51,
      "nativeSlot": {
-      "bankName": "FAME_IS_A_GUN",
-      "bankId": "0x49b990ce",
-      "kind15Offset": 6187256,
+      "bankName": "ROBYN_SHOW_ME_LOVE",
+      "bankId": "0x5147f5e2",
+      "kind15Offset": 6188016,
       "status": "unique_filename_size_candidate",
-      "providerKey": "0xcde38a35",
-      "durationMs": 181607,
-      "streamId29": 326775045,
-      "channelHash32": "0xd37a3105",
-      "bankKey32": "0x67aecd55",
+      "providerKey": "0xf33e1def",
+      "durationMs": 223512,
+      "streamId29": 428881821,
+      "channelHash32": "0x9990379d",
+      "bankKey32": "0x2e1ca258",
       "recordingIndices": [
-       628
+       755
       ],
       "nativeSelectionStatus": "unique_native_candidate",
-      "awc": "fame_is_a_gun.awc",
-      "awcOffset": 6211063808,
-      "awcOffsetInArchive": 82984960,
-      "awcSize": 3111568,
+      "awc": "robyn_show_me_love.awc",
+      "awcOffset": 6363508736,
+      "awcOffsetInArchive": 235429888,
+      "awcSize": 3830192,
       "archiveId": 17,
       "archiveStart": 6128078848,
-      "entryIndex": 33,
-      "hash64": "313794684e6c20d2",
-      "hash32": "28f59351",
+      "entryIndex": 35,
+      "hash64": "75fea4ddc690123c",
+      "hash32": "297646d5",
       "candidates": 1
      },
      "candidates": [
       {
-       "nativeName": "TENNESSEE_FLAT_TOP_BOX",
-       "durationS": 181.6,
+       "nativeName": "RUNAWAY",
+       "durationS": 223.46,
        "inStationMembers": false,
        "role": "music"
       },
       {
-       "nativeName": null,
-       "durationS": 181.6,
-       "inStationMembers": false,
-       "role": "non-song"
-      },
-      {
-       "nativeName": "FAME_IS_A_GUN",
-       "durationS": 181.66,
+       "nativeName": "ROBYN_SHOW_ME_LOVE",
+       "durationS": 223.56,
        "inStationMembers": true,
        "role": "music"
       },
       {
-       "nativeName": "YOU_CAN_HAVE_HER",
-       "durationS": 181.54,
+       "nativeName": "SHAKEDOWN",
+       "durationS": 223.56,
        "inStationMembers": false,
        "role": "music"
       },
       {
-       "nativeName": "NO_SUCKER",
-       "durationS": 181.98,
+       "nativeName": "SURE_KNOW_SOMETHING",
+       "durationS": 223.4,
        "inStationMembers": false,
        "role": "music"
       },
       {
-       "nativeName": "fla_flow",
-       "durationS": 182.01,
+       "nativeName": "WE_ON_THIS_RIDE",
+       "durationS": 223.14,
+       "inStationMembers": false,
+       "role": "music"
+      },
+      {
+       "nativeName": "NOTHIN_BUT_A_GOOD_TIME",
+       "durationS": 223.06,
        "inStationMembers": false,
        "role": "music"
       }
      ]
     },
     {
-     "slotHash": "0x19dfcadd",
-     "durationS": 224.63,
+     "slotHash": "0x3d6dec6e",
+     "durationS": 188.32,
      "nativeSlot": {
-      "bankName": "FOREVER_MORE",
-      "bankId": "0xecf4e035",
-      "kind15Offset": 6187336,
+      "bankName": "EARTHQUAKE",
+      "bankId": "0x9758ceb4",
+      "kind15Offset": 6187216,
       "status": "unique_filename_size_candidate",
-      "providerKey": "0x16c018ec",
-      "durationMs": 224635,
-      "streamId29": 59003759,
-      "channelHash32": "0x2384536f",
-      "bankKey32": "0xc3420d45",
+      "providerKey": "0xe73272f9",
+      "durationMs": 188315,
+      "streamId29": 415425961,
+      "channelHash32": "0xd8c2e5a9",
+      "bankKey32": "0x0edc20cf",
       "recordingIndices": [
-       721
+       626
       ],
       "nativeSelectionStatus": "unique_native_candidate",
-      "awc": "forever_more.awc",
-      "awcOffset": 6245801984,
-      "awcOffsetInArchive": 117723136,
-      "awcSize": 3850576,
+      "awc": "earthquake.awc",
+      "awcOffset": 6204088320,
+      "awcOffsetInArchive": 76009472,
+      "awcSize": 3228144,
       "archiveId": 17,
       "archiveStart": 6128078848,
-      "entryIndex": 80,
-      "hash64": "6955e065c38effac",
-      "hash32": "7ec6fb50",
+      "entryIndex": 42,
+      "hash64": "dbfdd514e430d3fa",
+      "hash32": "3e03a6ac",
       "candidates": 1
      },
      "candidates": [
       {
-       "nativeName": "mr_cop",
-       "durationS": 224.66,
-       "inStationMembers": false,
-       "role": "music"
-      },
-      {
-       "nativeName": "FOREVER_MORE",
-       "durationS": 224.68,
+       "nativeName": "EARTHQUAKE",
+       "durationS": 188.36,
        "inStationMembers": true,
        "role": "music"
       },
       {
-       "nativeName": "THE_CONVERSATION",
-       "durationS": 224.7,
-       "inStationMembers": false,
-       "role": "music"
-      },
-      {
-       "nativeName": "CANALLA",
-       "durationS": 224.38,
-       "inStationMembers": false,
-       "role": "music"
-      },
-      {
-       "nativeName": "NAME_AND_NUMBER",
-       "durationS": 224.94,
-       "inStationMembers": false,
-       "role": "music"
-      },
-      {
-       "nativeName": "GOT_YOUR_MONEY",
-       "durationS": 225.04,
+       "nativeName": "LAST_THING_YOU_NEED",
+       "durationS": 188.26,
        "inStationMembers": true,
        "role": "music"
+      },
+      {
+       "nativeName": "BURNING_JUNGLE",
+       "durationS": 188.46,
+       "inStationMembers": false,
+       "role": "music"
+      },
+      {
+       "nativeName": "LET_YOUR_LOVE_FLOW",
+       "durationS": 188.04,
+       "inStationMembers": false,
+       "role": "music"
+      },
+      {
+       "nativeName": "GOOD_THING",
+       "durationS": 188.0,
+       "inStationMembers": false,
+       "role": "music"
+      },
+      {
+       "nativeName": null,
+       "durationS": 188.7,
+       "inStationMembers": false,
+       "role": "non-song"
       }
      ]
     }
    ],
    "awcRequests": [
     {
-     "bank": "Core.RadioStation.flash_fm\\fame_is_a_gun",
-     "awcPath": "Core.RadioStation.flash_fm\\fame_is_a_gun.awc",
+     "bank": "Core.RadioStation.flash_fm\\robyn_show_me_love",
+     "awcPath": "Core.RadioStation.flash_fm\\robyn_show_me_love.awc",
      "folder": "flash_fm",
-     "slotHash": null,
-     "nativeSlot": null
+     "slotHash": "0xdfef7d9a",
+     "nativeSlot": {
+      "bankName": "ROBYN_SHOW_ME_LOVE",
+      "bankId": "0x5147f5e2",
+      "kind15Offset": 6188016,
+      "status": "unique_filename_size_candidate",
+      "providerKey": "0xf33e1def",
+      "durationMs": 223512,
+      "streamId29": 428881821,
+      "channelHash32": "0x9990379d",
+      "bankKey32": "0x2e1ca258",
+      "recordingIndices": [
+       755
+      ],
+      "nativeSelectionStatus": "unique_native_candidate",
+      "awc": "robyn_show_me_love.awc",
+      "awcOffset": 6363508736,
+      "awcOffsetInArchive": 235429888,
+      "awcSize": 3830192,
+      "archiveId": 17,
+      "archiveStart": 6128078848,
+      "entryIndex": 35,
+      "hash64": "75fea4ddc690123c",
+      "hash32": "297646d5",
+      "candidates": 1
+     }
     },
     {
-     "bank": "Core.RadioStation.flash_fm\\flash_ident_q_5",
-     "awcPath": "Core.RadioStation.flash_fm\\flash_ident_q_5.awc",
+     "bank": "Core.RadioStation.flash_fm\\earthquake",
+     "awcPath": "Core.RadioStation.flash_fm\\earthquake.awc",
      "folder": "flash_fm",
-     "slotHash": "0xe3624823",
-     "nativeSlot": null
-    },
-    {
-     "bank": "Core.RadioStation.flash_fm\\forever_more",
-     "awcPath": "Core.RadioStation.flash_fm\\forever_more.awc",
-     "folder": "flash_fm",
-     "slotHash": "0xe3624823",
-     "nativeSlot": null
+     "slotHash": "0x3d6dec6e",
+     "nativeSlot": {
+      "bankName": "EARTHQUAKE",
+      "bankId": "0x9758ceb4",
+      "kind15Offset": 6187216,
+      "status": "unique_filename_size_candidate",
+      "providerKey": "0xe73272f9",
+      "durationMs": 188315,
+      "streamId29": 415425961,
+      "channelHash32": "0xd8c2e5a9",
+      "bankKey32": "0x0edc20cf",
+      "recordingIndices": [
+       626
+      ],
+      "nativeSelectionStatus": "unique_native_candidate",
+      "awc": "earthquake.awc",
+      "awcOffset": 6204088320,
+      "awcOffsetInArchive": 76009472,
+      "awcSize": 3228144,
+      "archiveId": 17,
+      "archiveStart": 6128078848,
+      "entryIndex": 42,
+      "hash64": "dbfdd514e430d3fa",
+      "hash32": "3e03a6ac",
+      "candidates": 1
+     }
     }
    ]
   },
@@ -10944,7 +10985,15 @@
     }
    ],
    "observedPlays": [],
-   "awcRequests": []
+   "awcRequests": [
+    {
+     "bank": "Core.RadioStation.the_chamber\\hammerhead",
+     "awcPath": "Core.RadioStation.the_chamber\\hammerhead.awc",
+     "folder": "the_chamber",
+     "slotHash": null,
+     "nativeSlot": null
+    }
+   ]
   },
   {
    "name": "The Sniper of La Perle",
@@ -11763,7 +11812,22 @@
    "publicCreditCount": 0,
    "songs": [],
    "observedPlays": [],
-   "awcRequests": []
+   "awcRequests": [
+    {
+     "bank": "Core.RadioStation.the_wipe\\the_wipe_sga_intro_05",
+     "awcPath": "Core.RadioStation.the_wipe\\the_wipe_sga_intro_05.awc",
+     "folder": "the_wipe",
+     "slotHash": "0xdfef7d9a",
+     "nativeSlot": null
+    },
+    {
+     "bank": "Core.RadioStation.the_wipe\\thewipe_shegotassets_ep1_pt1",
+     "awcPath": "Core.RadioStation.the_wipe\\thewipe_shegotassets_ep1_pt1.awc",
+     "folder": "the_wipe",
+     "slotHash": "0xdfef7d9a",
+     "nativeSlot": null
+    }
+   ]
   },
   {
    "name": "V-Rock",
@@ -16187,64 +16251,64 @@
  ],
  "native_awc_requests": [
   {
-   "bank": "Core.RadioStation.flash_fm\\fame_is_a_gun",
-   "awcPath": "Core.RadioStation.flash_fm\\fame_is_a_gun.awc",
-   "folder": "flash_fm",
-   "stationKey": "radio_flash_fm",
-   "stationName": "Flash FM",
+   "bank": "Core.RadioStation.cocoteo_fm\\mariposas_en_el_estomago",
+   "awcPath": "Core.RadioStation.cocoteo_fm\\mariposas_en_el_estomago.awc",
+   "folder": "cocoteo_fm",
+   "stationKey": "radio_cocoteo_fm",
+   "stationName": "Cocoteo FM",
    "stationHash": "0x00000000",
    "slotHash": null,
    "slotMatch": false
   },
   {
-   "bank": "Core.RadioStation.muzak_country\\muzak_country_05_easy_streets",
-   "awcPath": "Core.RadioStation.muzak_country\\muzak_country_05_easy_streets.awc",
-   "folder": "muzak_country",
-   "stationKey": "radio_muzak_country",
-   "stationName": null,
+   "bank": "Core.RadioStation.the_chamber\\hammerhead",
+   "awcPath": "Core.RadioStation.the_chamber\\hammerhead.awc",
+   "folder": "the_chamber",
+   "stationKey": "radio_the_chamber",
+   "stationName": "The Chamber 106.6",
    "stationHash": "0x00000000",
    "slotHash": null,
    "slotMatch": false
   },
   {
-   "bank": "Core.RadioStation.dirty_south_classics\\holidae_in",
-   "awcPath": "Core.RadioStation.dirty_south_classics\\holidae_in.awc",
-   "folder": "dirty_south_classics",
-   "stationKey": "radio_dirty_south_classics",
-   "stationName": "Dirty South Classics",
-   "stationHash": "0x89290e4e",
-   "slotHash": "0xe3624823",
-   "slotMatch": false
-  },
-  {
-   "bank": "Core.RadioStation.muzak_country\\muzak_country_12_country_strong",
-   "awcPath": "Core.RadioStation.muzak_country\\muzak_country_12_country_strong.awc",
-   "folder": "muzak_country",
-   "stationKey": "radio_muzak_country",
-   "stationName": null,
-   "stationHash": "0x89290e4e",
-   "slotHash": "0xe3624823",
-   "slotMatch": false
-  },
-  {
-   "bank": "Core.RadioStation.flash_fm\\flash_ident_q_5",
-   "awcPath": "Core.RadioStation.flash_fm\\flash_ident_q_5.awc",
+   "bank": "Core.RadioStation.flash_fm\\robyn_show_me_love",
+   "awcPath": "Core.RadioStation.flash_fm\\robyn_show_me_love.awc",
    "folder": "flash_fm",
    "stationKey": "radio_flash_fm",
    "stationName": "Flash FM",
    "stationHash": "0x89290e4e",
-   "slotHash": "0xe3624823",
+   "slotHash": "0xdfef7d9a",
+   "slotMatch": true
+  },
+  {
+   "bank": "Core.RadioStation.the_wipe\\the_wipe_sga_intro_05",
+   "awcPath": "Core.RadioStation.the_wipe\\the_wipe_sga_intro_05.awc",
+   "folder": "the_wipe",
+   "stationKey": "radio_the_wipe",
+   "stationName": "The Wipe",
+   "stationHash": "0x89290e4e",
+   "slotHash": "0xdfef7d9a",
    "slotMatch": false
   },
   {
-   "bank": "Core.RadioStation.flash_fm\\forever_more",
-   "awcPath": "Core.RadioStation.flash_fm\\forever_more.awc",
+   "bank": "Core.RadioStation.the_wipe\\thewipe_shegotassets_ep1_pt1",
+   "awcPath": "Core.RadioStation.the_wipe\\thewipe_shegotassets_ep1_pt1.awc",
+   "folder": "the_wipe",
+   "stationKey": "radio_the_wipe",
+   "stationName": "The Wipe",
+   "stationHash": "0x89290e4e",
+   "slotHash": "0xdfef7d9a",
+   "slotMatch": false
+  },
+  {
+   "bank": "Core.RadioStation.flash_fm\\earthquake",
+   "awcPath": "Core.RadioStation.flash_fm\\earthquake.awc",
    "folder": "flash_fm",
    "stationKey": "radio_flash_fm",
    "stationName": "Flash FM",
    "stationHash": "0x89290e4e",
-   "slotHash": "0xe3624823",
-   "slotMatch": false
+   "slotHash": "0x3d6dec6e",
+   "slotMatch": true
   }
  ],
  "known_entry_mappings": [
@@ -16528,20 +16592,6 @@
   }
  ],
  "extra_credit_groups": {
-  "MAIN SCORE": [
-   {
-    "title": "Flower In A Hurricane",
-    "artist": "Justice ft. Tame Impala, SZA, King Gizzard & the Lizard Wizard"
-   },
-   {
-    "title": "My Only Vice",
-    "artist": "Justice ft. The Weeknd"
-   },
-   {
-    "title": "The Night\u2019s Coming",
-    "artist": "Justice ft. DJO"
-   }
-  ],
   "ADDITIONAL MUSIC": [
    {
     "title": "Bulletproof Ski Mask",
@@ -16570,6 +16620,20 @@
    {
     "title": "FTH",
     "artist": "Real Dimez"
+   }
+  ],
+  "MAIN SCORE": [
+   {
+    "title": "Flower In A Hurricane",
+    "artist": "Justice ft. Tame Impala, SZA, King Gizzard & the Lizard Wizard"
+   },
+   {
+    "title": "My Only Vice",
+    "artist": "Justice ft. The Weeknd"
+   },
+   {
+    "title": "The Night\u2019s Coming",
+    "artist": "Justice ft. DJO"
    }
   ]
  }

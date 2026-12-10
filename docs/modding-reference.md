@@ -308,32 +308,34 @@ table after it, so it is the last point where the id can be changed:
 0x1107C0  rdi=[rcx] is the ADAT buffer       <- hook here, before the stream table
 ```
 
-Probe 0.10.5 (`patch_awc_id=on`, set by `preset=redirect`) patches that buffer: it rewrites the
-stream ids and the `0x48` descriptor's channel id to the **requested** song's id, but only if the
-file still carries the redirect target's id and the request is a Flash name. No file is written.
-The log shows:
+Probe 0.10.7 (`patch_awc_id=on`, set by `preset=redirect`) patches that buffer: it rewrites the
+stream ids **and** the `0x48` descriptor's channel id to the **requested** song's id, but only if
+the file still carries the redirect target's id and the request is a Flash name. No file is
+written.
+
+**Confirmed live:** Flash played Fame is a Gun while displaying *Robyn — Show Me Love*
+(`0x1990379d`), then again while displaying *Earthquake* (`0x18c2e5a9`). The station kept the
+scheduled song's UI duration (223.5 s and 188.3 s) although Fame's file is 181.6 s, so the file's
+size and declared duration are **not** validated. The file-side contract is the channel id.
 
 ```
 [awc] parse buffer=0x... ids=[0, 326775045] head=41 44 41 54 ...
-[awc] id patch "Core.RadioStation.flash_fm\persuasive" -> 0x1f73ac36: stream1 0x137a3105->0x1f73ac36, channel0 0x137a3105->0x1f73ac36
+[awc] id patch "...\robyn_show_me_love" -> 0x1990379d: stream1 0x137a3105->0x1990379d, channel0 0x137a3105->0x1990379d
+[awc] id patch "...\earthquake"         -> 0x18c2e5a9: stream1 0x137a3105->0x18c2e5a9, channel0 0x137a3105->0x18c2e5a9
 ```
 
-If Flash then plays Fame is a Gun while showing another song's name, serving a DLL-owned AWC only
-needs to emit that id (plus the donor's size/duration, still untested).
+One bug on the way: the `0x48` descriptor is a data chunk after the header (`header_size 0x48`,
+descriptor at `0x60`). Checking it against `header_size` skipped the audio channel while still
+patching the marker stream, which produced exactly the observed "stream1 changed, still silent"
+log. 0.10.7 bounds the descriptor by the file/data area instead.
 
 ```ini
 preset=redirect          ; name swap + id patch + path trace
 ```
 
-The log shows the resolved record and the rewrite:
-
-```
-[awc] loaded record=0x... object=0x... size=0x... data=0x...
-[awc] id patch "Core.RadioStation.flash_fm\persuasive" -> 0x1f73ac36: stream1 0x137a3105->0x1f73ac36, channel0 0x137a3105->0x1f73ac36
-```
-
-If a redirected file still fails with the ids patched, the remaining discriminators are the
-declared duration/sample count and the exact file byte length; a custom AWC must match those too.
+So a custom or DLL-served AWC only has to declare `joaat(bank name) & 0x1fffffff` in the stream
+table and the `0x48` channel record. Everything else — file size, duration, sample count — can be
+whatever the custom file needs.
 
 ## Hash namespaces
 

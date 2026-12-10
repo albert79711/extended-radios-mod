@@ -379,8 +379,8 @@ Flash FM,0x89290e4e,Blow My Mind,Robyn,0x02b1e186,blow_my_mind.awc,0x02b1e186,16
 Flash FM,0x89290e4e,DANCE,Slayyyter,,,,,,,public_credits,,,,
 Flash FM,0x89290e4e,Impact,SG Lewis ft. Robyn & Channel Tres,,,,,,,public_credits,,,,
 Flash FM,0x89290e4e,Midnight Sun,Zara Larsson and PinkPantheress,0xeb08a29a,midnight_sun.awc,0xeb08a29a,168.50,,0x5ed5b4de,public_credits,MIDNIGHT_SUN,0x17895e000,2885952,185115290
-Flash FM,0x89290e4e,FAME_IS_A_GUN,,,fame_is_a_gun.awc,0xd37a3105,181.61,,0xe3624823,probe_slot,FAME_IS_A_GUN,0x172355000,3111568,326775045
-Flash FM,0x89290e4e,FOREVER_MORE,,,forever_more.awc,0x2384536f,224.63,,0x19dfcadd,probe_slot,FOREVER_MORE,0x174476000,3850576,59003759
+Flash FM,0x89290e4e,ROBYN_SHOW_ME_LOVE,,,robyn_show_me_love.awc,0x9990379d,223.51,,0xdfef7d9a,probe_slot,ROBYN_SHOW_ME_LOVE,0x17b4b7000,3830192,428881821
+Flash FM,0x89290e4e,EARTHQUAKE,,,earthquake.awc,0xd8c2e5a9,188.32,,0x3d6dec6e,probe_slot,EARTHQUAKE,0x171cae000,3228144,415425961
 Gloriana Blues Radio,0xbd3ee99f,Baby Scratch My Back,Slim Harpo,0x4bf6bf2d,baby_scratch_my_back.awc,0x4bf6bf2d,170.30,,,public_credits,,,,
 Gloriana Blues Radio,0xbd3ee99f,Back to New Orleans,Lightnin’ Hopkins,0x7b17300f,back_to_new_orleans.awc,0x7b17300f,200.28,,,public_credits,,,,
 Gloriana Blues Radio,0xbd3ee99f,Blue Guitar,Earl Hooker,0xa2629650,blue_guitar.awc,0xa2629650,158.00,,,public_credits,,,,

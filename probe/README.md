@@ -48,7 +48,7 @@ normally.
 | `foreign` | append Emotion 98.3 entry[1] x8 plus the audio-chain dump and AWC names |
 | `audio` | no write; audio-chain dump plus AWC names |
 | `awc` | no write; only the live AWC/bank name requests |
-| `redirect` | write test: every Flash FM AWC request becomes Fame is a Gun, then the loaded AWC's channel id is rewritten in memory to the requested song's id |
+| `redirect` | proven load test: every Flash FM AWC request becomes Fame is a Gun and the loaded AWC's channel id is rewritten in memory to the requested song's id, so the donor audio plays under the scheduled name |
 
 The shipped INI uses `preset=redirect`: tune to Flash FM and the current/next segment should play
 Fame is a Gun. The log shows the swap, the resolved `{object, size}` record, and the id rewrite. If

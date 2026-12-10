@@ -264,6 +264,10 @@ Pool entries (live order):
 | Marisposas En El Estomago | Rainao & El Laberinto Del Coco |  |  |  |  |
 | Si Es Trucho Es Trucho | Axel Rulay ft. Farruko & El Alfa | 0x76c1dc42 | si_es_trucho_es_trucho.awc | 212.78 | yes |
 
+Live AWC requests (probe 0.10):
+
+- `Core.RadioStation.cocoteo_fm\mariposas_en_el_estomago.awc`
+
 </details>
 
 <details><summary><b>DJ Stevie J</b> — 24 public credits, 0 pool entries</summary>
@@ -354,10 +358,6 @@ Pool entries (live order):
 | Hard Out Here for a Pimp | Three 6 Mafia | 0x21bb0b45 |  |  |  |
 | It’s Goin’ Down | Yung Joc | 0xb2c2310a | its_goin_down.awc | 230.68 | yes |
 | It’s Goin’ Down | Young Joc ft. Nitti | 0xb2c2310a | its_goin_down.awc | 230.68 | yes |
-
-Live AWC requests (probe 0.10):
-
-- `Core.RadioStation.dirty_south_classics\holidae_in.awc`
 
 </details>
 
@@ -529,14 +529,13 @@ Observed plays:
 
 | Slot hash | Duration | Native bank / AWC | Best candidates |
 |---|---:|---|---|
-| 0xe3624823 | 181.61 | FAME_IS_A_GUN / `fame_is_a_gun.awc` @ `0x172355000` | TENNESSEE_FLAT_TOP_BOX (foreign), (non-song) (foreign), FAME_IS_A_GUN, YOU_CAN_HAVE_HER (foreign) |
-| 0x19dfcadd | 224.63 | FOREVER_MORE / `forever_more.awc` @ `0x174476000` | mr_cop (foreign), FOREVER_MORE, THE_CONVERSATION (foreign), CANALLA (foreign) |
+| 0xdfef7d9a | 223.51 | ROBYN_SHOW_ME_LOVE / `robyn_show_me_love.awc` @ `0x17b4b7000` | RUNAWAY (foreign), ROBYN_SHOW_ME_LOVE, SHAKEDOWN (foreign), SURE_KNOW_SOMETHING (foreign) |
+| 0x3d6dec6e | 188.32 | EARTHQUAKE / `earthquake.awc` @ `0x171cae000` | EARTHQUAKE, LAST_THING_YOU_NEED, BURNING_JUNGLE (foreign), LET_YOUR_LOVE_FLOW (foreign) |
 
 Live AWC requests (probe 0.10):
 
-- `Core.RadioStation.flash_fm\fame_is_a_gun.awc`
-- `Core.RadioStation.flash_fm\flash_ident_q_5.awc`
-- `Core.RadioStation.flash_fm\forever_more.awc`
+- `Core.RadioStation.flash_fm\robyn_show_me_love.awc`
+- `Core.RadioStation.flash_fm\earthquake.awc`
 
 </details>
 
@@ -959,6 +958,10 @@ Pool entries (live order):
 | In the End | Linkin Park | 0x5bf08bb7 | in_the_end.awc | 200.57 |  |
 | Battery | Metallica |  |  |  |  |
 
+Live AWC requests (probe 0.10):
+
+- `Core.RadioStation.the_chamber\hammerhead.awc`
+
 </details>
 
 <details><summary><b>The Sniper of La Perle</b> — 22 public credits, 0 pool entries</summary>
@@ -1034,6 +1037,11 @@ Native hash `0xcbca9aa8`, metadata record `1260` bytes.
 Pool entries (live order):
 
 `0x00202987`, `0x00202988`, `0x00202989`, `0x0020298a`, `0x0020298b`, `0x0020298c`, `0x0020298d`, `0x0020298e`, `0x0020298f`, `0x00202990`, `0x00202991`, `0x00202992`, `0x00202993`, `0x00202994`, `0x00202995`, `0x00202996`, `0x00202997`, `0x00202998`, `0x00202999`, `0x0020299a`, `0x0020299b`, `0x0020299c`, `0x0020299d`, `0x0020299e`, `0x0020299f`, `0x002029a0`, `0x002029a1`, `0x002029a2`, `0x002029a3`, `0x002029a4`, `0x002029a5`, `0x002029a6`, `0x002029a7`, `0x002029a8`, `0x002029a9`, `0x002029aa`, `0x002029ab`, `0x002029ac`, `0x002029ad`, `0x002029ae`, `0x002029af`, `0x002029b0`, `0x002029b1`, `0x002029b2`, `0x002029b3`, `0x002029b4`, `0x002029b5`, `0x002029b6`, `0x002029b7`, `0x002029b8`, `0x002029b9`, `0x002029ba`, `0x002029bb`, `0x002029bc`, `0x002029bd`, `0x002029be`, `0x002029bf`, `0x002029c0`, `0x002029c1`, `0x002029c2`, `0x002029c3`, `0x002029c4`, `0x002029c5`, `0x002029c6`, `0x002029c7`, `0x002029c8`, `0x002029c9`, `0x002029ca`, `0x002029cb`, `0x002029cc`, `0x002029cd`, `0x002029ce`, `0x002029cf`, `0x002029d0`, `0x002029d1`, `0x002029d2`, `0x002029d3`, `0x002029d4`, `0x002029d5`, `0x002029d6`, `0x002029d7`, `0x002029d8`, `0x002029d9`, `0x002029da`, `0x002029db`, `0x002029dc`, `0x002029dd`, `0x002029de`
+
+Live AWC requests (probe 0.10):
+
+- `Core.RadioStation.the_wipe\the_wipe_sga_intro_05.awc`
+- `Core.RadioStation.the_wipe\thewipe_shegotassets_ep1_pt1.awc`
 
 </details>
 
@@ -1384,12 +1392,6 @@ Pool entries (live order):
 
 ## Extra credit groups
 
-### MAIN SCORE
-
-- Flower In A Hurricane — Justice ft. Tame Impala, SZA, King Gizzard & the Lizard Wizard
-- My Only Vice — Justice ft. The Weeknd
-- The Night’s Coming — Justice ft. DJO
-
 ### ADDITIONAL MUSIC
 
 - Bulletproof Ski Mask — DWNPLY, Real Dimez
@@ -1399,4 +1401,10 @@ Pool entries (live order):
 - Pax — DWNPLY
 - Politik — DWNPLY
 - FTH — Real Dimez
+
+### MAIN SCORE
+
+- Flower In A Hurricane — Justice ft. Tame Impala, SZA, King Gizzard & the Lizard Wizard
+- My Only Vice — Justice ft. The Weeknd
+- The Night’s Coming — Justice ft. DJO
 

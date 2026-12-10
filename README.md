@@ -8,10 +8,11 @@ same build the first-person mod and the other runtime mods target. Run under lar
 host that loads `mods\*.dll`). All addresses are RVAs from the preferred image base
 `0x140000000`.
 
-> **Status:** research + probe. The probe is read-only by default; an opt-in experiment can swap in
-> a relocated copy of Flash FM's metadata record to test appending without touching the original.
-> No game files are modified and no audio is replaced yet. The probe DLL is
-> `extended-radios-probe.dll` (source in `probe/`).
+> **Status:** research + probe. The probe is read-only by default; opt-in experiments relocate
+> Flash FM's metadata record and, in `preset=redirect`, rewrite the loaded AWC's channel id in
+> memory. The load boundary is now proven: Flash plays a donor song while displaying another
+> song's name. No game files are modified. The probe DLL is `extended-radios-probe.dll`
+> (source in `probe/`).
 
 ## The short answer
 

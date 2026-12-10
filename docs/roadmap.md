@@ -33,11 +33,12 @@ Each milestone should end with something runnable and a log, not only a theory.
       `tracks=20`, 20 `AddTrack` calls, and the played slot (`0x29a55305`, 277.79 s) matches
       `i_guess_thats_why_they_call_it_the_blues.awc` (277.84 s). A non-native track entered a
       native station's rotation with no game file modified.
-- [ ] Map the audio reference for a pool entry: entry hash → wrapper → kind-1C record → slot/AWC.
-      Probe 0.8 (`trace_audio_chain=on`) logs registry inserts in entry order, the 0x68-byte
-      registry objects, their 8-byte vectors and the program window around the current track.
-      The target is a name/hash or stream id the DLL can satisfy from
-      `mods/extended-radios/<station>/<song>.awc`, without repacking an RPF.
+- [x] Map the audio reference for a pool entry: entry → wrapper → kind-15 slot → kind-12 bank.
+      The bank stores a readable name; RVA `0x48BA0` builds `<dir><bank>.awc` and `0x48C90`
+      resolves it over the mounted devices. No AWC-name hash lookup is involved.
+      `catalog/native_slots.json` maps all 800 validated slots to bank name, verified `*.awc`
+      member, `audio.rpf` offset/size, stream id and provider duration.
+      Probe 0.10 (`preset=awc`, `trace_awc`) logs the live bank name at the builder.
   - Probe 0.5.1's in-place append crashed the title (`0x80000003`, terminate path reached from
     `AddTrack`): it overwrote the table's bucket count. 0.5.0 also never ran — the mods folder had
     the previous DLL. 0.5.1+ logs the version, INI path and experiment mode at startup.
@@ -58,21 +59,37 @@ Each milestone should end with something runnable and a log, not only a theory.
 
 ## M1 — Map the audio-config track record
 
-- [ ] Enable `trace_track_lookup=on`; capture unique type `0x1C` lookups.
-- [ ] Dump the record returned by `0x144DD3550` (size, fields, pointers) and the `0x144DD3330`
-      key mapping.
-- [ ] Identify the AWC bank/wave reference fields and the duration field.
+- [x] AWC bank/wave reference: kind-15 slot `+0x10` → kind-12 bank `+0x0C` stored name.
+- [x] Duration: provider record `+0x0F` (`duration_ms`), matching the reported track duration.
+- [x] AWC stream id: low 29 bits of `joaat(lowercase bank name)`; appears in the music descriptor.
+- [x] Container + Opus storage mapped (see `docs/modding-reference.md`).
 - [ ] Identify the role/flags that distinguish music, speech, ads and station IDs.
 - [ ] Determine whether a record can be cloned and repointed safely at runtime.
+
+## M1b — AWC writer (offline first)
+
+- [x] Write a standalone writer that turns 48 kHz Opus packets into the observed `ADAT` layout:
+      header, `0x48` descriptor, `0x55` data blocks, `0xA3` seek table, `0xBD` markers
+      (`tools/awc_mux.py`).
+- [x] Pack packets as `[u16 length][packet]` inside 2 KiB subblocks, 254 per `0x80000` block,
+      with the observed block headers and seek counters.
+- [x] Round-trip a stock AWC: same 8425 packets, same 6 blocks, same marker chunk, validated by
+      `gta6x media.validate_awc` and `audio_music_pcm.inspect_channels`.
+- [ ] Decode the rebuilt AWC back to WAV and compare (needs libopus locally).
+- [ ] Synthesize `BEAT`/`TRACKID` markers for a user track and decide whether the stock `extra`
+      table is required or zeros suffice.
 
 ## M2 — Custom audio load
 
 Two candidates, decide with evidence:
 
-- [ ] **Runtime AWC load**: find the title's AWC/ADAT bank loader and whether a mod-supplied file
-      can be registered as a new bank/stream.
-- [ ] **Archive path**: determine whether larp or another host can overlay a patched `audio.rpf`
-      (or a single added member), and whether RPF9 writing is practical.
+- [x] **Runtime AWC load**: the title builds `<dir><bank name>.awc` at `0x48BA0` and resolves it
+      through the device table at `0x48C90`; the load boundary is identified.
+- [ ] Decide the first serving route: donor slot (an unused music bank whose `.awc` is redirected)
+      vs. cloned kind-15/kind-12 records plus a new audio-config lookup entry.
+- [ ] Hook the load boundary and serve a DLL-owned AWC for a donor/custom bank name.
+- [ ] **Archive path**: keep as a fallback only; larp/another host overlay and RPF9 writing are not
+      needed if the load boundary works.
 - [ ] Encode a test tone/song to the title's supported AWC codec (Opus/XMA2) and verify it plays.
 - [ ] Add an in-process transcode path: decode MP3/FLAC/WAV/OGG (Symphonia, `opus`) and mux Opus
       into ADAT/AWC, caching the result beside the source (`<song>.awc`), so users keep regular
@@ -105,6 +122,8 @@ independent of the pool append.
 - [ ] Determine the trigger: music program vs ad/DJ, station mood, or per-track energy/tempo.
 - [ ] Check the strings `Dancing Tunables`, `INTERACTIVE_MUSIC%d`, `MUSIC_SESSION_%02d` and the
       `SfxMusicLoudness_*` metadata path for the driving state.
+- [ ] Test whether the `BEAT` markers in the AWC `0xbd` chunk drive the reaction (stock songs have
+      them; a custom AWC needs generated ones).
 - [ ] If it is per-track, find the field and populate it for custom tracks; otherwise confirm that
       a custom music entry inherits the reaction.
 

@@ -45,7 +45,10 @@ KNOWN_ENTRIES = {
     ("Emotion 98.3", 0x002028C6): "I_GUESS_THATS_WHY_THEY_CALL_IT_THE_BLUES",
 }
 
-# Slots confirmed live. Ambiguous duration matches are not assigned.
+# Slots confirmed live (or resolved by the native slot table). The kind-15 slot
+# hash maps to a kind-12 bank record whose stored name is the AWC name; see
+# catalog/native_slots.json. 190.50 s resolves to 1901, not the other two
+# ~190 s candidates.
 KNOWN_SLOTS = {
     0x51217220: "COLA",
     0x29A55305: "I_GUESS_THATS_WHY_THEY_CALL_IT_THE_BLUES",
@@ -54,8 +57,9 @@ KNOWN_SLOTS = {
     0x5ED5B4DE: "MIDNIGHT_SUN",
     0x5EBEC62E: "HOLD_ON_WERE_GOING_HOME",
     0xB70B7289: "SHINE",
+    0x93AF197C: "SPINNING_AROUND",
+    0xA613FBEA: "1901",
 }
-AMBIGUOUS_SLOTS = {0xA613FBEA}  # 190.50 s: 1901 / BULLETPROOF / SEXY_MAGIC
 
 STATION_RE = re.compile(
     r"\[init\] station ptr=0x[0-9a-f]+ meta=0x[0-9a-f]+ hash=0x([0-9a-f]+) \(([^)]+)\)"
@@ -68,6 +72,9 @@ SLOT_RE = re.compile(
     r".*?dur=([0-9.]+)s"
 )
 ARMED_RE = re.compile(r"\[experiment\] armed:.*?entries=([^;]*?)(?:\s+copies=(\d+))?$")
+AWC_RE = re.compile(
+    r'\[awc\] bank="([^"]+)" station=0x([0-9a-f]+) slot=0x([0-9a-f]+)'
+)
 # The append experiment currently targets Flash FM. Pool entries are stripped
 # from the end so the catalog shows the native pool, not the test injection.
 EXPERIMENT_STATION = "Flash FM"
@@ -100,6 +107,7 @@ def parse_logs(paths: list[str]):
     stations: dict[str, dict] = {}
     entries: dict[str, list[int]] = {}
     plays: list[dict] = []
+    awc_requests: list[dict] = []
     armed: list[tuple[int, int]] = []
     current = None
     tuned = None
@@ -123,6 +131,16 @@ def parse_logs(paths: list[str]):
                 match = ENTRY_RE.search(line)
                 if match and current:
                     entries.setdefault(current, []).append(int(match.group(1), 16))
+                    continue
+                match = AWC_RE.search(line)
+                if match:
+                    request = {
+                        "bank": match.group(1),
+                        "stationHash": int(match.group(2), 16),
+                        "slotHash": int(match.group(3), 16),
+                    }
+                    if request not in awc_requests:
+                        awc_requests.append(request)
                     continue
                 match = ARMED_RE.search(line)
                 if match:
@@ -151,7 +169,7 @@ def parse_logs(paths: list[str]):
             while pool and removed < copies and pool[-1] == entry_hash:
                 pool.pop()
                 removed += 1
-    return stations, entries, plays
+    return stations, entries, plays, awc_requests
 
 
 def load_config_sizes(path: str | None) -> dict[int, int]:
@@ -172,6 +190,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", required=True, help="gta6-explorer radio_catalog.json")
     parser.add_argument("--config-index", help="gta6-explorer audio-config.json (optional)")
+    parser.add_argument(
+        "--native-slots",
+        default="catalog/native_slots.json",
+        help="compact slot -> bank/AWC table from tools/import_native_report.py",
+    )
     parser.add_argument("--logs", default="logs", help="directory or glob of extended-radios logs")
     parser.add_argument("--out-json", default="catalog/radio_stations.json")
     parser.add_argument("--out-csv", default="catalog/station_songs.csv")
@@ -182,8 +205,12 @@ def main() -> int:
         catalog = json.load(handle)
 
     log_paths = [p for p in glob.glob(os.path.join(args.logs, "*")) if p.endswith(".log")]
-    log_stations, log_entries, plays = parse_logs(log_paths)
+    log_stations, log_entries, plays, awc_requests = parse_logs(log_paths)
     record_sizes = load_config_sizes(args.config_index)
+    native_slots: dict[str, dict] = {}
+    if args.native_slots and os.path.exists(args.native_slots):
+        with open(args.native_slots, encoding="utf-8") as handle:
+            native_slots = json.load(handle).get("slots", {})
 
     recordings = catalog["recordings"]
     by_native = {}
@@ -240,18 +267,23 @@ def main() -> int:
                 if rec and rec.get("native_name", "").upper() == native_song.upper():
                     slot = slot_hash
             entry = entry_by_song.get(native.upper())
+            slot_info = native_slots.get(f"0x{slot:08x}") if slot else None
+            awc = rec.get("native_file", {}).get("name") if rec else None
+            if not awc and slot_info:
+                awc = slot_info.get("awc")
             song = {
                 "title": title,
                 "artist": artist,
                 "creditHash": f"0x{credit_hash:08x}" if credit_hash else None,
                 "nativeName": rec.get("native_name") if rec else None,
-                "awc": rec.get("native_file", {}).get("name") if rec else None,
+                "awc": awc,
                 "awcNameHash": f"0x{joaat(rec['native_name'].lower()):08x}" if rec else None,
                 "durationS": rec.get("duration_hint_s") if rec else None,
                 "recordingOffset": rec.get("offset") if rec else None,
                 "inStationMembers": bool(rec and rec.get("offset") in members_set),
                 "entryHash": f"0x{entry:08x}" if entry else None,
                 "slotHash": f"0x{slot:08x}" if slot else None,
+                "nativeSlot": slot_info,
                 "source": "public_credits",
             }
             songs.append(song)
@@ -268,6 +300,10 @@ def main() -> int:
                     song["entryHash"] or "",
                     song["slotHash"] or "",
                     "public_credits",
+                    (slot_info or {}).get("bankName") or "",
+                    f"0x{(slot_info or {}).get('awcOffset'):x}" if (slot_info or {}).get("awcOffset") else "",
+                    (slot_info or {}).get("awcSize") or "",
+                    (slot_info or {}).get("streamId29") or "",
                 ]
             )
 
@@ -289,13 +325,35 @@ def main() -> int:
                     }
                 )
             candidates.sort(key=lambda c: abs((c["durationS"] or 0) - play["duration_s"]))
+            slot_info = native_slots.get(f"0x{play['slot_hash']:08x}")
             observed.append(
                 {
                     "slotHash": f"0x{play['slot_hash']:08x}",
                     "durationS": play["duration_s"],
+                    "nativeSlot": slot_info,
                     "candidates": candidates[:6],
                 }
             )
+            if slot_info:
+                rows.append(
+                    [
+                        name,
+                        f"0x{log.get('hash', 0):08x}" if log.get("hash") else "",
+                        slot_info.get("bankName") or "",
+                        "",
+                        "",
+                        slot_info.get("awc") or "",
+                        slot_info.get("channelHash32") or "",
+                        f"{play['duration_s']:.2f}",
+                        "",
+                        f"0x{play['slot_hash']:08x}",
+                        "probe_slot",
+                        slot_info.get("bankName") or "",
+                        f"0x{slot_info['awcOffset']:x}" if slot_info.get("awcOffset") else "",
+                        slot_info.get("awcSize") or "",
+                        slot_info.get("streamId29") or "",
+                    ]
+                )
 
         stations_out.append(
             {
@@ -310,6 +368,15 @@ def main() -> int:
                 "publicCreditCount": len(credits),
                 "songs": songs,
                 "observedPlays": observed,
+                "awcRequests": [
+                    {
+                        "bank": request["bank"],
+                        "slotHash": f"0x{request['slotHash']:08x}",
+                        "nativeSlot": native_slots.get(f"0x{request['slotHash']:08x}"),
+                    }
+                    for request in awc_requests
+                    if log.get("hash") and request["stationHash"] == log["hash"]
+                ],
             }
         )
 
@@ -322,6 +389,7 @@ def main() -> int:
             "public_credits": catalog.get("provenance", {}).get("credits", []),
             "live_station_and_pool": "extended-radios probe logs",
             "record_sizes": "audio-config index (kind 16 station records)",
+            "native_slots": "catalog/native_slots.json (audio.rpf index + audio config)",
         },
         "notes": [
             "public_credits are unordered credits, not verified native pool identity.",
@@ -333,11 +401,25 @@ def main() -> int:
             "poolEntries are the live 12-byte entries from station metadata; the runtime "
             "hash is 0x200000 | (value & 0x1fffffff) as logged by the probe.",
             "slotHash is the kind-15 wave slot observed when a track plays.",
-            "awcNameHash is joaat(lowercase native name); it matches the AWC header +0x24.",
+            "awcNameHash is joaat(lowercase native name); its low 29 bits are the AWC",
+            "channel/stream id. The engine finds the file by the stored bank name, not this hash.",
             "observedPlays candidates are duration matches (+-0.5 s); membership helps "
             "but a foreign appended entry can violate it.",
+            "nativeSlot is authoritative when present: the kind-15 slot resolves through "
+            "a kind-12 bank record to the stored name and verified *.awc member.",
+            "The game builds '<dir><bankName>.awc' at RVA 0x48BA0; the member is found "
+            "through the mounted device table, not by hashing the AWC name.",
         ],
         "stations": stations_out,
+        "native_awc_requests": [
+            {
+                "bank": request["bank"],
+                "stationHash": f"0x{request['stationHash']:08x}",
+                "slotHash": f"0x{request['slotHash']:08x}",
+                "nativeSlot": native_slots.get(f"0x{request['slotHash']:08x}"),
+            }
+            for request in awc_requests
+        ],
         "known_entry_mappings": [
             {
                 "station": station,
@@ -348,7 +430,16 @@ def main() -> int:
             for (station, entry), native in KNOWN_ENTRIES.items()
         ],
         "known_slot_mappings": [
-            {"slotHash": f"0x{slot:08x}", "nativeName": native, "evidence": "observed play"}
+            {
+                "slotHash": f"0x{slot:08x}",
+                "nativeName": native,
+                "evidence": (
+                    "native slot table"
+                    if f"0x{slot:08x}" in native_slots
+                    else "observed play"
+                ),
+                "nativeSlot": native_slots.get(f"0x{slot:08x}"),
+            }
             for slot, native in KNOWN_SLOTS.items()
         ],
         "extra_credit_groups": {
@@ -381,6 +472,10 @@ def main() -> int:
                 "entry_hash",
                 "slot_hash",
                 "source",
+                "native_bank",
+                "awc_offset",
+                "awc_size",
+                "stream_id29",
             ]
         )
         writer.writerows(rows)
@@ -392,13 +487,16 @@ def main() -> int:
             "Generated by `tools/build_catalog.py` from the gta6-explorer research catalog "
             "and probe logs. Song titles/artists are public credit metadata; no game audio "
             "or binary assets are stored here. The machine-readable data is "
-            "[`catalog/radio_stations.json`](../catalog/radio_stations.json) and "
-            "[`catalog/station_songs.csv`](../catalog/station_songs.csv).\n\n"
+            "[`catalog/radio_stations.json`](../catalog/radio_stations.json), "
+            "[`catalog/station_songs.csv`](../catalog/station_songs.csv) and the "
+            "slot -> AWC table [`catalog/native_slots.json`](../catalog/native_slots.json).\n\n"
         )
         handle.write(
             "> `public credits` are unordered public track lists, not verified native pool "
-            "order or identity. `pool entries` and `observed plays` come from the live title. "
-            "For mod work see [`modding-reference.md`](modding-reference.md).\n\n"
+            "order or identity. `pool entries` and `observed plays` come from the live title; "
+            "when a played slot is in the native table, its kind-12 bank name and verified "
+            "`*.awc` member are shown. For mod work see "
+            "[`modding-reference.md`](modding-reference.md).\n\n"
         )
         handle.write("## Summary\n\n")
         handle.write("| Station | Kind | Hash | Meta bytes | Pool entries | Public credits |\n")
@@ -450,16 +548,24 @@ def main() -> int:
                 handle.write("\n")
             if station["observedPlays"]:
                 handle.write("Observed plays:\n\n")
-                handle.write("| Slot hash | Duration | Best candidates |\n")
-                handle.write("|---|---:|---|\n")
+                handle.write("| Slot hash | Duration | Native bank / AWC | Best candidates |\n")
+                handle.write("|---|---:|---|---|\n")
                 for play in station["observedPlays"]:
                     candidates = ", ".join(
                         (c["nativeName"] or "(non-song)")
                         + ("" if c["inStationMembers"] else " (foreign)")
                         for c in play["candidates"][:4]
                     )
+                    slot = play.get("nativeSlot") or {}
+                    native = ""
+                    if slot:
+                        native = slot.get("bankName") or ""
+                        if slot.get("awc"):
+                            native += f" / `{slot['awc']}`"
+                        if slot.get("awcOffset"):
+                            native += f" @ `0x{slot['awcOffset']:x}`"
                     handle.write(
-                        f"| {play['slotHash']} | {play['durationS']:.2f} | {candidates} |\n"
+                        f"| {play['slotHash']} | {play['durationS']:.2f} | {native} | {candidates} |\n"
                     )
                 handle.write("\n")
             handle.write("</details>\n\n")

@@ -17,3 +17,7 @@ data/
 
 # keep the shipped probe
 !extended-radios-probe.dll
+
+# python caches
+__pycache__/
+*.pyc

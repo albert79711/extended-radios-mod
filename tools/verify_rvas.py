@@ -67,7 +67,14 @@ RVAS = {
         0x025A_8140,
         "41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 48",
     ),
-    "AWC path formatter": (0x0004_8BA0, None),
+    "AWC filename builder": (
+        0x0004_8BA0,
+        "41 57 41 56 56 57 53 48 81 EC 30 01 00 00",
+    ),
+    "device file finder": (
+        0x0004_8C90,
+        "41 57 41 56 56 57 53 48 81 EC 30 01 00 00",
+    ),
     "audioconfig.dat init": (0x025A_4E10, None),
     "Current station hash getter": (0x04C0_7EE0, None),
     "GetPlayerRadioStation": (

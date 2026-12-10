@@ -27,7 +27,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.9.0";
+const VERSION: &str = "0.10.0";
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -44,6 +44,7 @@ pub enum Preset {
     Append,
     Foreign,
     Audio,
+    Awc,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +64,11 @@ pub struct Config {
     pub trace_track_lookup: bool,
     pub trace_submixes: bool,
     pub trace_audio_chain: bool,
+    /// Log the wave/bank name passed to the AWC filename builder (0x48BA0).
+    pub trace_awc: bool,
+    /// Also log every file path the device resolver (0x48C90) is asked for.
+    /// Hot on a streaming title; short experiments only.
+    pub trace_awc_paths: bool,
     pub player_poll_ms: u64,
     pub heartbeat_seconds: u64,
     pub experiment_meta: MetaExperiment,
@@ -86,6 +92,8 @@ impl Default for Config {
             trace_track_lookup: false,
             trace_submixes: false,
             trace_audio_chain: false,
+            trace_awc: false,
+            trace_awc_paths: false,
             player_poll_ms: 250,
             heartbeat_seconds: 5,
             experiment_meta: MetaExperiment::Off,
@@ -143,12 +151,24 @@ fn apply_preset(c: &mut Config) {
             c.experiment_entries = vec![0x0020_28C6];
             c.experiment_meta_copies = 8;
             c.trace_audio_chain = true;
+            c.trace_awc = true;
             c.dump_on_start = false;
             c.trace_add_track = false;
             c.trace_update = true;
         }
         Preset::Audio => {
             c.trace_audio_chain = true;
+            c.trace_awc = true;
+            c.dump_on_start = false;
+            c.trace_add_track = false;
+            c.trace_update = true;
+        }
+        // No metadata write: only the AWC filename/bank trace. This is the
+        // profile that answers "what file does the streamer ask for?".
+        Preset::Awc => {
+            c.trace_audio_chain = false;
+            c.trace_awc = true;
+            c.trace_awc_paths = false;
             c.dump_on_start = false;
             c.trace_add_track = false;
             c.trace_update = true;
@@ -182,6 +202,7 @@ fn load_config() -> Config {
                 "append" => Preset::Append,
                 "foreign" => Preset::Foreign,
                 "audio" => Preset::Audio,
+                "awc" => Preset::Awc,
                 _ => Preset::Off,
             };
             apply_preset(&mut c);
@@ -210,6 +231,10 @@ fn load_config() -> Config {
             "trace_submixes" if off => c.trace_submixes = false,
             "trace_audio_chain" if on => c.trace_audio_chain = true,
             "trace_audio_chain" if off => c.trace_audio_chain = false,
+            "trace_awc" if on => c.trace_awc = true,
+            "trace_awc" if off => c.trace_awc = false,
+            "trace_awc_paths" if on => c.trace_awc_paths = true,
+            "trace_awc_paths" if off => c.trace_awc_paths = false,
             "player_poll_ms" => c.player_poll_ms = v.parse().unwrap_or(c.player_poll_ms),
             "heartbeat_seconds" => c.heartbeat_seconds = v.parse().unwrap_or(c.heartbeat_seconds),
             "experiment_meta_entries" => {
@@ -279,7 +304,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             .open(&file);
     }
     log(&format!(
-        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} audio_chain={} poll={}ms heartbeat={}s redump={}s",
+        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} audio_chain={} awc={} awc_paths={} poll={}ms heartbeat={}s redump={}s",
         unsafe { GetCurrentProcessId() },
         SELF_PATH
             .get()
@@ -299,6 +324,8 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         config.trace_track_lookup,
         config.trace_submixes,
         config.trace_audio_chain,
+        config.trace_awc,
+        config.trace_awc_paths,
         config.player_poll_ms,
         config.heartbeat_seconds,
         config.redump_seconds,

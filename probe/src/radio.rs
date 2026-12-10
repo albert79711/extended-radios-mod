@@ -44,6 +44,13 @@ pub const RVA_GET_TRACK_DURATION: usize = 0x04C0_8F70;
 /// `GetTrackDuration` and `GetTrackDuration`'s `+0x2F8` read all operate on
 /// the returned object, not on the station object itself.
 pub const RVA_GET_ACTIVE_PROGRAM: usize = 0x0510_3000;
+/// Formats the AWC filename: `sprintf_s(out, 0x100, "%s%s.awc", dir, name)`.
+/// `r8` is the stored bank name read from the audio-config kind-12 record.
+/// Called from the wave-pack loaders, so this is the live AWC request point.
+pub const RVA_BUILD_AWC_NAME: usize = 0x0048_BA0;
+/// Resolves a formatted virtual path against the mounted devices (35 call
+/// sites; a general file finder). Only traced with `trace_awc_paths=on`.
+pub const RVA_FIND_FILE: usize = 0x0048_C90;
 
 type GetPlayerStationFn = unsafe extern "C" fn(usize) -> usize;
 type GetTimeFn = unsafe extern "C" fn(u32) -> f32;
@@ -69,6 +76,8 @@ const ENTRY_SET_OUTPUT_VOLUMES: &[u8] = &[
     0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38,
 ];
 const ENTRY_LOOKUP_RECORD: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20];
+// Both helpers start with the same prologue: push r15, r14, rsi, rdi, rbx.
+const ENTRY_BUILD_AWC_NAME: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53];
 
 // `audRadioStation` offsets (verified against bbc-mods and this build's init/update code).
 const STATION_META: usize = 0x360;
@@ -117,6 +126,12 @@ static SKIPPED_STATIONS: AtomicUsize = AtomicUsize::new(0);
 static SEEN_REG_KEYS: Mutex<Option<HashSet<(usize, u32)>>> = Mutex::new(None);
 static EXPERIMENT_DONE: AtomicUsize = AtomicUsize::new(0);
 static EXPERIMENT_WAIT_LOGGED: AtomicUsize = AtomicUsize::new(0);
+/// Bank names seen at the AWC filename builder. The title may ask repeatedly
+/// for the same pack, so each distinct name is logged once (or until the cap).
+static SEEN_AWC_NAMES: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static SEEN_AWC_PATHS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static HOOK_BUILD_AWC: AtomicU64 = AtomicU64::new(0);
+static HOOK_FIND_FILE: AtomicU64 = AtomicU64::new(0);
 
 /// Flash FM's config record is 392 bytes (0x188). The first 0x124 bytes are the
 /// header and the 19 entries; the remaining 0x64 bytes are **not slack**: they
@@ -340,6 +355,27 @@ fn read_hex(a: usize, n: usize) -> String {
         hex(&b)
     } else {
         "<unreadable>".into()
+    }
+}
+
+/// A NUL-terminated string in the title's memory, bounded and printable-only.
+fn read_cstr(a: usize, max: usize) -> Option<String> {
+    if a < 0x1_0000 {
+        return None;
+    }
+    let mut b = vec![0u8; max];
+    if !mem::bytes(a, &mut b) {
+        return None;
+    }
+    let end = b.iter().position(|&c| c == 0).unwrap_or(max);
+    let s: String = b[..end]
+        .iter()
+        .map(|&c| if (0x20..0x7f).contains(&c) { c as char } else { '?' })
+        .collect();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
     }
 }
 
@@ -893,11 +929,13 @@ pub fn heartbeat(base: usize) -> String {
     let duration = track_duration(base, hash);
     let remaining = time_remaining(base, hash);
     format!(
-        "[tick] init={} station_init={} update={} add={} skipped={} player=0x{station:x} station={hash_label} program=0x{program:x} track=0x{track:x} pos={played:.1}s dur={duration:.1}s remain={remaining:.1}s slot8=0x{slot8:08x}",
+        "[tick] init={} station_init={} update={} add={} awc={} find={} skipped={} player=0x{station:x} station={hash_label} program=0x{program:x} track=0x{track:x} pos={played:.1}s dur={duration:.1}s remain={remaining:.1}s slot8=0x{slot8:08x}",
         HOOK_INIT_STATIONS.load(Ordering::Relaxed),
         HOOK_STATION_INIT.load(Ordering::Relaxed),
         HOOK_STATION_UPDATE.load(Ordering::Relaxed),
         HOOK_ADD_TRACK.load(Ordering::Relaxed),
+        HOOK_BUILD_AWC.load(Ordering::Relaxed),
+        HOOK_FIND_FILE.load(Ordering::Relaxed),
         SKIPPED_STATIONS.load(Ordering::Relaxed),
     )
 }
@@ -1173,6 +1211,63 @@ unsafe extern "C" fn before_submix(regs: *mut Regs) {
     ));
 }
 
+/// `r8` is the stored bank name; the helper builds `<dir><name>.awc`. This is
+/// the live answer to "which AWC does the streamer ask for?".
+unsafe extern "C" fn before_build_awc_name(regs: *mut Regs) {
+    HOOK_BUILD_AWC.fetch_add(1, Ordering::Relaxed);
+    if !CONFIG.get().is_some_and(|c| c.trace_awc) {
+        return;
+    }
+    let r = unsafe { &*regs };
+    let Some(name) = read_cstr(r.r8 as usize, 128) else {
+        return;
+    };
+    let mut seen = SEEN_AWC_NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    let set = seen.get_or_insert_with(HashSet::new);
+    if set.len() >= 4096 || !set.insert(name.clone()) {
+        return;
+    }
+    drop(seen);
+    let caller = r.ret.wrapping_sub(crate::base() as u64);
+    let track = player_track();
+    let slot = if track > 0x10000 {
+        u32_at(track + 8).unwrap_or(0)
+    } else {
+        0
+    };
+    let station = player_hash();
+    log(&format!(
+        "[awc] bank=\"{name}\" station=0x{station:08x} slot=0x{slot:08x} caller=RVA 0x{caller:x}"
+    ));
+}
+
+/// The device resolver receives the finished virtual path. Off by default: it
+/// is a general file finder with 35 static call sites and can be hot.
+unsafe extern "C" fn before_find_file(regs: *mut Regs) {
+    HOOK_FIND_FILE.fetch_add(1, Ordering::Relaxed);
+    if !CONFIG.get().is_some_and(|c| c.trace_awc_paths) {
+        return;
+    }
+    let r = unsafe { &*regs };
+    let Some(path) = read_cstr(r.rdx as usize, 260) else {
+        return;
+    };
+    if !path.to_ascii_lowercase().contains(".awc") {
+        return;
+    }
+    let mut seen = SEEN_AWC_PATHS.lock().unwrap_or_else(|e| e.into_inner());
+    let set = seen.get_or_insert_with(HashSet::new);
+    if set.len() >= 4096 || !set.insert(path.clone()) {
+        return;
+    }
+    drop(seen);
+    log(&format!(
+        "[awc] find \"{path}\" flag={} obj=0x{:x}",
+        r.r9 & 0xff,
+        r.rcx
+    ));
+}
+
 unsafe extern "C" fn before_lookup_record(regs: *mut Regs) {
     if !CONFIG.get().is_some_and(|c| c.trace_track_lookup) {
         return;
@@ -1264,6 +1359,28 @@ pub fn install(base: usize) -> Result<String, String> {
         before_lookup_record,
         "LookupRecord(type 0x1c)",
     );
+    // The AWC builder is low-volume (three call sites). The device finder is a
+    // general, hot helper, so its hook is installed only when explicitly asked
+    // for; both are skipped entirely when the trace is off.
+    let awc_trace = CONFIG
+        .get()
+        .is_some_and(|c| c.trace_awc || c.trace_awc_paths);
+    if awc_trace {
+        place(
+            RVA_BUILD_AWC_NAME,
+            ENTRY_BUILD_AWC_NAME,
+            before_build_awc_name,
+            "AWC filename builder",
+        );
+    }
+    if CONFIG.get().is_some_and(|c| c.trace_awc_paths) {
+        place(
+            RVA_FIND_FILE,
+            ENTRY_BUILD_AWC_NAME,
+            before_find_file,
+            "device file finder",
+        );
+    }
 
     if let Err(e) = write_live(&patches) {
         return Err(format!(

@@ -33,6 +33,8 @@ no game audio or binary blobs belong in this repo.
 | `GetTrackDuration` | `0x04C08F70` | |
 | `GetActiveProgram` | `0x05103000` | locks the station and picks the active program |
 | `SetOutputVolumes` | `0x04EEDE30` | radio submix, audio thread |
+| AWC filename builder | `0x0048BA0` | `sprintf_s(out,0x100,"%s%s.awc",dir,bank_name)` |
+| device file finder | `0x0048C90` | resolves the built virtual path; 35 call sites |
 
 ## Station object (`audRadioStation`, size `0x660`)
 
@@ -108,8 +110,122 @@ is the title's own duration getter; `track+8` is the slot hash, not a duration.
 4. The wrapper's index byte selects inside the bank; the registry and track map are filled.
 5. The scheduler picks pool entries and the streamer resolves the bank/wave to the AWC.
 
-The AWC itself is identified deeper (bank entry / stream), which is the open research item; AWC
-names and RPF hash64s are not present in the registry objects, slot records or program window.
+### The chain is now resolved
+
+The group step (3) is a kind-15 **slot record** (20 bytes). Its `+0x10` reference points at a
+kind-12 **bank record**; the bank record stores the bank name as a readable string at `+0x0C`.
+The runtime then formats that name into an AWC path:
+
+```
+RVA 0x48BA0: sprintf_s(out, 0x100, "%s%s.awc", directory, stored_bank_name)
+             callers: 0x48866, 0xFC221, 0x1101E4 (wave pack loaders)
+RVA 0x48C90: resolves the built virtual path over the mounted device table
+             (general finder, 35 call sites)
+```
+
+The engine does **not** look up the AWC by name hash. It builds `<dir><bank name>.awc` and asks
+the device layer for that path. That is the interception point for mod-supplied audio.
+
+The offline join is in [`../catalog/native_slots.json`](../catalog/native_slots.json), produced by
+`tools/import_native_report.py` from a gta6x native report. For every observed slot it holds:
+
+| Field | Meaning |
+|---|---|
+| `bankName` | stored kind-12 name (the `%s` in the path) |
+| `bankId` | kind-12 record hash |
+| `awc`, `awcOffset`, `awcSize` | verified member name and absolute `audio.rpf` offset |
+| `streamId29` | low 29 bits of `joaat(lowercase bank name)` |
+| `durationMs` | provider duration; matches the slot duration |
+| `recordingIndices` | gta6x catalog recording rows for the same AWC |
+
+`catalog/native_slots.json` has all **800** validated slot records. Examples:
+
+| Slot | Bank | AWC |
+|---|---|---|
+| `0x5ed5b4de` | `MIDNIGHT_SUN` | `midnight_sun.awc` |
+| `0x5ebec62e` | `hold_on_were_going_home` | `hold_on_were_going_home.awc` |
+| `0x93af197c` | `SPINNING_AROUND` | `spinning_around.awc` |
+| `0xa613fbea` | `1901` | `1901.awc` |
+
+This also resolves the earlier 190.50 s ambiguity: it is **1901**, not Bulletproof or Sexy Magic.
+
+## AWC container (what a custom track must be)
+
+The AWC is an `ADAT` container. Header:
+
+```
++0x00 "ADAT"
++0x04 u32 flags: low 16 = version (1), high 16 = feature bits
++0x08 u32 stream count
++0x0C u32 header size
+      optional 0x10000 index (streams u16), 0x200000 extra (streams+1 u32),
+      0x400000 prefix dword, then per-stream u32 {29-bit id, 3-bit tag count},
+      then 8-byte tags {type:8, size:28, rel:28}
+```
+
+Observed tag types: `0x48` stream-format/music descriptor, `0x55` data, `0xa3` seek table,
+`0xbd` markers. `midnight_sun.awc` is a typical song AWC:
+
+| Stream | Id | Tags |
+|---|---:|---|
+| 0 | `0` | `0x48` @ 96, `0x55` data @ 320, `0xa3` seek @ 72 |
+| 1 | `joaat(name) & 0x1fffffff` | `0xbd` markers @ 124 |
+
+The `0x48` descriptor is `{u32 blocks, u32 chunk_bytes, u32 channels}` followed by one 16-byte
+record per channel:
+
+```
++0x00 u32 stream/channel id (low 29 of joaat(name))
++0x04 u32 samples          (frames * channels_per_record)
++0x08 u16 unknown (0x11 observed)
++0x0A u16 rate (48000)
++0x0C u8  codec (0x0b = Opus)
++0x0D u8  channels per record (1 or 2)
++0x0E u16 0xffff
+```
+
+Each data block is `chunk_bytes` (observed `0x80000`):
+
+```
+24 * channels         block records {0xffffffff, subblocks, skip=0,
+                                      block_samples, 0, 0}
+4 * total_subblocks   seek counters (u32)
+pad to 0x800
+subblocks * 0x800     each: [u16 length][Opus packet]..., zero padded
+```
+
+Opus packets are stored as little-endian `u16` length plus packet, never crossing a 2 KiB
+subblock. A full block holds 254 subblocks (header + table consume the equivalent of two
+subblocks); the last block is shorter. The `0xa3` seek table stores the cumulative
+`frames * channels_per_record` at each block start. Declared `samples` may be a few thousand
+below the padded packet total (end trim), so set it to the real trimmed duration.
+
+That format is simple enough to write: decode user MP3/WAV/OGG/FLAC to 48 kHz PCM, encode Opus
+frames, pack them into subblocks, build the descriptor/seek table, and cache `<song>.awc` beside
+the source. No RPF packing is required if the load path is intercepted.
+
+`tools/awc_mux.py` is the reference writer. Its round-trip mode extracts the packets and markers
+from a stock AWC, rebuilds the container, and re-validates it (same packet count/frames, same
+markers). The remaining unknown is the `extra` table (`streams+1` u32 words): stock files carry
+values we have not assigned, so the writer accepts them and defaults to zeros. The engine may
+ignore them for playback; verify with a custom tone before relying on it.
+
+## Serving custom audio
+
+Two routes, in increasing effort:
+
+1. **Donor slot (smallest step).** Append a pool entry whose slot/bank is a music bank no station
+   uses, and redirect that bank's `<name>.awc` when the title asks for it. No config writes and no
+   stock song is replaced, because the donor is unused. The mod needs a table of unused music
+   banks and a hook at the path/load boundary.
+2. **New records (full).** Clone a kind-15 slot and kind-12 bank in DLL-owned memory, point the
+   clone's name at a new `extended_radios_*.awc`, and add a pool entry that resolves to the clone.
+   This needs a safe insert into the audio-config lookup (kind 2) and is the general solution for
+   unlimited user songs.
+
+Either route ends at the same place: the title builds a path string and asks the device layer for
+it. The next probe (`preset=awc`, RVA `0x48BA0`) logs the live name for every song and confirms the
+offline table against the running build.
 
 ## Hash namespaces
 
@@ -117,9 +233,9 @@ names and RPF hash64s are not present in the registry objects, slot records or p
 |---|---|---|
 | station hash | `meta+8` | manager lookup, player station, getters |
 | pool entry hash | `meta+0x40+i*12`, live `0x200000 | low29` | one station pool entry |
-| slot hash | `program+0x2F8 → +8` | kind-15 wave slot / DSP |
-| bank group | wrapper `+8` | kind-1C lookup |
-| AWC name hash | `joaat(lowercase native name)` | AWC header `+0x24`, UI/credits joins |
+| slot hash | `program+0x2F8 → +8` | kind-15 slot / DSP; `native_slots.json` key |
+| bank record | kind-15 `+0x10` | kind-12 bank; stored name at `+0x0C` |
+| bank/AWC name | stored kind-12 string | path `%s%s.awc`; low 29 of `joaat(lowercase)` is the stream id |
 | RPF name hash64 | catalog `native_file.hash64` | archive member identity |
 
 ## Append (working)
@@ -179,12 +295,20 @@ Likely trigger is the active program being a music program (radio on, not an ad/
 possibly modulated by station mood or a per-track energy/tempo field. It was not observed during
 the ad/DJ segments in the same session.
 
+The song AWC has a `0xbd` marker stream of 16-byte records
+`{tag, f32 value, position_frames, 0}`. Besides `TRACKID`, `INTRO`, `OUTRO` and `DJ`, the stock
+files carry **`BEAT`** markers (`joaat("BEAT") = 0xe89ae78c`) at musical positions. That is the
+most likely per-track driver for the head-nod; it also means a custom AWC should synthesize beat
+markers (from BPM/onset detection) if the reaction matters. This is a hypothesis, not mapped to the
+animation code yet.
+
 Impact on custom tracks: a custom pool entry plays as a normal music program, so if the trigger is
-program/station driven, the reaction will still happen. If it needs per-track metadata (BPM/energy),
-the custom record will have to populate that field. This is unverified.
+program/station driven, the reaction will still happen. If it needs the `BEAT` markers or another
+per-track field, the custom AWC must supply them. This is unverified.
 
 To test: observe one known song through a music program vs a DJ/ad break, then the same song on
-another station; later, a custom track. Add findings to `docs/exploration.md`.
+another station; compare files with and without `BEAT` markers; later, a custom track. Add findings
+to `docs/exploration.md`.
 
 ## Rules
 

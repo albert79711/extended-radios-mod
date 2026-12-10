@@ -22,9 +22,9 @@ mods/extended-radios.ini
 
 Delete any older `extended-radios-probe.dll` first; a copy made while the game or loader has the
 old one open silently keeps the old build. The first log line starts with
-`Extended Radios probe 0.9.0 loaded` and lists the INI it read, the preset and the effective
-`experiment_meta`. **If that line shows an older version or `not found, using defaults`, the game
-did not load this build/INI.**
+`Extended Radios probe 0.10.0 loaded` and lists the INI it read, the preset and the effective
+`experiment_meta` plus the trace switches. **If that line shows an older version or
+`not found, using defaults`, the game did not load this build/INI.**
 
 Start the title, load a save. **Stay in a vehicle with the radio on**, and tune to these in order:
 
@@ -45,18 +45,22 @@ normally.
 | `off` | read only; dumps manager/stations |
 | `copy` | relocate Flash FM's metadata unchanged |
 | `append` | relocate and insert four copies of Flash FM entry[0] |
-| `foreign` | append Emotion 98.3 entry[1] x8 plus the audio-chain dump |
-| `audio` | no write; audio-chain dump only |
+| `foreign` | append Emotion 98.3 entry[1] x8 plus the audio-chain dump and AWC names |
+| `audio` | no write; audio-chain dump plus AWC names |
+| `awc` | no write; only the live AWC/bank name requests |
 
-The shipped INI uses `preset=foreign`, so the current milestone test needs no edits. The probe
-logs `preset=...` plus the effective experiment and trace state at startup.
+The shipped INI uses `preset=awc`: tune a station, let a song play, and the log shows the bank
+name the streamer asks for. The probe logs `preset=...` plus the effective experiment and trace
+state at startup.
 
 ## What it writes
 
 `extended-radios.log` beside the DLL, cleared at each start. Important lines:
 
 ```
-[tick] init=... station_init=... update=... add=... skipped=... player=0x... station=0x... (Name) track=0x... pos=...s dur=...ms
+[tick] init=... station_init=... update=... add=... awc=... find=... skipped=... player=0x... station=0x... (Name) track=0x... pos=...s dur=...ms
+[awc] bank="MIDNIGHT_SUN" caller=RVA 0x48866
+[awc] find "audio:/.../MIDNIGHT_SUN.awc" flag=1 obj=0x...
 [manager] ptr=... num_stations=23 num_wheel=...
 [slots] RadioDjSc_0..7 = [...]
 [slots] RadioDSP_0..7 = [...]

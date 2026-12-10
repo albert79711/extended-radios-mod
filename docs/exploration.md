@@ -313,8 +313,49 @@ station audio entities; it also looks up a hash of type 0x16 (`0xE782A79E`) for 
 station count in the manager is separate from this 16-slot audio bank loop.
 
 `audioconfig.dat` is initialized at `0x025A4E10`, which stores its two arguments in globals
-`0x14AA31CE0` / `0x14AA31CE8` and then calls the config loader. The AWC path formatter is at
-`0x00048BA0` (`%s%s.awc`). This is the file/stream side we need to understand next.
+`0x14AA31CE0` / `0x14AA31CE8` and then calls the config loader.
+
+### AWC selection is a path build, not a hash lookup
+
+Disassembling `0x48BA0` shows:
+
+```
+sprintf_s(out, 0x100, "%s%s.awc", directory, stored_bank_name)
+```
+
+The `stored_bank_name` argument comes from `0x48A40(id)` → the readable string in a kind-12
+bank record. The three callers are wave-pack loaders (`0x48866`, `0xFC221`, `0x1101E4`); the
+result is passed to `0x48C90`, a general finder that tries the mounted device table (35 static
+call sites). So the engine never hashes the AWC name to find a member: it builds a virtual path
+and asks the device layer.
+
+A gta6x native report (`radio --config-links`) ties the config chain together offline:
+
+```
+kind-15 slot (20 B)
+  +0x08 slot hash, +0x10 -> kind-12 bank record
+kind-12 bank
+  +0x0C stored name string (e.g. MIDNIGHT_SUN)
+  -> parser matches <name>.awc by full hash64/hash32 and size
+provider record
+  +0x0F duration_ms, +0x15 -> wave record
+wave record
+  +0x02 bank_key32, +0x06 channel_hash32 (= joaat(name)), low 29 bits = stream id
+```
+
+`catalog/native_slots.json` keeps all 800 validated slot → bank → AWC rows. `tools/import_native_report.py`
+reduces the large report; `tools/build_catalog.py` joins it into the station catalog.
+
+The AWC itself is an `ADAT` container whose `0x48` stream-format tag holds a blocked music
+descriptor: `{blocks, chunk_bytes, channels}`, 16-byte channel records (`id`, `samples`, rate
+48000, codec `0x0b` Opus, mono/stereo), and data blocks of `[u16 length][Opus packet]` records
+packed into 2 KiB subblocks. `midnight_sun.awc` uses 6 × `0x80000` blocks, 254 subblocks per full
+block, and an `0xa3` seek table of cumulative sample counts. The exact layout is in
+[`modding-reference.md`](modding-reference.md#awc-container-what-a-custom-track-must-be).
+
+Probe 0.10 adds `preset=awc` / `trace_awc`, which logs the bank name at `0x48BA0` for every AWC the
+running title requests. That confirms the offline table and is the hook point for serving a
+DLL-owned AWC without repacking the RPF.
 
 ## 5. UI and current station
 

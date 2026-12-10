@@ -27,9 +27,12 @@ host that loads `mods\*.dll`). All addresses are RVAs from the preferred image b
   `station+0x3B8` / `+0x3C0`.
 - The station scheduler then selects from that pool; the current track is at `station+0x2F8`.
 
-So the *station list* and *track list* are appendable in memory. The hard part is not the station
-list: it is producing a **valid audio-config track record** and a **playable AWC/ADAT stream** for
-each custom song. That is the main open engineering item, not the hook point.
+So the *station list* and *track list* are appendable in memory. The audio chain is now mapped:
+a pool entry resolves to a kind-15 slot, the slot points at a kind-12 bank whose stored name is
+formatted into `<dir><name>.awc`, and the device layer resolves that path. The remaining
+engineering item is producing a **valid custom AWC/ADAT stream** and serving it at that path; the
+container and its Opus storage layout are documented in
+[`docs/modding-reference.md`](docs/modding-reference.md#awc-container-what-a-custom-track-must-be).
 
 **Host voice:** for the normal music stations the host/DJ is **not baked into the songs**. The game
 creates four independent audio entities per station:
@@ -52,7 +55,7 @@ the host is baked in. See [`docs/host-voice.md`](docs/host-voice.md).
 | Route | What it means | Native? | Status |
 |---|---|---|---|
 | **A. Data-side** | Add AWC audio + audio-config track records + append entries to the station metadata in `audio.rpf` | Yes, fully native | Needs an RPF9 writer/overlay and the config record grammar. Public RPF9 tools are mostly read-only; some support replacements. |
-| **B. Runtime track injection** | Append track entries at `InitStations`/`audRadioStation::Init`, create/clone the `type 0x1C` track record and load a custom AWC through the title's audio system | Yes, functionally native | Hook points are known; track-record creation and custom AWC load are not yet mapped. This is the main reverse-engineering task. |
+| **B. Runtime track injection** | Append track entries at `InitStations`/`audRadioStation::Init`, clone the slot/bank records and load a custom AWC through the title's audio system | Yes, functionally native | Hook points and the AWC load path are known (slot → bank → `%s%s.awc` → device finder); AWC writer and record cloning are the remaining work. |
 | **C. Hybrid native station / external music** | Keep the native station, UI and host submix; mute only `Radio_M_*` and play custom local audio through WASAPI, with the existing radio-wheel hooks for title/artist/progress | No, but preserves host voice on non-premixed stations | Proven pattern (bbc-mods custom radio); fastest path to a working prototype. |
 
 Route C is a useful fallback and a way to prove the host-voice split. The end goal you stated
@@ -79,7 +82,9 @@ dumping the real station/track structures and the audio-config lookups.
      current-track bytes on each tuning change,
    - the 32 `RadioDjSc/DSP/M/S` slot IDs,
    - the metadata record’s exact layout (header, entries, inline lookup table) and the live 20-byte
-     slot records.
+     slot records,
+   - with `trace_awc=on` (`preset=awc`), the bank name the title passes to the AWC filename
+     builder (`%s%s.awc`), i.e. the actual `.awc` request for the playing song.
    With `experiment_meta=copy|append` only, it copies Flash FM’s metadata into a buffer it owns,
    preserves the lookup table at its new position and repoints the station, to test pool
    relocation and appending without corrupting the original record.
@@ -89,16 +94,16 @@ Install instructions, the log format and the experiment are in
 
 ## What we need to go further
 
-1. **Game data**: the install's `audio.rpf` (and the `data`/`common` RPF that holds the audio
-   config) or a path to them. The probe is enough to confirm the structure, but the native
-   config grammar, AWC bank records and station membership live in the archive. We can use
-   read-only RPF9 tooling locally; nothing copyrighted goes into this repo.
-2. **One probe log** from a real run (load a save, tune a few stations, open the radio wheel).
-3. A decision on **premixed stations**: support them separately (harder, host baked) or limit the
+1. ~~**Game data**~~ — available at `/workshop/title_game_base` (`audio.rpf` + the EXE); the
+   offline native report and `catalog/native_slots.json` are built from it.
+2. One **probe log** from the new `preset=awc` run, to confirm the live bank names against the
+   offline table.
+3. A decision on the first **serving route**: donor slot vs. cloned slot/bank plus a new config
+   lookup entry.
+4. A decision on **premixed stations**: support them separately (harder, host baked) or limit the
    first version to the normal music/talk stations.
-4. A decision on **custom audio format**: local files (MP3/FLAC/WAV/Opus) for route C, or a
-   build-time converter to the title's AWC/ADAT (Opus/XMA2) for routes A/B.
-5. Confirmation that you can run a test DLL on Windows and send back `extended-radios.log`.
+5. A decision on **custom audio format**: local files (MP3/FLAC/WAV/OGG) are decoded and cached as
+   `ADAT`/Opus beside the source; no user conversion step.
 
 ## Repo layout
 
@@ -110,12 +115,14 @@ docs/radio-catalog.md     per-station songs, hashes, pool entries, observed play
 docs/host-voice.md        host/DJ vs music evidence and the premixed exceptions
 docs/roadmap.md           concrete next milestones
 catalog/radio_stations.json  machine-readable station/song catalog
-catalog/station_songs.csv    flat station,title,artist,hashes table for playlist tools
+catalog/station_songs.csv    flat station,title,artist,hashes,AWC table (public credits + probe slots)
+catalog/native_slots.json    800 validated slot -> bank -> AWC rows
 probe/                    read-only probe DLL (Rust, larp mods folder)
 tools/pe_tools.py         PE/RVA/xref/disasm helper
 tools/verify_rvas.py      checks every RVA/entry signature against the EXE
 tools/join_log.py         joins probe hashes with gta6-explorer's radio catalog
 tools/build_catalog.py    regenerates catalog/ and docs/radio-catalog.md
+tools/import_native_report.py  reduces a gta6x native report to native_slots.json
 extended-radios-probe.dll prebuilt probe
 ```
 

@@ -22,9 +22,9 @@ mods/extended-radios.ini
 
 Delete any older `extended-radios-probe.dll` first; a copy made while the game or loader has the
 old one open silently keeps the old build. The first log line starts with
-`Extended Radios probe 0.6.0 loaded` and lists the INI it read plus `experiment_meta=Off|Copy|
-Append`. **If that line shows an older version or `not found, using defaults`, the game did not
-load this build/INI.**
+`Extended Radios probe 0.9.0 loaded` and lists the INI it read, the preset and the effective
+`experiment_meta`. **If that line shows an older version or `not found, using defaults`, the game
+did not load this build/INI.**
 
 Start the title, load a save. **Stay in a vehicle with the radio on**, and tune to these in order:
 
@@ -35,6 +35,21 @@ Start the title, load a save. **Stay in a vehicle with the radio on**, and tune 
 `[player] active program` and `[player] current track` should now be real pointers, and the tick
 line should show a nonzero `dur=`. Leave the game running for a minute after tuning, then exit
 normally.
+
+## Presets
+
+`preset=` chooses the whole run in one line; explicit keys in the INI override it:
+
+| preset | effect |
+|---|---|
+| `off` | read only; dumps manager/stations |
+| `copy` | relocate Flash FM's metadata unchanged |
+| `append` | relocate and insert four copies of Flash FM entry[0] |
+| `foreign` | append Emotion 98.3 entry[1] x8 plus the audio-chain dump |
+| `audio` | no write; audio-chain dump only |
+
+The shipped INI uses `preset=foreign`, so the current milestone test needs no edits. The probe
+logs `preset=...` plus the effective experiment and trace state at startup.
 
 ## What it writes
 

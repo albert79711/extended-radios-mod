@@ -27,7 +27,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.8.1";
+const VERSION: &str = "0.9.0";
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -35,6 +35,16 @@ static LOG_LOCK: Mutex<()> = Mutex::new(());
 static LOG_LINES: AtomicU32 = AtomicU32::new(0);
 /// 0 = not checked, 1 = INI read, 2 = no INI beside the DLL (defaults in use).
 static INI_STATE: AtomicUsize = AtomicUsize::new(0);
+
+/// One-line run profile. Explicit keys in the INI override it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Preset {
+    Off,
+    Copy,
+    Append,
+    Foreign,
+    Audio,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MetaExperiment {
@@ -45,6 +55,7 @@ pub enum MetaExperiment {
 
 #[derive(Debug, Clone)]
 pub struct Config {
+    pub preset: Preset,
     pub dump_on_start: bool,
     pub trace_add_track: bool,
     pub trace_update: bool,
@@ -67,6 +78,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            preset: Preset::Off,
             dump_on_start: true,
             trace_add_track: true,
             trace_update: true,
@@ -116,6 +128,34 @@ pub(crate) fn log(line: &str) {
     }
 }
 
+/// Presets only set defaults; every key in the INI can still override them.
+fn apply_preset(c: &mut Config) {
+    match c.preset {
+        Preset::Off => {}
+        Preset::Copy => c.experiment_meta = MetaExperiment::Copy,
+        Preset::Append => {
+            c.experiment_meta = MetaExperiment::Append;
+            c.experiment_entries.clear();
+            c.experiment_meta_copies = 1;
+        }
+        Preset::Foreign => {
+            c.experiment_meta = MetaExperiment::Append;
+            c.experiment_entries = vec![0x0020_28C6];
+            c.experiment_meta_copies = 8;
+            c.trace_audio_chain = true;
+            c.dump_on_start = false;
+            c.trace_add_track = false;
+            c.trace_update = true;
+        }
+        Preset::Audio => {
+            c.trace_audio_chain = true;
+            c.dump_on_start = false;
+            c.trace_add_track = false;
+            c.trace_update = true;
+        }
+    }
+}
+
 fn load_config() -> Config {
     let mut c = Config::default();
     let Some(path) = SELF_PATH.get() else {
@@ -127,13 +167,32 @@ fn load_config() -> Config {
         return c;
     };
     INI_STATE.store(1, Relaxed);
+    let mut pairs: Vec<(&str, &str)> = Vec::new();
     for line in text.lines() {
         let line = line.split(';').next().unwrap_or("").trim();
-        let Some((k, v)) = line.split_once('=') else {
+        if let Some((k, v)) = line.split_once('=') {
+            pairs.push((k.trim(), v.trim()));
+        }
+    }
+    // `preset` is applied first so explicit keys below act as overrides.
+    for (k, v) in &pairs {
+        if *k == "preset" {
+            c.preset = match v.to_ascii_lowercase().as_str() {
+                "copy" => Preset::Copy,
+                "append" => Preset::Append,
+                "foreign" => Preset::Foreign,
+                "audio" => Preset::Audio,
+                _ => Preset::Off,
+            };
+            apply_preset(&mut c);
+        }
+    }
+    for (k, v) in &pairs {
+        let k = *k;
+        let v = *v;
+        if k == "preset" {
             continue;
-        };
-        let k = k.trim();
-        let v = v.trim();
+        }
         let on = v.eq_ignore_ascii_case("on") || v == "1" || v.eq_ignore_ascii_case("true");
         let off = v.eq_ignore_ascii_case("off") || v == "0" || v.eq_ignore_ascii_case("false");
         match k {
@@ -220,7 +279,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             .open(&file);
     }
     log(&format!(
-        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} audio_chain={} poll={}ms heartbeat={}s redump={}s",
+        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} audio_chain={} poll={}ms heartbeat={}s redump={}s",
         unsafe { GetCurrentProcessId() },
         SELF_PATH
             .get()
@@ -231,6 +290,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             2 => "not found, using defaults",
             _ => "not checked",
         },
+        config.preset,
         config.experiment_meta,
         config.dump_on_start,
         config.trace_add_track,

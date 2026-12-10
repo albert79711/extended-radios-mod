@@ -32,6 +32,11 @@ pub const RVA_SET_OUTPUT_VOLUMES: usize = 0x04EE_DE30;
 pub const RVA_LOOKUP_RECORD: usize = 0x04DD_3550;
 /// `(hash, &key)`: group/entry hash -> config record key.
 pub const RVA_LOOKUP_HASH: usize = 0x04DD_3330;
+/// Internals of `0x144DD3330`: `(handle, &{u32,u32,u16}) -> bool` resolves a
+/// packed handle through the config manager's 10-byte entry table.
+pub const RVA_RESOLVE_HANDLE: usize = 0x04E6_6290;
+/// `(index) -> manager *`: `2` is the audio-config manager.
+pub const RVA_GET_MANAGER: usize = 0x04DD_B100;
 /// `(id) -> const char *name`: the streamer's bank-name lookup.
 pub const RVA_NAME_BY_ID: usize = 0x0004_8D80;
 /// The `call 0x144DD3550` inside `AddTrack`; wrapping it captures the kind-15
@@ -1958,11 +1963,104 @@ unsafe extern "C" fn before_lookup_hash(regs: *mut Regs) {
     let set = seen.get_or_insert_with(HashSet::new);
     if set.len() < 16384 && set.insert((hash, caller)) {
         drop(seen);
-        log(&format!(
-            "[hash] hash=0x{hash:08x} out=0x{:x} caller=0x{caller:x}",
-            r.rdx
-        ));
+        let resolved = resolve_handle(hash);
+        match resolved {
+            Some([a, b, c]) => log(&format!(
+                "[hash] handle=0x{hash:08x} a=0x{a:08x} b=0x{b:08x} c=0x{c:08x} caller=0x{caller:x}"
+            )),
+            None => log(&format!(
+                "[hash] handle=0x{hash:08x} unresolved caller=0x{caller:x}"
+            )),
+        }
     }
+}
+
+type ResolveHandleFn = unsafe extern "C" fn(u32, *mut u8) -> u8;
+type GetManagerFn = unsafe extern "C" fn(u32) -> usize;
+
+/// Resolve a packed handle to its `{u32 a, u32 b, u16 c}` table entry.
+fn resolve_handle(handle: u32) -> Option<[u32; 3]> {
+    let base = crate::base();
+    if base < 0x10000 {
+        return None;
+    }
+    let f: ResolveHandleFn = unsafe { std::mem::transmute(base + RVA_RESOLVE_HANDLE) };
+    let mut raw = [0u8; 12];
+    let ok = unsafe { f(handle, raw.as_mut_ptr()) };
+    if ok == 0 {
+        return None;
+    }
+    Some([
+        u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]),
+        u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]),
+        u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]),
+    ])
+}
+
+static SCANNED_IDS: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
+
+/// Scan the audio manager's 10-byte handle table for an entry whose first or
+/// third field is `id`. If the name id is stored there, this proves the
+/// resolver entry is the identity to synthesize.
+fn scan_handle_table(id: u32) {
+    let base = crate::base();
+    let get: GetManagerFn = unsafe { std::mem::transmute(base + RVA_GET_MANAGER) };
+    let mgr = unsafe { get(2) };
+    if mgr < 0x10000 {
+        log(&format!("[table] id=0x{id:08x} mgr invalid"));
+        return;
+    }
+    let cats = u64_at(mgr + 0x58).unwrap_or(0) as usize;
+    let cat_count = u16_at(mgr + 0x60).unwrap_or(0) as usize;
+    if cats < 0x10000 || cat_count == 0 {
+        log(&format!(
+            "[table] id=0x{id:08x} mgr=0x{mgr:x} cats=0x{cats:x} cat_count={cat_count}"
+        ));
+        return;
+    }
+    let cat = cats; // category 0 holds every radio handle seen so far
+    if u8_at(cat + 0xf1) != Some(1) {
+        log(&format!(
+            "[table] id=0x{id:08x} cat0=0x{cat:x} valid={:?}",
+            u8_at(cat + 0xf1)
+        ));
+        return;
+    }
+    let limit = u32_at(cat + 0x94).unwrap_or(0) as usize;
+    let table = u64_at(cat + 0x98).unwrap_or(0) as usize;
+    let take = limit.min(600_000);
+    if table < 0x10000 || take == 0 {
+        log(&format!(
+            "[table] id=0x{id:08x} limit={limit} table=0x{table:x}"
+        ));
+        return;
+    }
+    let mut raw = vec![0u8; take * 10];
+    if !mem::bytes(table, &mut raw) {
+        log(&format!(
+            "[table] id=0x{id:08x} unreadable limit={limit} table=0x{table:x}"
+        ));
+        return;
+    }
+    let mut hits = 0u32;
+    for i in 0..take {
+        let e = i * 10;
+        let a = u32::from_le_bytes([raw[e], raw[e + 1], raw[e + 2], raw[e + 3]]);
+        let b = u32::from_le_bytes([raw[e + 4], raw[e + 5], raw[e + 6], raw[e + 7]]);
+        let c = u16::from_le_bytes([raw[e + 8], raw[e + 9]]) as u32;
+        if a == id || c == id {
+            log(&format!(
+                "[table] id=0x{id:08x} hit idx=0x{i:x} a=0x{a:08x} b=0x{b:08x} c=0x{c:04x}"
+            ));
+            hits += 1;
+            if hits >= 6 {
+                break;
+            }
+        }
+    }
+    log(&format!(
+        "[table] id=0x{id:08x} scanned={take} hits={hits} limit={limit}"
+    ));
 }
 
 static SEEN_SOUNDS: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
@@ -1988,19 +2086,17 @@ unsafe extern "C" fn before_stream_sound(regs: *mut Regs) {
     let set = seen.get_or_insert_with(HashSet::new);
     if set.len() < 4096 && set.insert(id) {
         drop(seen);
-        let base = crate::base();
-        let table = u64_at(base + RVA_STREAM_TABLE).unwrap_or(0) as usize;
-        let count = u16_at(base + RVA_STREAM_COUNT).unwrap_or(0) as usize;
-        let index = if table > 0x10000 && obj >= table {
-            (obj - table) / 0xB0
-        } else {
-            usize::MAX
-        };
         log(&format!(
-            "[sound] id=0x{id:08x} f90=0x{f90:08x} f94=0x{f94:08x} f98=0x{f98:08x} table=0x{table:x} count={count} idx={index} caller=0x{:x}",
+            "[sound] id=0x{id:08x} f90=0x{f90:08x} f94=0x{f94:08x} f98=0x{f98:08x} caller=0x{:x}",
             r.ret.wrapping_sub(crate::base() as u64)
         ));
         log(&format!("[sound] obj[0..0xB0]={}", read_hex(obj, 0xB0)));
+        let mut scanned = SCANNED_IDS.lock().unwrap_or_else(|e| e.into_inner());
+        let ids = scanned.get_or_insert_with(HashSet::new);
+        if ids.len() < 64 && ids.insert(id) {
+            drop(scanned);
+            scan_handle_table(id);
+        }
     }
 }
 

@@ -86,7 +86,25 @@ def synth(seconds: float, transpose: float = 0.0) -> list[tuple[float, float]]:
     return out
 
 
-def encode(lib: ctypes.CDLL, samples: list[tuple[float, float]]) -> list[bytes]:
+BEEP_FRAMES = int(0.45 * RATE)
+
+
+def encode(
+    lib: ctypes.CDLL,
+    samples: list[tuple[float, float]],
+    *,
+    bitrate: int = 128000,
+    total_seconds: float | None = None,
+    beep: bool = False,
+) -> list[bytes]:
+    """Encode `samples`, optionally tiling them to `total_seconds`.
+
+    Tiling an 8 s periodic block keeps full-length test tracks cheap to
+    generate; a one-off 1 kHz beep marks the absolute start of the file.
+    """
+    frames = int(total_seconds * RATE) if total_seconds is not None else len(samples)
+    frames -= frames % FRAME
+    loop = len(samples) < frames
     err = ctypes.c_int(0)
     enc = lib.opus_encoder_create(
         RATE, 2, OPUS_APPLICATION_AUDIO, ctypes.byref(err)
@@ -94,15 +112,23 @@ def encode(lib: ctypes.CDLL, samples: list[tuple[float, float]]) -> list[bytes]:
     if err.value != 0 or not enc:
         raise RuntimeError(f"opus_encoder_create failed: {err.value}")
     try:
-        lib.opus_encoder_ctl(enc, OPUS_SET_BITRATE_REQUEST, 128000)
+        lib.opus_encoder_ctl(enc, OPUS_SET_BITRATE_REQUEST, int(bitrate))
         packets: list[bytes] = []
         buf = (ctypes.c_ubyte * 4000)()
         pcm = (ctypes.c_int16 * (FRAME * 2))()
-        for start in range(0, len(samples) - FRAME + 1, FRAME):
+        for start in range(0, frames - FRAME + 1, FRAME):
             for j in range(FRAME):
-                left, right = samples[start + j]
-                pcm[2 * j] = int(left * 32767)
-                pcm[2 * j + 1] = int(right * 32767)
+                absolute = start + j
+                index = absolute % len(samples) if loop else absolute
+                left, right = samples[index]
+                if beep and absolute < BEEP_FRAMES:
+                    t = absolute / RATE
+                    env = 1.0 - absolute / BEEP_FRAMES
+                    tone = 0.28 * env * math.sin(2 * math.pi * 1000.0 * t)
+                    left += tone
+                    right += tone
+                pcm[2 * j] = int(max(-1.0, min(1.0, left)) * 32767)
+                pcm[2 * j + 1] = int(max(-1.0, min(1.0, right)) * 32767)
             n = lib.opus_encode(enc, pcm, FRAME, buf, len(buf))
             if n < 0:
                 raise RuntimeError(f"opus_encode failed: {n}")
@@ -124,6 +150,23 @@ def main() -> int:
         help="semitone shift for the generated pattern (distinct test tones)",
     )
     ap.add_argument(
+        "--bitrate",
+        type=int,
+        default=128000,
+        help="Opus bitrate in bits/s; lower it for long test tracks",
+    )
+    ap.add_argument(
+        "--loop-seconds",
+        type=float,
+        default=8.0,
+        help="periodic block length tiled up to --seconds (0 disables tiling)",
+    )
+    ap.add_argument(
+        "--no-beep",
+        action="store_true",
+        help="omit the 1 kHz start marker",
+    )
+    ap.add_argument(
         "--extra",
         default="0,0,0",
         help="comma-separated ADAT extra table; a stock donor's values are safest",
@@ -132,8 +175,17 @@ def main() -> int:
     extra = tuple(int(x, 0) for x in args.extra.split(","))
 
     lib = load_opus()
-    samples = synth(args.seconds, args.transpose)
-    packets = encode(lib, samples)
+    block_seconds = args.seconds
+    if args.loop_seconds > 0:
+        block_seconds = min(args.seconds, args.loop_seconds)
+    samples = synth(block_seconds, args.transpose)
+    packets = encode(
+        lib,
+        samples,
+        bitrate=args.bitrate,
+        total_seconds=args.seconds,
+        beep=not args.no_beep,
+    )
     frames = sum(awc_mux.packet_frames(p) for p in packets)
     channel_id = awc_mux.joaat(args.name) & 0x1FFFFFFF
     beats = list(range(0, frames, RATE // 2))

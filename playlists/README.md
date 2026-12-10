@@ -10,9 +10,11 @@ within a couple of songs instead of waiting for the whole pool.
 
 When Flash FM schedules one of those entries, the hook serves
 `<playlist_dir>\<leaf>.awc`, where `<leaf>` is the requested bank leaf. Each
-donor therefore has its own short synthetic tone (8 s, transposed a semitone
-apart), which makes appended songs obvious and distinguishable. The file already
-declares the correct channel id, so no id rewrite is needed.
+donor therefore has its own **full-length** synthetic tone: an 8 s periodic
+arpeggio tiled to the donor's native duration, transposed a semitone apart and
+opened with a short 1 kHz beep. This makes appended songs obvious for the whole
+slot instead of leaving silence after a few seconds. The file already declares
+the correct channel id, so no id rewrite is needed.
 
 The hook is gated to `station == Flash FM`, and the match list is
 `emotion,vice_city_fm,vcrr`, so stock Flash songs, shared adverts and other
@@ -42,13 +44,17 @@ playlist: dir="...\mods\extended-radios\flash_fm" ... files=30 donors=30
 
 ```sh
 python3 tools/make_test_awc.py --out playlists/flash_fm/<leaf>.awc \
-  --name <leaf> --seconds 8 --transpose <semitones>
+  --name <leaf> --seconds <donor_duration> --transpose <semitones> \
+  --bitrate 24000
 ```
 
 `--name` must be the lowercase bank leaf (`father_figure`, `bills_paid`, ...),
-so the file's declared id matches `joaat(leaf) & 0x1fffffff`.
+so the file's declared id matches `joaat(leaf) & 0x1fffffff`. `--seconds` should
+match the donor's native duration so the engine's slot is filled; `--loop-seconds`
+(default 8) tiles the periodic pattern up to that length.
 
 ## Current limitation
 
-These are `.awc` files. Importing MP3/WAV/OGG/FLAC with decode → Opus → AWC
-happens in the DLL in the next milestone.
+These are `.awc` files. Importing MP3/WAV/OGG/FLAC with decode → Opus → AWC is
+the next milestone; the final AWC wrapper must be generated per carrier leaf
+because the channel id is derived from the requested bank name.

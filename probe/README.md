@@ -128,7 +128,7 @@ session before `append`.
 Expected on `append`:
 
 ```
-[experiment] Append meta 0x... -> 0x... count 19 -> 23 len=0x1c0 (used 0x124, table 0x64) bucket_count=10 chain_count=1
+[experiment] Append meta 0x... -> 0x... count 19 -> 23 len=0x1b8 (used 0x124, table 0x64) bucket_count=10 chain_count=1
 [experiment] station ptr=... tracks=23 ...
 ```
 

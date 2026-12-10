@@ -1961,7 +1961,7 @@ unsafe extern "C" fn before_lookup_hash(regs: *mut Regs) {
     }
 }
 
-static SEEN_SOUNDS: Mutex<Option<HashSet<(u32, u32, u32, u32)>>> = Mutex::new(None);
+static SEEN_SOUNDS: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
 
 /// `0xFC1B0(sound)`: dump the fields that identify a streamed sound. `+4` is the
 /// name id; `+0x90/+0x94/+0x98` are the resolved audio range. If these can be
@@ -1982,12 +1982,13 @@ unsafe extern "C" fn before_stream_sound(regs: *mut Regs) {
     let f98 = u32_at(obj + 0x98).unwrap_or(0);
     let mut seen = SEEN_SOUNDS.lock().unwrap_or_else(|e| e.into_inner());
     let set = seen.get_or_insert_with(HashSet::new);
-    if set.len() < 4096 && set.insert((id, f90, f94, f98)) {
+    if set.len() < 4096 && set.insert(id) {
         drop(seen);
         log(&format!(
             "[sound] id=0x{id:08x} f90=0x{f90:08x} f94=0x{f94:08x} f98=0x{f98:08x} caller=0x{:x}",
             r.ret.wrapping_sub(crate::base() as u64)
         ));
+        log(&format!("[sound] obj[0..0xB0]={}", read_hex(obj, 0xB0)));
     }
 }
 

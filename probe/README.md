@@ -132,7 +132,7 @@ hashes; empty means four copies of entry[0]):
 
 ```ini
 experiment_meta=append
-experiment_meta_entries=0x002028cd   ; an Emotion 98.3 entry
+experiment_meta_entries=0x002028c6   ; Emotion 98.3 entry[1]
 ```
 
 A duplicate of entry[0] resolves to the same wrapper and is de-duplicated by the registry key, so

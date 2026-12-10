@@ -29,7 +29,7 @@ Each milestone should end with something runnable and a log, not only a theory.
       `AddTrack` call counter went from 473 to 477 — it really processed the four extra entries.
       Duplicates resolve to the same wrapper record as entry[0], so they were de-duplicated by the
       registry key; the mechanics are proven, not new audio.
-- [ ] Append one **foreign** pool entry (e.g. Emotion 98.3's `0x002028cd`) and confirm a new
+- [ ] Append one **foreign** pool entry (e.g. Emotion 98.3's `0x002028c6`) and confirm a new
       registry node plus audible playback on Flash. This validates arbitrary config tracks in a
       station pool before any custom AWC work.
   - Probe 0.5.1's in-place append crashed the title (`0x80000003`, terminate path reached from

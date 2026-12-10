@@ -67,6 +67,9 @@ Two candidates, decide with evidence:
 - [ ] **Archive path**: determine whether larp or another host can overlay a patched `audio.rpf`
       (or a single added member), and whether RPF9 writing is practical.
 - [ ] Encode a test tone/song to the title's supported AWC codec (Opus/XMA2) and verify it plays.
+- [ ] Add an in-process transcode path: decode MP3/FLAC/WAV/OGG (Symphonia, `opus`) and mux Opus
+      into ADAT/AWC, caching the result beside the source (`<song>.awc`), so users keep regular
+      formats and the engine still receives AWC.
 
 ## M3 — Append a track to a native station
 
@@ -84,13 +87,31 @@ Two candidates, decide with evidence:
 - [ ] Add a converter/validator for user audio (duration, loudness, codec, loop points).
 - [ ] Document uninstall and version checks (PE timestamp/image size).
 
+## M5 — Loudness normalization (after custom audio works)
+
+Custom tracks are typically mastered louder than the station's native mix, and the title's own
+ducking/limiting is tuned around the native loudness. Normalize before encoding, per station.
+
+- [ ] Measure integrated loudness (ITU-R BS.1770-4 / EBU R128) and true peak of the native tracks
+      of each supported station (sample enough tracks per station to get a stable median).
+- [ ] Record the baselines in `docs/loudness.md`: per-station median LUFS, spread and true peak,
+      numbers only, no audio.
+- [ ] Two-pass convert: measure the user's file, apply linear gain to the station target, then a
+      true-peak limiter at -1 dBTP; do not clip.
+- [ ] Re-measure the output and flag files that would need more than ~6 dB of gain (already
+      compressed/loud sources) instead of silently pumping them.
+- [ ] Expose `normalize=off|station|fixed` plus an optional target override in the INI; default to
+      the station that will play the song.
+- [ ] Re-measure the native baselines after a title update, because a patch can remaster a station.
+
 ## Decision points
 
 1. **Native or hybrid first?** Native (B) is the goal; hybrid (C) is faster to demonstrate and
    proves the host-voice split. A hybrid prototype can ship while native work continues.
 2. **Which stations?** Start with one normal music station and one talk station. Add premixed
    support only after the normal path is stable.
-3. **Which audio format?** Local MP3/FLAC/WAV is easy for route C; routes A/B need AWC/ADAT
-   encoding and should be a build step, not runtime.
+3. **Which audio format?** Users drop MP3/FLAC/WAV/OGG into the station folder. The mod decodes
+   and encodes Opus into ADAT/AWC itself (in-process or on first load, cached), so no build step is
+   required from users; the engine still only ever sees AWC.
 4. **How much UI?** Minimum: native station plays the song; the wheel can show a generic/custom
    label. Better: dynamic title/artist/progress via the existing wheel field hooks.

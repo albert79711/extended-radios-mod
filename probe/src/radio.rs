@@ -106,15 +106,93 @@ static SKIPPED_STATIONS: AtomicUsize = AtomicUsize::new(0);
 static EXPERIMENT_DONE: AtomicUsize = AtomicUsize::new(0);
 static EXPERIMENT_WAIT_LOGGED: AtomicUsize = AtomicUsize::new(0);
 
-/// Flash FM's config record is 392 bytes; 19 track entries use 0x124, leaving
-/// 100 bytes of slack. Appending four copies of the first entry stays inside
-/// the record and is a deliberately conservative first write test.
+/// Flash FM's config record is 392 bytes (0x188). The first 0x124 bytes are the
+/// header and the 19 entries; the remaining 0x64 bytes are **not slack**: they
+/// are a serialized lookup table whose location is derived from the count.
+/// `audRadioStation::AddTrack` reads the bucket count at `0x40 + 12*count`, so
+/// writing entries there and bumping the count corrupts the table (probe 0.5.1
+/// crashed with 0x80000003 doing exactly that).
 const EXPERIMENT_STATION: u32 = 0x8929_0E4E;
-const EXPERIMENT_RECORD_SIZE: usize = 392;
+const EXPERIMENT_RECORD_SIZE: usize = 0x188;
+const EXPERIMENT_COUNT: usize = 19;
 const EXPERIMENT_APPEND: usize = 4;
 
-fn run_append_experiment(station: usize, hash: u32) {
-    if hash != EXPERIMENT_STATION || EXPERIMENT_DONE.load(Ordering::Acquire) != 0 {
+/// Where the serialized lookup table starts and what it contains. Everything is
+/// relative to the metadata record; the table is read by `0xF3D620`.
+struct MetaTables {
+    used: usize,
+    bucket_count: usize,
+    chain_at: usize,
+    chain_count: usize,
+    end: usize,
+}
+
+fn meta_tables(meta: usize, count: usize, record_size: usize) -> Option<MetaTables> {
+    let used = META_TRACKS.checked_add(count.checked_mul(META_TRACK_STRIDE)?)?;
+    if used + 8 > record_size {
+        return None;
+    }
+    let bucket_count = u32_at(meta + used)? as usize;
+    if bucket_count > 64 {
+        return None;
+    }
+    let chain_at = used + 4 + bucket_count * 8;
+    if chain_at + 8 > record_size {
+        return None;
+    }
+    let chain_count = u32_at(meta + chain_at)? as usize;
+    if chain_count > 64 {
+        return None;
+    }
+    let end = chain_at + 4 + chain_count * META_TRACK_STRIDE;
+    if end > record_size {
+        return None;
+    }
+    Some(MetaTables {
+        used,
+        bucket_count,
+        chain_at,
+        chain_count,
+        end,
+    })
+}
+
+fn log_meta_tables(tag: &str, meta: usize, count: usize) {
+    // The runtime does not expose the record length; this bound only keeps the
+    // probe reads inside one plausible heap blob. The computed `end` is the
+    // record length the title itself derives from the count and table sizes.
+    let Some(t) = meta_tables(meta, count, 0x1000) else {
+        log(&format!("[{tag}] meta_tables unreadable (count={count})"));
+        return;
+    };
+    let mut chain = String::new();
+    for i in 0..t.chain_count.min(4) {
+        let at = meta + t.chain_at + 4 + i * META_TRACK_STRIDE;
+        chain.push_str(&format!(
+            " {{0x{:08x},{},0x{:02x}}}",
+            u32_at(at).unwrap_or(0),
+            u32_at(at + 4).unwrap_or(0),
+            u32_at(at + 8).unwrap_or(0) & 0xff,
+        ));
+    }
+    log(&format!(
+        "[{tag}] meta_tables used=0x{:x} bucket_count={} chain_at=0x{:x} chain_count={} end=0x{:x}{}",
+        t.used, t.bucket_count, t.chain_at, t.chain_count, t.end, chain,
+    ));
+}
+
+/// Relocates Flash FM's metadata into a buffer we own, optionally appending
+/// `EXPERIMENT_APPEND` copies of entry[0] **between the entries and the
+/// lookup table**, then repoints `station+0x360`. The table is copied intact,
+/// so the title's `AddTrack` reads a valid bucket/chain block at the new
+/// position. `Copy` mode skips the append and only proves relocation is safe.
+fn run_meta_experiment(station: usize, hash: u32) {
+    let Some(config) = CONFIG.get() else { return };
+    let mode = config.experiment_meta;
+    if mode == crate::MetaExperiment::Off || hash != EXPERIMENT_STATION {
+        return;
+    }
+    if EXPERIMENT_DONE.load(Ordering::Acquire) != 0 {
         return;
     }
     let meta = u64_at(station + STATION_META).unwrap_or(0) as usize;
@@ -130,45 +208,68 @@ fn run_append_experiment(station: usize, hash: u32) {
         return;
     }
     let count = u32_at(meta + META_TRACK_COUNT).unwrap_or(0) as usize;
-    let used = META_TRACKS + count * META_TRACK_STRIDE;
-    if count == 0 || used > EXPERIMENT_RECORD_SIZE {
+    if count != EXPERIMENT_COUNT {
         log(&format!(
-            "[experiment] count={count} used=0x{used:x} outside the record; skipped"
+            "[experiment] count={count} (expected {EXPERIMENT_COUNT}); skipped"
         ));
         return;
     }
-    let mut n = EXPERIMENT_APPEND;
-    if used + n * META_TRACK_STRIDE > EXPERIMENT_RECORD_SIZE {
-        n = (EXPERIMENT_RECORD_SIZE - used) / META_TRACK_STRIDE;
-    }
-    let dest = meta + used;
-    let end = dest + n * META_TRACK_STRIDE;
-    if n == 0 || !mem::writable(meta + META_TRACK_COUNT) || !mem::writable(end.saturating_sub(1)) {
+    let Some(tables) = meta_tables(meta, count, EXPERIMENT_RECORD_SIZE) else {
+        log("[experiment] lookup table does not match the expected layout; skipped");
+        return;
+    };
+    if tables.end != EXPERIMENT_RECORD_SIZE {
         log(&format!(
-            "[experiment] no writable slack (count={count} used=0x{used:x} n={n}); skipped"
+            "[experiment] table ends at 0x{:x}, expected 0x{EXPERIMENT_RECORD_SIZE:x}; skipped",
+            tables.end
         ));
         return;
     }
-    let mut entry = [0u8; META_TRACK_STRIDE];
-    if !mem::bytes(meta + META_TRACKS, &mut entry) {
-        log("[experiment] could not read the source entry; skipped");
+    let extra = if mode == crate::MetaExperiment::Append {
+        EXPERIMENT_APPEND
+    } else {
+        0
+    };
+    let new_count = count + extra;
+    let new_used = META_TRACKS + new_count * META_TRACK_STRIDE;
+    let new_len = new_used + tables.end - tables.used;
+    let mut header = vec![0u8; tables.used];
+    if !mem::bytes(meta, &mut header) {
+        log("[experiment] could not read the metadata header; skipped");
         return;
     }
-    for i in 0..n {
-        let at = dest + i * META_TRACK_STRIDE;
-        if !mem::write_bytes(at, &entry) {
-            log(&format!("[experiment] write failed at 0x{at:x}; stopping"));
-            return;
+    let mut tail = vec![0u8; tables.end - tables.used];
+    if !mem::bytes(meta + tables.used, &mut tail) {
+        log("[experiment] could not read the lookup table; skipped");
+        return;
+    }
+    let mut buffer = vec![0u8; new_len];
+    buffer[..tables.used].copy_from_slice(&header);
+    buffer[new_used..new_used + tail.len()].copy_from_slice(&tail);
+    if extra > 0 {
+        let entry: [u8; META_TRACK_STRIDE] = header[META_TRACKS..META_TRACKS + META_TRACK_STRIDE]
+            .try_into()
+            .unwrap_or([0; META_TRACK_STRIDE]);
+        for i in 0..extra {
+            let at = META_TRACKS + (count + i) * META_TRACK_STRIDE;
+            buffer[at..at + META_TRACK_STRIDE].copy_from_slice(&entry);
         }
+        buffer[META_TRACK_COUNT..META_TRACK_COUNT + 4]
+            .copy_from_slice(&(new_count as u32).to_le_bytes());
     }
-    if !mem::write_u32(meta + META_TRACK_COUNT, (count + n) as u32) {
-        log("[experiment] count write failed; stopping");
+    let leaked = Box::leak(buffer.into_boxed_slice());
+    let dst = leaked.as_mut_ptr() as usize;
+    if !mem::write_u64(station + STATION_META, dst as u64) {
+        log("[experiment] metadata pointer is not writable; skipped");
         return;
     }
     log(&format!(
-        "[experiment] appended {n} copies of entry[0] to {}: count {count} -> {}",
-        station_label(hash),
-        count + n,
+        "[experiment] {mode:?} meta 0x{meta:x} -> 0x{dst:x} count {count} -> {new_count} \
+         len=0x{new_len:x} (used 0x{:x}, table 0x{:x}) bucket_count={} chain_count={}",
+        tables.used,
+        tables.end - tables.used,
+        tables.bucket_count,
+        tables.chain_count,
     ));
     dump_station("experiment", station);
 }
@@ -342,13 +443,14 @@ fn dump_meta_tail(tag: &str, station: usize) {
     let count = u32_at(meta + META_TRACK_COUNT).unwrap_or(0);
     let count = if count <= 4096 { count } else { 0 };
     let used = META_TRACKS.saturating_add(count as usize * META_TRACK_STRIDE);
-    let append = meta.saturating_add(used);
+    let table = meta.saturating_add(used);
     log(&format!(
-        "[{tag}] meta_tail hash={} ptr=0x{meta:x} count={count} used=0x{used:x} writable={} append=0x{append:x} append_writable={}",
+        "[{tag}] meta_tail hash={} ptr=0x{meta:x} count={count} used=0x{used:x} writable={} table_at=0x{table:x} table_writable={}",
         station_label(station_hash(station)),
         mem::writable(meta),
-        mem::writable(append),
+        mem::writable(table),
     ));
+    log_meta_tables(tag, meta, count as usize);
     log(&format!("[{tag}] meta[0..0x200]={}", read_hex(meta, 0x200)));
 }
 
@@ -761,8 +863,11 @@ unsafe extern "C" fn before_station_init(regs: *mut Regs) {
         SKIPPED_STATIONS.fetch_add(1, Ordering::Relaxed);
         return;
     }
-    if CONFIG.get().is_some_and(|c| c.experiment_append_tracks) {
-        run_append_experiment(station, hash);
+    if CONFIG
+        .get()
+        .is_some_and(|c| c.experiment_meta != crate::MetaExperiment::Off)
+    {
+        run_meta_experiment(station, hash);
     }
     let mut seen = SEEN_STATIONS.lock().unwrap_or_else(|e| e.into_inner());
     let set = seen.get_or_insert_with(HashSet::new);

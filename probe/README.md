@@ -22,9 +22,9 @@ mods/extended-radios.ini
 
 Delete any older `extended-radios-probe.dll` first; a copy made while the game or loader has the
 old one open silently keeps the old build. The first log line starts with
-`Extended Radios probe 0.5.1 loaded` and lists the INI it read plus
-`experiment_append_tracks=off|ON`. **If that line shows an older version or `not found, using
-defaults`, the game did not load this build/INI.**
+`Extended Radios probe 0.6.0 loaded` and lists the INI it read plus `experiment_meta=Off|Copy|
+Append`. **If that line shows an older version or `not found, using defaults`, the game did not
+load this build/INI.**
 
 Start the title, load a save. **Stay in a vehicle with the radio on**, and tune to these in order:
 
@@ -53,7 +53,8 @@ normally.
 [station[00]] map[0000/00] node=0x... key=0x... data=0x... raw=...
 [player] tuned station=0x... hash=0x... (Name) meta=0x... program=0x... track=0x...
 [player] station[0..0x660]=...
-[player] meta_tail hash=... ptr=0x... count=19 used=0x124 writable=true append=0x... append_writable=true
+[player] meta_tail hash=... ptr=0x... count=19 used=0x124 writable=true table_at=0x... table_writable=true
+[player] meta_tables used=0x124 bucket_count=10 chain_at=0x178 chain_count=1 end=0x188 {0x000000b2,64,0x02}
 [player] meta[0..0x200]=...
 [player] programs count=3 array=0x...
 [player] program[00]=0x...
@@ -93,7 +94,7 @@ trace_update=on
 trace_update_all=off
 player_poll_ms=250
 heartbeat_seconds=5
-experiment_append_tracks=off
+experiment_meta=off
 trace_track_lookup=off
 trace_submixes=off
 redump_seconds=0
@@ -105,18 +106,35 @@ short experiment if you need NPC/placed-radio traffic. Turn `trace_track_lookup=
 run when mapping track records. Turn `trace_submixes=on` only for a short experiment (it runs on
 the audio thread).
 
-### Append experiment
+### Metadata experiment
 
-`experiment_append_tracks=on` is the first **write** test. During Flash FM's
-`audRadioStation::Init`, it appends four copies of Flash's first 12-byte track entry to the
-station's metadata record. Flash's config record is 392 bytes, 19 entries use the first 292, and
-the four copies use 48 of the remaining 100 bytes, so the write stays inside the record. The
-probe checks `VirtualQuery` writability first and skips with an `[experiment] ... skipped` line if
-the metadata is read-only.
+Flash FM's 392-byte metadata record is `header + 19 entries + lookup table`. The table starts at
+`0x40 + 12*count`; it is **not slack**. Probe 0.5.1 wrote entries there and crashed the title with
+`0x80000003` inside `AddTrack`. Do not use 0.5.1.
 
-If it works, `[experiment] appended 4 copies ... count 19 -> 23` is followed by four extra
-`[add]` records and `[init] tracks=23`. That proves the native station pool accepts appended
-entries; it is not an audible content test.
+`experiment_meta` replaces that experiment and never writes in place:
+
+```ini
+experiment_meta=off     ; read only (default)
+experiment_meta=copy    ; copy the record, repoint station+0x360, change nothing else
+experiment_meta=append  ; copy, insert four copies of entry[0] before the table, count 19 -> 23
+```
+
+The probe copies the record into a buffer it owns, copies the table to
+`0x40 + 12*new_count`, then writes the station's metadata pointer. `copy` first proves the
+pointer swap is safe; `append` then proves the count/table mechanics. Run `copy` for one short
+session before `append`.
+
+Expected on `append`:
+
+```
+[experiment] Append meta 0x... -> 0x... count 19 -> 23 len=0x1c0 (used 0x124, table 0x64) bucket_count=10 chain_count=1
+[experiment] station ptr=... tracks=23 ...
+```
+
+If the metadata does not match the expected layout (count 19, table ending at 0x188), the probe
+logs `... skipped` and writes nothing. Duplicate entries may still be de-duplicated by the
+wrapper key at runtime; this is a mechanics test, not an audible one.
 
 ## Send back
 
@@ -127,6 +145,7 @@ unloaded, or the title build changed. The `[tick]` heartbeat makes that obvious.
 ## Safety
 
 By default the probe only reads memory and installs entry hooks. It does not write title memory,
-does not patch files and does not replace audio. `experiment_append_tracks=on` is the only write
-path: it is bounded to Flash FM's 392-byte metadata record and checks writability first. Removing
-the DLL removes the probe.
+does not patch files and does not replace audio. `experiment_meta=copy|append` is the only write
+path: it allocates its own buffer, copies Flash FM's 392-byte record, and changes only the
+station's metadata pointer. The original record is left untouched, and removing the DLL removes
+the probe.

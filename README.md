@@ -8,9 +8,10 @@ same build the first-person mod and the other runtime mods target. Run under lar
 host that loads `mods\*.dll`). All addresses are RVAs from the preferred image base
 `0x140000000`.
 
-> **Status:** research + probe. The probe is read-only by default; an opt-in append experiment can
-> write four duplicate entries inside one station's metadata record. No game files are modified and
-> no audio is replaced yet. The probe DLL is `extended-radios-probe.dll` (source in `probe/`).
+> **Status:** research + probe. The probe is read-only by default; an opt-in experiment can swap in
+> a relocated copy of Flash FM's metadata record to test appending without touching the original.
+> No game files are modified and no audio is replaced yet. The probe DLL is
+> `extended-radios-probe.dll` (source in `probe/`).
 
 ## The short answer
 
@@ -61,7 +62,7 @@ dumping the real station/track structures and the audio-config lookups.
 
 ## What the probe does
 
-`extended-radios-probe.dll` is **read-only by default** (`experiment_append_tracks=off`). It:
+`extended-radios-probe.dll` is **read-only by default** (`experiment_meta=off`). It:
 
 1. finds the mapped title build,
 2. hooks `InitStations`, `audRadioStation::Init`, `audRadioStation::Update`, and optionally the
@@ -77,9 +78,11 @@ dumping the real station/track structures and the audio-config lookups.
    - the whole player station object, its program vector, the active program object and the
      current-track bytes on each tuning change,
    - the 32 `RadioDjSc/DSP/M/S` slot IDs,
-   - the metadata record’s writability and slack, and the live 20-byte slot records.
-   With `experiment_append_tracks=on` only, it also appends four duplicate 12-byte entries inside
-   Flash FM’s metadata record to prove that the native pool accepts appended entries.
+   - the metadata record’s exact layout (header, entries, inline lookup table) and the live 20-byte
+     slot records.
+   With `experiment_meta=copy|append` only, it copies Flash FM’s metadata into a buffer it owns,
+   preserves the lookup table at its new position and repoints the station, to test pool
+   relocation and appending without corrupting the original record.
 
 Install instructions, the log format and the experiment are in
 [`probe/README.md`](probe/README.md).

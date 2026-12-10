@@ -74,6 +74,16 @@ pub fn write_i32(address: usize, value: i32) -> bool {
     write_u32(address, value as u32)
 }
 
+/// Writes one `u64` if the page is writable.
+pub fn write_u64(address: usize, value: u64) -> bool {
+    if !writable(address) {
+        return false;
+    }
+    // SAFETY: the page was just seen committed and writable.
+    unsafe { std::ptr::write_unaligned(address as *mut u64, value) };
+    true
+}
+
 /// Copies a small block if both ends are on committed, writable pages. Used for the camera's
 /// packed position row and view rows.
 pub fn write_bytes(address: usize, bytes: &[u8]) -> bool {

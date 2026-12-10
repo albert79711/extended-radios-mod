@@ -19,12 +19,18 @@ Each milestone should end with something runnable and a log, not only a theory.
 - [x] Identify the live 20-byte slot record (`flags`, `slot hash`, config offset, extra) and match
       its `slot hash` to the indexed audio-config record.
 - [x] Read station metadata record sizes from the config index (Flash 392, Vault 92, Wipe 1260)
-      and derive the safe append slack.
-- [ ] Run the opt-in append experiment on Flash FM and confirm `tracks 19 -> 23` plus four extra
-      `[add]` records.
-  - The first attempt ran **0.4.0**, not v5: the log header said `probe 0.4.0 loaded`, so the
-    mods folder still had the previous DLL. 0.5.1 now logs its version, the INI path it read and
-    the experiment state, so this cannot be misdiagnosed again.
+      and discover the tail is a live lookup table, not free space.
+- [x] Map the metadata record exactly: header + entries + an inline lookup table whose position is
+      `0x40 + 12*count`. Verified against every family-86 station record (`chain_end` equals the
+      record's `byte_length`), so there is **no slack** after the track entries.
+- [ ] Run the safe relocation test (`experiment_meta=copy`) and confirm a normal session with
+      `tracks=19` after `station+0x360` points at the copied record.
+- [ ] Run `experiment_meta=append` and confirm `tracks 19 -> 23`, four extra `[add]` calls and no
+      crash. Duplicate entries are expected to be de-duplicated by the wrapper key; this test
+      proves the pool/count/table mechanics, not new audio.
+  - Probe 0.5.1's in-place append crashed the title (`0x80000003`, terminate path reached from
+    `AddTrack`): it overwrote the table's bucket count. 0.5.0 also never ran — the mods folder had
+    the previous DLL. 0.5.1+ logs the version, INI path and experiment mode at startup.
 - [ ] Join `extended-radios.log` with the recovered radio catalog to label hashes.
 - [ ] Confirm the 12-byte entry semantics (hash + role/flags/weight) and which entries are music
       vs speech.

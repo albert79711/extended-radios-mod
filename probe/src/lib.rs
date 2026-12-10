@@ -27,7 +27,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.5.1";
+const VERSION: &str = "0.6.0";
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -35,6 +35,13 @@ static LOG_LOCK: Mutex<()> = Mutex::new(());
 static LOG_LINES: AtomicU32 = AtomicU32::new(0);
 /// 0 = not checked, 1 = INI read, 2 = no INI beside the DLL (defaults in use).
 static INI_STATE: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MetaExperiment {
+    Off,
+    Copy,
+    Append,
+}
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -46,7 +53,7 @@ pub struct Config {
     pub trace_submixes: bool,
     pub player_poll_ms: u64,
     pub heartbeat_seconds: u64,
-    pub experiment_append_tracks: bool,
+    pub experiment_meta: MetaExperiment,
     pub redump_seconds: u64,
     pub max_lines: u32,
 }
@@ -62,7 +69,7 @@ impl Default for Config {
             trace_submixes: false,
             player_poll_ms: 250,
             heartbeat_seconds: 5,
-            experiment_append_tracks: false,
+            experiment_meta: MetaExperiment::Off,
             redump_seconds: 0,
             max_lines: 200_000,
         }
@@ -135,8 +142,15 @@ fn load_config() -> Config {
             "trace_submixes" if off => c.trace_submixes = false,
             "player_poll_ms" => c.player_poll_ms = v.parse().unwrap_or(c.player_poll_ms),
             "heartbeat_seconds" => c.heartbeat_seconds = v.parse().unwrap_or(c.heartbeat_seconds),
-            "experiment_append_tracks" if on => c.experiment_append_tracks = true,
-            "experiment_append_tracks" if off => c.experiment_append_tracks = false,
+            "experiment_meta" => {
+                c.experiment_meta = if v.eq_ignore_ascii_case("copy") {
+                    MetaExperiment::Copy
+                } else if v.eq_ignore_ascii_case("append") {
+                    MetaExperiment::Append
+                } else {
+                    MetaExperiment::Off
+                };
+            }
             "redump_seconds" => c.redump_seconds = v.parse().unwrap_or(0),
             "max_lines" => c.max_lines = v.parse().unwrap_or(c.max_lines),
             _ => {}
@@ -185,7 +199,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             .open(&file);
     }
     log(&format!(
-        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) experiment_append_tracks={}; config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} poll={}ms heartbeat={}s redump={}s",
+        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} poll={}ms heartbeat={}s redump={}s",
         unsafe { GetCurrentProcessId() },
         SELF_PATH
             .get()
@@ -196,7 +210,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             2 => "not found, using defaults",
             _ => "not checked",
         },
-        if config.experiment_append_tracks { "ON" } else { "off" },
+        config.experiment_meta,
         config.dump_on_start,
         config.trace_add_track,
         config.trace_update,
@@ -207,8 +221,12 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         config.heartbeat_seconds,
         config.redump_seconds,
     ));
-    if config.experiment_append_tracks {
-        log("[experiment] armed: will append 4 copies of Flash FM entry[0] during its init");
+    if config.experiment_meta != MetaExperiment::Off {
+        log(&format!(
+            "[experiment] armed: {:?} Flash FM's metadata during its init \
+             (the lookup table is preserved; nothing is written in place)",
+            config.experiment_meta
+        ));
     }
 
     // The runtime maps the title some time after the DLL loads.

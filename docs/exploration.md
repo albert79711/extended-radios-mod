@@ -103,23 +103,51 @@ label an AWC once we can create or extract one. The slot hash identifies the wav
 header identifies the song.
 
 Station metadata records are kind 16 in the same config resource and carry a `byte_length`, which
-is the runtime record size. That is the capacity we need for appending:
+is the runtime record size. The record is **exactly** header + entries + a serialized lookup
+table, and the table begins at `0x40 + 12*N`. There is no slack:
 
-| Station | Tracks | Used (0x40 + 12*N) | Record size | Slack |
-|---|---:|---:|---:|---:|
-| Flash FM (`0x89290e4e`) | 19 | 292 (0x124) | 392 | 100 bytes (8 entries) |
-| The Vault (`0x914c61b6`) | 1 | 76 (0x04c) | 92 | 16 bytes (1 entry) |
-| The Wipe (`0xcbca9aa8`) | 88 | 1120 (0x460) | 1260 | 140 bytes (11 entries) |
+```
++0x00  header (flags, hash, wheel, float -1.0, extra, ...)
++0x18  u32[] (six used, count at +0x38)
++0x3C  u32     track count N
++0x40  12*N    track entries (hash, +4, +8)
+0x40+12*N      u32 bucket count
+  +4           8 bytes per bucket
+  +4+8*B       u32 chain count
+  +8+8*B       12 bytes per chain entry
+end            record length; the title derives it as `chain_end - meta`
+```
 
-This makes a bounded append experiment possible: copy an existing 12-byte entry into the slack
-before `audRadioStation::Init` and bump `meta+0x3C`. If the game accepts it, the native pool
-append path is proven and only custom audio/AWC registration remains.
+`0xF3D620(meta, view)` builds pointers from exactly this layout, and `AddTrack` reads the bucket
+count at `0x40 + 12*count`. Every station record in the family-86 config decodes with
+`chain_end == byte_length`, which is an independent check of the layout:
+
+| Station | Tracks | Used | Record size | Buckets | Chain entries |
+|---|---:|---:|---:|---:|---:|
+| Flash FM (`0x89290e4e`) | 19 | 0x124 | 392 | 10 | 1 |
+| The Vault (`0x914c61b6`) | 1 | 0x04C | 92 | 1 | 0 |
+| The Wipe (`0xcbca9aa8`) | 88 | 0x460 | 1260 | 0 | 11 |
+| AfroBank FM (`0xf3992334`) | 6 | 0x088 | 204 | 6 | 1 |
+
+### The 0.5.1 crash
+
+Probe 0.5.1 assumed the tail was slack, wrote four duplicate entries at `0x124` and set the count
+to 23. That overwrote the bucket count with `0x002027ff`, so `AddTrack` dereferenced
+`0x128 + 0x2027ff*8`. The title hit its invalid-parameter/terminate path (`0x80000003` at
+`0x22106E0`, reached from `AddTrack` `0x14D88E0` via `0x133AC30` → `0x133AD10`) during Flash
+FM's `Init`. The write must never touch the table in place.
+
+A safe test therefore does not write into the record at all: copy the 392 bytes into a buffer we
+own, insert the new entries **between the entries and the table**, copy the table to
+`0x40 + 12*new_count`, and repoint `station+0x360`. That is what probe 0.6.0's
+`experiment_meta=copy|append` does.
 
 ### What this means for adding songs
 
-Appending a track means appending a 12-byte entry to `meta+0x40`, bumping `meta+0x3C`, and making
-the hash resolvable to a valid audio-config track record. The station object and metadata are
-writable memory, so the list itself is not the blocker. The blocker is the record behind the hash:
+Appending a track means inserting a 12-byte entry and rebuilding the record around it (the table
+location depends on the count), and making the entry's hash resolvable to a valid audio-config
+track record. The list itself is tractable now that the layout is known. The blocker is the record
+behind the hash:
 
 ```
 track hash

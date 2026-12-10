@@ -105,12 +105,17 @@ Install instructions, the log format and the experiment are in
 ```
 README.md                 this overview
 docs/exploration.md       static analysis: RVAs, structures, code paths
+docs/modding-reference.md RVAs, layouts, hash namespaces, append/replace/remove
+docs/radio-catalog.md     per-station songs, hashes, pool entries, observed plays
 docs/host-voice.md        host/DJ vs music evidence and the premixed exceptions
 docs/roadmap.md           concrete next milestones
+catalog/radio_stations.json  machine-readable station/song catalog
+catalog/station_songs.csv    flat station,title,artist,hashes table for playlist tools
 probe/                    read-only probe DLL (Rust, larp mods folder)
 tools/pe_tools.py         PE/RVA/xref/disasm helper
 tools/verify_rvas.py      checks every RVA/entry signature against the EXE
 tools/join_log.py         joins probe hashes with gta6-explorer's radio catalog
+tools/build_catalog.py    regenerates catalog/ and docs/radio-catalog.md
 extended-radios-probe.dll prebuilt probe
 ```
 

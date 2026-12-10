@@ -388,6 +388,12 @@ folder did not match and nothing was redirected. It is a useful control: the `0x
 (`adat=326`) and the guards left the stock file alone. The preset pattern is now
 `Core.RadioStation.flash_fm` without the trailing backslash, covering both folders.
 
+The next run did redirect (`people_watching`) and the parser found the buffer, but only the marker
+stream id changed. The audio channel id lives in the `0x48` descriptor, which is a data chunk
+**after** the header: for these files `header_size` is `0x48` and the descriptor is at `0x60`. The
+writer compared the descriptor offset against `header_size` and skipped it. Probe 0.10.7 bounds it
+by the file size instead, so both the stream id and `channel0` are rewritten.
+
 The station folder is the station key without `radio_` (`flash_fm`, `dirty_south_classics`, …).
 While one station plays, the game preloads AWCs for others, and the cached slot printed with a
 request can be one song behind; the path leaf is the reliable identifier.

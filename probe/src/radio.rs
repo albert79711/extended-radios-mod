@@ -1478,13 +1478,19 @@ fn patch_awc_ids(buffer: usize, limit: usize, id: u32) -> Option<Vec<String>> {
         };
         let kind = (word >> 56) & 0xff;
         let relative = (word & 0x0fff_ffff) as usize;
-        if kind != 0x48 || relative + 16 > header_size {
+        // The `0x48` descriptor is a data chunk *after* the header: for the
+        // stock songs `header_size` is 0x48 and the descriptor is at 0x60.
+        // Bounding it by the header size silently skipped the audio channel.
+        if kind != 0x48 || relative < header_size || relative > 0x0800_0000 {
+            continue;
+        }
+        if limit > 0 && relative + 12 > limit {
             continue;
         }
         let count = mem::u32(buffer + relative + 8).unwrap_or(1) as usize;
         for channel in 0..count.min(8) {
             let at = buffer + relative + 12 + channel * 16;
-            if at + 4 > buffer + header_size {
+            if limit > 0 && at + 4 > buffer + limit {
                 break;
             }
             let Some(old) = mem::u32(at) else {

@@ -64,6 +64,11 @@ pub const RVA_AWC_LOADED: usize = 0x0048_88A;
 /// This is the caller the live `[awc] bank=... caller=RVA 0xfc226` lines name.
 pub const RVA_AWC_STREAM_OPEN_CALL: usize = 0x00FC_242;
 pub const RVA_DEVICE_OPEN: usize = 0x02A8_9670;
+/// Generic resource-header parser. For an `ADAT` file the caller passes a
+/// pointer to a slot whose first qword is the loaded buffer (`mov rdi,[rcx]`).
+/// This runs before the stream/channel table is walked, so it is the last point
+/// where the id inside the file can be changed. Radio bank loader: `0x10FF10`.
+pub const RVA_ADAT_PARSE: usize = 0x0011_07C0;
 
 type GetPlayerStationFn = unsafe extern "C" fn(usize) -> usize;
 type GetTimeFn = unsafe extern "C" fn(u32) -> f32;
@@ -94,6 +99,8 @@ const ENTRY_BUILD_AWC_NAME: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53];
 // `mov rcx,[rax]; mov rdx,[rax+8]` at 0x4888A, right after the AWC load's
 // finder call and its null check.
 const ENTRY_AWC_LOADED: &[u8] = &[0x48, 0x8B, 0x08, 0x48, 0x8B, 0x50, 0x08];
+// 0x1107C0: push r14; push rsi; push rdi; push rbp; push rbx; sub rsp,0x20.
+const ENTRY_ADAT_PARSE: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x20];
 
 // `audRadioStation` offsets (verified against bbc-mods and this build's init/update code).
 const STATION_META: usize = 0x360;
@@ -159,6 +166,8 @@ static HOOK_AWC_LOADED: AtomicU64 = AtomicU64::new(0);
 static HOOK_AWC_STREAM: AtomicU64 = AtomicU64::new(0);
 static SEEN_AWC_RECORDS: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
 static SEEN_AWC_STREAMS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static HOOK_ADAT_PARSE: AtomicU64 = AtomicU64::new(0);
+static SEEN_ADAT_PARSE: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
 
 /// Flash FM's config record is 392 bytes (0x188). The first 0x124 bytes are the
 /// header and the 19 entries; the remaining 0x64 bytes are **not slack**: they
@@ -962,13 +971,15 @@ pub fn heartbeat(base: usize) -> String {
     let duration = track_duration(base, hash);
     let remaining = time_remaining(base, hash);
     format!(
-        "[tick] init={} station_init={} update={} add={} awc={} find={} skipped={} player=0x{station:x} station={hash_label} program=0x{program:x} track=0x{track:x} pos={played:.1}s dur={duration:.1}s remain={remaining:.1}s slot8=0x{slot8:08x}",
+        "[tick] init={} station_init={} update={} add={} awc={} find={} adat={} stream={} skipped={} player=0x{station:x} station={hash_label} program=0x{program:x} track=0x{track:x} pos={played:.1}s dur={duration:.1}s remain={remaining:.1}s slot8=0x{slot8:08x}",
         HOOK_INIT_STATIONS.load(Ordering::Relaxed),
         HOOK_STATION_INIT.load(Ordering::Relaxed),
         HOOK_STATION_UPDATE.load(Ordering::Relaxed),
         HOOK_ADD_TRACK.load(Ordering::Relaxed),
         HOOK_BUILD_AWC.load(Ordering::Relaxed),
         HOOK_FIND_FILE.load(Ordering::Relaxed),
+        HOOK_ADAT_PARSE.load(Ordering::Relaxed),
+        HOOK_AWC_STREAM.load(Ordering::Relaxed),
         SKIPPED_STATIONS.load(Ordering::Relaxed),
     )
 }
@@ -1491,6 +1502,113 @@ fn patch_awc_ids(buffer: usize, limit: usize, id: u32) -> Option<Vec<String>> {
 /// there (a fallback device object); omitting it leaves garbage on the stack
 /// and the function dereferences it (`mov rax,[rbx]` with rbx=1) - a real
 /// crash at world load when the first radio stream opens.
+/// Stream ids currently declared by an `ADAT` buffer (top-level fields only).
+fn awc_stream_ids(buffer: usize) -> Vec<u32> {
+    let mut ids = Vec::new();
+    let mut head = [0u8; 16];
+    if !mem::bytes(buffer, &mut head) || &head[..4] != b"ADAT" {
+        return ids;
+    }
+    let flags = u32::from_le_bytes(head[4..8].try_into().unwrap_or([0; 4]));
+    let streams = u32::from_le_bytes(head[8..12].try_into().unwrap_or([0; 4])) as usize;
+    let header_size = u32::from_le_bytes(head[12..16].try_into().unwrap_or([0; 4])) as usize;
+    if streams == 0 || streams > 64 || !(20..=0x4000).contains(&header_size) {
+        return ids;
+    }
+    let mut position = 16usize;
+    if flags & 0x0040_0000 != 0 {
+        position += 4;
+    }
+    if flags & 0x0001_0000 != 0 {
+        position += streams * 2;
+    }
+    if flags & 0x0020_0000 != 0 {
+        position += (streams + 1) * 4;
+    }
+    for index in 0..streams {
+        if let Some(packed) = mem::u32(buffer + position + index * 4) {
+            ids.push(packed & 0x1fff_ffff);
+        }
+    }
+    ids
+}
+
+/// Runs at the resource-header parser before it walks the `ADAT` stream table.
+/// This is where a redirected donor file can be given the requested song's
+/// channel id, before the engine resolves the channel.
+unsafe extern "C" fn before_adat_parse(regs: *mut Regs) {
+    HOOK_ADAT_PARSE.fetch_add(1, Ordering::Relaxed);
+    let Some(c) = CONFIG.get() else {
+        return;
+    };
+    if !c.patch_awc_id {
+        return;
+    }
+    let r = unsafe { &*regs };
+    let Some(buffer) = mem::u64(r.rcx as usize) else {
+        return;
+    };
+    let buffer = buffer as usize;
+    if buffer < 0x10000 || !is_adat(buffer) {
+        return;
+    }
+    let name = LAST_AWC_REQUEST
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let Some(name) = name else {
+        return;
+    };
+    let lower = name.to_ascii_lowercase();
+    if !lower.contains("radiostation") {
+        return;
+    }
+    // Only names the redirect actually rewrote may be patched to a new id.
+    if c.redirect_awc
+        && !c.redirect_awc_from.is_empty()
+        && !lower.contains(&c.redirect_awc_from.to_ascii_lowercase())
+    {
+        return;
+    }
+
+    // Only rewrite the donated file: it must still carry the redirect target's
+    // id. This keeps unrelated ADAT files out of the patch.
+    if c.redirect_awc && !c.redirect_awc_to.is_empty() {
+        let donor = song_id(&c.redirect_awc_to);
+        if !awc_stream_ids(buffer).contains(&donor) {
+            return;
+        }
+    }
+
+    let first = {
+        let mut seen = SEEN_ADAT_PARSE.lock().unwrap_or_else(|e| e.into_inner());
+        let set = seen.get_or_insert_with(HashSet::new);
+        set.len() < 4096 && set.insert(buffer)
+    };
+    if first {
+        log(&format!(
+            "[awc] parse buffer=0x{buffer:x} ids={:?} head={}",
+            awc_stream_ids(buffer),
+            read_hex(buffer, 0x30)
+        ));
+    }
+    let id = song_id(&name);
+    match patch_awc_ids(buffer, 0, id) {
+        Some(changes) if changes.is_empty() => {}
+        Some(changes) => log(&format!(
+            "[awc] id patch \"{name}\" -> 0x{id:08x}: {}",
+            changes.join(", ")
+        )),
+        None => {
+            if first {
+                log(&format!(
+                    "[awc] id patch \"{name}\" -> 0x{id:08x}: header not parsable"
+                ));
+            }
+        }
+    }
+}
+
 type DeviceOpenFn = unsafe extern "C" fn(usize, usize, usize, usize, usize) -> usize;
 
 /// Wraps the streaming bank reader's device open (`call 0x142A89670`). The
@@ -1791,6 +1909,12 @@ pub fn install(base: usize) -> Result<String, String> {
             ENTRY_AWC_LOADED,
             after_awc_loaded,
             "AWC load boundary",
+        );
+        place(
+            RVA_ADAT_PARSE,
+            ENTRY_ADAT_PARSE,
+            before_adat_parse,
+            "ADAT header parser",
         );
     }
     if CONFIG.get().is_some_and(|c| c.trace_awc_paths) {

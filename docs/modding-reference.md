@@ -284,30 +284,42 @@ The loaded Fame file advertises `0x137a3105`, so the title's request for Persuas
 `0x3f73ac36` found no channel. The AWC's display name comes from the pool entry, not the file, which
 is why the UI still said "Persuasive".
 
-Probe 0.10.3 tests the fix in memory. The AWC loader does:
+The live log names `caller=RVA 0xfc226` for every radio song. That is the streaming bank reader at
+`0xfc1b0`: it builds the path, opens it through the device manager at `0x142A89670`, and the open
+returns **two scalars**, not a pointer:
 
 ```
-0x4884F  build <dir><bank>.awc
-0x48880  call device finder 0x48C90      -> rax = {object, size}
-0x4888A  rcx=[rax]; rdx=[rax+8]          <- hook here, AWC not parsed yet
-0x48894  wave-pack vtable [object+0x98]
+audio:/sfx/Core.RadioStation.flash_fm\fame_is_a_gun.awc
 ```
 
-`patch_awc_id=on` (already set by `preset=redirect`) finds the `ADAT` buffer behind that record and
-rewrites the stream ids and the `0x48` descriptor's channel id to the **requested** song's id before
-the parse. No file is written. If Flash then plays Fame is a Gun while showing another song's name,
-serving a DLL-owned AWC only needs to emit that id (plus the donor's size/duration, still untested).
+| Song | out slot | catalog `awcSize` |
+|---|---|---|
+| Fame is a Gun | `0x2f7a90` | `0x2f7a90` (= 3,111,568) |
+| Hammerhead | `0x5bc7d0` | `0x5bc7d0` (= 6,014,928) |
 
-The live log also names `caller=RVA 0xfc226` for every radio song. That is a second, higher-level
-path: the streaming bank reader at `0xfc1b0` builds the same path, opens it through the device
-manager at `0x142a89670`, and maps the file. Probe 0.10.3 wraps that call too (`0xfc242`), lets the
-real open fill the data-out in `r8`, and patches the mapping if it starts with `ADAT`. Whichever
-path the title takes, the log now shows where the bytes are:
+`{status, size}` is enough to compute a byte range; the actual `ADAT` container is parsed by the
+bank loader (`0x10FF10` → `0x43B0660`) through the resource-header parser at `0x1107C0`. That
+parser receives a slot whose first qword is the loaded buffer (`mov rdi,[rcx]`) and walks the stream
+table after it, so it is the last point where the id can be changed:
 
 ```
-[awc] stream "Core.RadioStation.flash_fm\persuasive.awc" data=0x... mag=ADAT
-[awc] loaded record=0x... object=0x... size=0x... data=0x...
+0x10FF10  build <dir><bank>.awc; open at 0x110276 -> {status, size}
+0x43B0660 rdi=[rcx+8]; rbp=rdi+0x30; rcx=rbp; call 0x1107C0
+0x1107C0  rdi=[rcx] is the ADAT buffer       <- hook here, before the stream table
 ```
+
+Probe 0.10.5 (`patch_awc_id=on`, set by `preset=redirect`) patches that buffer: it rewrites the
+stream ids and the `0x48` descriptor's channel id to the **requested** song's id, but only if the
+file still carries the redirect target's id and the request is a Flash name. No file is written.
+The log shows:
+
+```
+[awc] parse buffer=0x... ids=[0, 326775045] head=41 44 41 54 ...
+[awc] id patch "Core.RadioStation.flash_fm\persuasive" -> 0x1f73ac36: stream1 0x137a3105->0x1f73ac36, channel0 0x137a3105->0x1f73ac36
+```
+
+If Flash then plays Fame is a Gun while showing another song's name, serving a DLL-owned AWC only
+needs to emit that id (plus the donor's size/duration, still untested).
 
 ```ini
 preset=redirect          ; name swap + id patch + path trace

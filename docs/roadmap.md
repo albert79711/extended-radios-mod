@@ -96,8 +96,10 @@ Two candidates, decide with evidence:
 - [x] Run the in-memory id patch (`patch_awc_id=on`, set by `preset=redirect`): the 0.10.3 hook
       crashed at world load because the re-issued device open (`0x142A89670`) needs its 5th
       stack-passed argument. Fixed in 0.10.4 (pass it as 0).
-- [ ] Confirm the id patch: if the donor audio now plays under the scheduled name, the serving
-      contract is name + matching id.
+- [x] 0.10.4 ran without the crash but stayed silent: the device open returns `{status, size}`,
+      not a mapped buffer. The container buffer reaches the resource parser `0x1107C0`.
+- [ ] Confirm the id patch at `0x1107C0`: if the donor audio now plays under the scheduled name,
+      the serving contract is name + matching id.
 - [ ] Hook the load boundary and serve a DLL-owned AWC for a donor/custom bank name.
 - [ ] **Archive path**: keep as a fallback only; larp/another host overlay and RPF9 writing are not
       needed if the load boundary works.

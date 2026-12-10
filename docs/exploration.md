@@ -374,6 +374,14 @@ argument** at `[rsp+0x180]` (the caller's `[rsp+0x20]`, where `0xfc236` writes `
 callee used stack garbage as the fallback device. Probe 0.10.4 passes the 5th argument as `0` and
 keeps the original `r9` device flag.
 
+0.10.4 then ran cleanly but was still silent. The open's two out slots are `{status, size}`, not a
+buffer: the logged "data" values are exactly the `awcSize` of each song (Fame `0x2f7a90`,
+Hammerhead `0x5bc7d0`, Another Life `0x6ecb20`). The buffer is only handed to the resource parser
+at `0x1107C0` (`rdi=[rcx]`), reached from the bank loader `0x10FF10` → `0x43B0660`. Probe 0.10.5
+hooks that parser and rewrites the ids there, guarded by the redirect target's id and the Flash
+name prefix so unrelated ADAT files are untouched. The `[tick]` line now also counts `adat=` and
+`stream=` so the next log proves which path the song takes.
+
 The station folder is the station key without `radio_` (`flash_fm`, `dirty_south_classics`, …).
 While one station plays, the game preloads AWCs for others, and the cached slot printed with a
 request can be one song behind; the path leaf is the reliable identifier.

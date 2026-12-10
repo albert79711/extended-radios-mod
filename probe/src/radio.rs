@@ -40,6 +40,10 @@ pub const RVA_ADD_TRACK_SLOT_CALL: usize = 0x014D_8929;
 /// The per-sound stream builder; `rcx` is a 0xB0-byte object whose `+4` is the
 /// name id the AWC path is built from.
 pub const RVA_STREAM_SOUND: usize = 0x00FC_1B0;
+/// Runtime stream-definition table: `{base, ...}` at +0x9AB80F8 and a u16 count
+/// at +0x9AB8100 (see `0x144F99660`). Entries are 0xB0 bytes.
+pub const RVA_STREAM_TABLE: usize = 0x09AB_80F8;
+pub const RVA_STREAM_COUNT: usize = 0x09AB_8100;
 
 static LOOKUP_TYPED_ORIG: AtomicUsize = AtomicUsize::new(0);
 
@@ -1984,8 +1988,16 @@ unsafe extern "C" fn before_stream_sound(regs: *mut Regs) {
     let set = seen.get_or_insert_with(HashSet::new);
     if set.len() < 4096 && set.insert(id) {
         drop(seen);
+        let base = crate::base();
+        let table = u64_at(base + RVA_STREAM_TABLE).unwrap_or(0) as usize;
+        let count = u16_at(base + RVA_STREAM_COUNT).unwrap_or(0) as usize;
+        let index = if table > 0x10000 && obj >= table {
+            (obj - table) / 0xB0
+        } else {
+            usize::MAX
+        };
         log(&format!(
-            "[sound] id=0x{id:08x} f90=0x{f90:08x} f94=0x{f94:08x} f98=0x{f98:08x} caller=0x{:x}",
+            "[sound] id=0x{id:08x} f90=0x{f90:08x} f94=0x{f94:08x} f98=0x{f98:08x} table=0x{table:x} count={count} idx={index} caller=0x{:x}",
             r.ret.wrapping_sub(crate::base() as u64)
         ));
         log(&format!("[sound] obj[0..0xB0]={}", read_hex(obj, 0xB0)));

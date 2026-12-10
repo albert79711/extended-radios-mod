@@ -58,11 +58,12 @@ normally.
 | `hostprobe` | no write; tries several path forms for the probe DLL through the title's device layer and logs which one opens |
 | `serve` | redirect Flash FM to Fame is a Gun, then open the AWC from `serve_awc_path` (a loose host file) instead of the mounted RPF; the parser still rewrites the id per requested song |
 | `map` | no write; dumps station metadata and traces entry hash → config key → kind-1C slot → streamer name id → bank name for the synthetic-record design |
-| `custom` | production path: appends 30 distinct foreign music entries (Emotion 98.3, Vice City FM, VCRR) to Flash FM, then serves `extended-radios\flash_fm\*.awc` round-robin when Flash schedules one; station-gated and stock Flash paths excluded, so the donor stations and Flash's own songs are untouched |
+| `custom` | production path: appends 30 distinct foreign music entries (Emotion 98.3, Vice City FM, VCRR) to Flash FM, then serves `extended-radios\flash_fm\<leaf>.awc` when Flash schedules that donor leaf; each file is full-length for the donor slot. Station-gated and stock Flash paths excluded, so the donor stations and Flash's own songs are untouched |
 
 The shipped INI uses `preset=custom`: copy `probe/dist/` into `mods`, tune to Flash FM, and the log
-should show `playlist: ... files=N`, `[experiment] Append ... count 19 -> 27`, and
-`[playlist] ... -> "...\01_test_30s.awc"`. Emotion 98.3 still plays its own donor song normally.
+should show `playlist: ... files=30 donors=30`, `[experiment] Append ... count 19 -> 49`, and
+`[playlist] station=0x89290e4e "core.radiostation.<folder>\<leaf>" -> "...\<leaf>.awc"`. Emotion
+98.3 still plays its own donor song normally.
 
 ## What it writes
 

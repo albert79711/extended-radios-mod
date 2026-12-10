@@ -10,8 +10,9 @@ host that loads `mods\*.dll`). All addresses are RVAs from the preferred image b
 
 > **Status:** engine work proven, mod in progress. The probe DLL shows that the title plays an
 > AWC written from a loose file in `mods\` — including a fully synthetic, self-authored one — under
-> any scheduled song's name, with no RPF changes. The remaining work is the user-facing mod:
-> decode MP3/WAV/OGG/FLAC, encode Opus, append pool entries, and cache. The probe DLL and its
+> any scheduled song's name, with no RPF changes. The chosen shipping form is runtime injection
+> plus an offline audio generator; donor carriers are an interim bridge until cloned records give
+> each song its own identity. See [`docs/roadmap.md`](docs/roadmap.md). The probe DLL and its
 > copy-to-`mods` bundle are in `probe/dist/` (source in `probe/`).
 
 ## The short answer
@@ -51,18 +52,17 @@ music. The exceptions are the deliberately **premixed** stations (The Vault, Wor
 Radio On-U, and the public DJ/show collections), where the broadcast is one continuous stream and
 the host is baked in. See [`docs/host-voice.md`](docs/host-voice.md).
 
-## Three implementation routes
+## Implementation routes
 
 | Route | What it means | Native? | Status |
 |---|---|---|---|
-| **A. Data-side** | Add AWC audio + audio-config track records + append entries to the station metadata in `audio.rpf` | Yes, fully native | Needs an RPF9 writer/overlay and the config record grammar. Public RPF9 tools are mostly read-only; some support replacements. |
-| **B. Runtime track injection** | Append track entries at `InitStations`/`audRadioStation::Init`, clone the slot/bank records and load a custom AWC through the title's audio system | Yes, functionally native | Hook points and the AWC load path are known (slot → bank → `%s%s.awc` → device finder); AWC writer and record cloning are the remaining work. |
-| **C. Hybrid native station / external music** | Keep the native station, UI and host submix; mute only `Radio_M_*` and play custom local audio through WASAPI, with the existing radio-wheel hooks for title/artist/progress | No, but preserves host voice on non-premixed stations | Proven pattern (bbc-mods custom radio); fastest path to a working prototype. |
+| **A. Data-side** | Add AWC audio + audio-config track records + append entries to the station metadata in `audio.rpf` | Yes, fully native | **Archived.** Needs an RPF9 writer/overlay and unproven mount/override rules; loose serving already works. |
+| **B. Runtime track injection** | Append track entries at `InitStations`/`audRadioStation::Init`, clone/repoint the slot/bank records, and serve a custom AWC through the title's audio system | Yes, functionally native | **Chosen.** Pool append, foreign playback and loose serving are proven; record cloning and own identity are the remaining work. |
+| **C. Hybrid native station / external music** | Keep the native station, UI and host submix; mute only `Radio_M_*` and play custom local audio through WASAPI, with the existing radio-wheel hooks for title/artist/progress | No, but preserves host voice on non-premixed stations | Fallback only if B is blocked. |
 
-Route C is a useful fallback and a way to prove the host-voice split. The end goal you stated
-("supply the native song pools with more songs") points at **B** first, with **A** as the clean
-shipping form if an RPF9 write path is practical. The probe in this repo exists to settle B/A by
-dumping the real station/track structures and the audio-config lookups.
+The shipping form is **B + an offline generator**: the generator decodes user audio and writes AWC
+files plus a manifest; the DLL installs the entries and serves the loose files. No RPF is written.
+See [`docs/roadmap.md`](docs/roadmap.md) for the current plan and blockers.
 
 ## What the probe does
 

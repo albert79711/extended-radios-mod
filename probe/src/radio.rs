@@ -30,6 +30,10 @@ pub const RVA_ADD_TRACK: usize = 0x014D_88E0;
 pub const RVA_REGISTER_TRACK: usize = 0x0133_AC30;
 pub const RVA_SET_OUTPUT_VOLUMES: usize = 0x04EE_DE30;
 pub const RVA_LOOKUP_RECORD: usize = 0x04DD_3550;
+/// `(hash, &key)`: group/entry hash -> config record key.
+pub const RVA_LOOKUP_HASH: usize = 0x04DD_3330;
+/// `(id) -> const char *name`: the streamer's bank-name lookup.
+pub const RVA_NAME_BY_ID: usize = 0x0048_8D80;
 /// `audRadioStationManager::GetPlayerRadioStation`: rcx = manager, returns the
 /// station object the local player is tuned to (0 when on foot / radio off).
 /// 0x00127200 + mov 0x1c0(rax),rax after the manager lookup.
@@ -94,6 +98,8 @@ const ENTRY_SET_OUTPUT_VOLUMES: &[u8] = &[
     0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38,
 ];
 const ENTRY_LOOKUP_RECORD: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20];
+const ENTRY_LOOKUP_HASH: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x30];
+const ENTRY_NAME_BY_ID: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x20];
 // Both helpers start with the same prologue: push r15, r14, rsi, rdi, rbx.
 const ENTRY_BUILD_AWC_NAME: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53];
 // `mov rcx,[rax]; mov rdx,[rax+8]` at 0x4888A, right after the AWC load's
@@ -129,7 +135,7 @@ const RADIO_SLOTS_BASE: usize = 0xBEC8; // RadioDjSc, then DSP, M, S; 8 i16 each
 static LAST_TRACK: Mutex<Option<HashMap<usize, usize>>> = Mutex::new(None);
 static SEEN_STATIONS: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
 static SEEN_TRACK_ADDS: Mutex<Option<HashSet<(usize, usize)>>> = Mutex::new(None);
-static TRACK_HASHES: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
+static TRACK_HASHES: Mutex<Option<HashSet<(u32, u32)>>> = Mutex::new(None);
 static SUBMIX_LAST: Mutex<Option<HashMap<u32, u32>>> = Mutex::new(None);
 static LAST_MANAGER: AtomicUsize = AtomicUsize::new(0);
 
@@ -168,6 +174,10 @@ static SEEN_AWC_RECORDS: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
 static SEEN_AWC_STREAMS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static HOOK_ADAT_PARSE: AtomicU64 = AtomicU64::new(0);
 static SEEN_ADAT_PARSE: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
+/// `(hash, caller)` pairs already logged by the hash→key lookup.
+static SEEN_LOOKUP_HASHES: Mutex<Option<HashSet<(u32, u64)>>> = Mutex::new(None);
+/// `(id, caller)` pairs already logged by the name-by-id lookup.
+static SEEN_NAME_IDS: Mutex<Option<HashSet<(u32, u64)>>> = Mutex::new(None);
 
 /// Flash FM's config record is 392 bytes (0x188). The first 0x124 bytes are the
 /// header and the 19 entries; the remaining 0x64 bytes are **not slack**: they
@@ -1869,23 +1879,64 @@ unsafe extern "C" fn after_awc_loaded(regs: *mut Regs) {
 }
 
 unsafe extern "C" fn before_lookup_record(regs: *mut Regs) {
-    if !CONFIG.get().is_some_and(|c| c.trace_track_lookup) {
+    let Some(config) = CONFIG.get() else {
         return;
-    }
+    };
     let r = unsafe { &*regs };
     let kind = r.r8 as u32;
-    if kind != 0x1C {
+    // `trace_lookups` logs every type; `trace_track_lookup` only the group
+    // lookup (kind 0x1C) that `AddTrack` performs.
+    if !config.trace_lookups && !(config.trace_track_lookup && kind == 0x1C) {
         return;
     }
     let hash = r.rdx as u32;
+    let caller = r.ret.wrapping_sub(crate::base() as u64);
     let mut seen = TRACK_HASHES.lock().unwrap_or_else(|e| e.into_inner());
     let set = seen.get_or_insert_with(HashSet::new);
-    if set.len() < 8192 && set.insert(hash) {
+    if set.len() < 8192 && set.insert((hash, kind)) {
         drop(seen);
         log(&format!(
-            "[lookup] type=0x1c hash=0x{hash:08x} config=0x{:x}",
+            "[lookup] type=0x{kind:x} key=0x{hash:08x} config=0x{:x} caller=0x{caller:x}",
             r.rcx
         ));
+    }
+}
+
+/// `0x144DD3330(hash, &key)`: the hash -> config-key step used by `AddTrack`
+/// for the wrapper's group and by init for the pool entry hash.
+unsafe extern "C" fn before_lookup_hash(regs: *mut Regs) {
+    if !CONFIG.get().is_some_and(|c| c.trace_lookups) {
+        return;
+    }
+    let r = unsafe { &*regs };
+    let hash = r.rcx as u32;
+    let caller = r.ret.wrapping_sub(crate::base() as u64);
+    let mut seen = SEEN_LOOKUP_HASHES.lock().unwrap_or_else(|e| e.into_inner());
+    let set = seen.get_or_insert_with(HashSet::new);
+    if set.len() < 16384 && set.insert((hash, caller)) {
+        drop(seen);
+        log(&format!(
+            "[hash] hash=0x{hash:08x} out=0x{:x} caller=0x{caller:x}",
+            r.rdx
+        ));
+    }
+}
+
+/// `0x48D80(id) -> const char *`: maps the streamer's per-track id to the bank
+/// name the AWC builder receives. Logging the id next to the builder line
+/// resolves the name identity that a synthetic track must supply.
+unsafe extern "C" fn before_name_by_id(regs: *mut Regs) {
+    if !CONFIG.get().is_some_and(|c| c.trace_lookups) {
+        return;
+    }
+    let r = unsafe { &*regs };
+    let id = r.rcx as u32;
+    let caller = r.ret.wrapping_sub(crate::base() as u64);
+    let mut seen = SEEN_NAME_IDS.lock().unwrap_or_else(|e| e.into_inner());
+    let set = seen.get_or_insert_with(HashSet::new);
+    if set.len() < 16384 && set.insert((id, caller)) {
+        drop(seen);
+        log(&format!("[nameid] id=0x{id:08x} caller=0x{caller:x}"));
     }
 }
 
@@ -1994,6 +2045,20 @@ pub fn install(base: usize) -> Result<String, String> {
         before_lookup_record,
         "LookupRecord(type 0x1c)",
     );
+    if CONFIG.get().is_some_and(|c| c.trace_lookups) {
+        place(
+            RVA_LOOKUP_HASH,
+            ENTRY_LOOKUP_HASH,
+            before_lookup_hash,
+            "hash -> config key",
+        );
+        place(
+            RVA_NAME_BY_ID,
+            ENTRY_NAME_BY_ID,
+            before_name_by_id,
+            "name by id",
+        );
+    }
     // The AWC builder is low-volume (three call sites). The device finder is a
     // general, hot helper, so its hook is installed only when explicitly asked
     // for; both are skipped entirely when the trace/redirect is off.

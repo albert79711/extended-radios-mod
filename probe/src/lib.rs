@@ -27,7 +27,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.10.9";
+const VERSION: &str = "0.10.10";
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -48,6 +48,7 @@ pub enum Preset {
     Redirect,
     HostProbe,
     Serve,
+    Map,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +66,9 @@ pub struct Config {
     pub trace_update: bool,
     pub trace_update_all: bool,
     pub trace_track_lookup: bool,
+    /// Log every hash→key and name-by-id lookup with its caller. Diagnostic for
+    /// building synthetic pool entries (`preset=map`).
+    pub trace_lookups: bool,
     pub trace_submixes: bool,
     pub trace_audio_chain: bool,
     /// Log the wave/bank name passed to the AWC filename builder (0x48BA0).
@@ -111,6 +115,7 @@ impl Default for Config {
             trace_update: true,
             trace_update_all: false,
             trace_track_lookup: false,
+            trace_lookups: false,
             trace_submixes: false,
             trace_audio_chain: false,
             trace_awc: false,
@@ -249,6 +254,18 @@ fn apply_preset(c: &mut Config) {
             c.patch_awc_id = true;
             c.serve_awc = true;
         }
+        // No write. Dump the station metadata and trace the full lookup chain
+        // (entry hash -> config key -> kind-1C slot -> name id -> name string),
+        // so synthetic pool entries can be built offline from one run.
+        Preset::Map => {
+            c.dump_on_start = true;
+            c.trace_add_track = true;
+            c.trace_track_lookup = true;
+            c.trace_lookups = true;
+            c.trace_update = true;
+            c.trace_awc = true;
+            c.trace_awc_paths = false;
+        }
     }
 }
 
@@ -282,6 +299,7 @@ fn load_config() -> Config {
                 "redirect" => Preset::Redirect,
                 "hostprobe" => Preset::HostProbe,
                 "serve" => Preset::Serve,
+                "map" => Preset::Map,
                 _ => Preset::Off,
             };
             apply_preset(&mut c);
@@ -306,6 +324,8 @@ fn load_config() -> Config {
             "trace_update_all" if off => c.trace_update_all = false,
             "trace_track_lookup" if on => c.trace_track_lookup = true,
             "trace_track_lookup" if off => c.trace_track_lookup = false,
+            "trace_lookups" if on => c.trace_lookups = true,
+            "trace_lookups" if off => c.trace_lookups = false,
             "trace_submixes" if on => c.trace_submixes = true,
             "trace_submixes" if off => c.trace_submixes = false,
             "trace_audio_chain" if on => c.trace_audio_chain = true,
@@ -396,7 +416,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             .open(&file);
     }
     log(&format!(
-        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} audio_chain={} awc={} awc_paths={} awc_all={} patch_id={} host_probe={} serve={} poll={}ms heartbeat={}s redump={}s",
+        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} lookups={} submixes={} audio_chain={} awc={} awc_paths={} awc_all={} patch_id={} host_probe={} serve={} poll={}ms heartbeat={}s redump={}s",
         unsafe { GetCurrentProcessId() },
         SELF_PATH
             .get()
@@ -414,6 +434,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         config.trace_update,
         config.trace_update_all,
         config.trace_track_lookup,
+        config.trace_lookups,
         config.trace_submixes,
         config.trace_audio_chain,
         config.trace_awc,

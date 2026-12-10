@@ -51,6 +51,7 @@ normally.
 | `redirect` | proven load test: every Flash FM AWC request becomes Fame is a Gun and the loaded AWC's channel id is rewritten in memory to the requested song's id, so the donor audio plays under the scheduled name |
 | `hostprobe` | no write; tries several path forms for the probe DLL through the title's device layer and logs which one opens |
 | `serve` | redirect Flash FM to Fame is a Gun, then open the AWC from `serve_awc_path` (a loose host file) instead of the mounted RPF; the parser still rewrites the id per requested song |
+| `map` | no write; dumps station metadata and traces entry hash → config key → kind-1C slot → streamer name id → bank name for the synthetic-record design |
 
 The shipped INI uses `preset=serve`: put a stock-copy or custom AWC at
 `mods\extended-radios\test.awc`, tune to Flash FM, and the log should show `[serve] ... size=0x...`

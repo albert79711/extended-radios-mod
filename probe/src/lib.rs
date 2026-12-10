@@ -27,7 +27,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.7.0";
+const VERSION: &str = "0.8.0";
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -51,6 +51,7 @@ pub struct Config {
     pub trace_update_all: bool,
     pub trace_track_lookup: bool,
     pub trace_submixes: bool,
+    pub trace_audio_chain: bool,
     pub player_poll_ms: u64,
     pub heartbeat_seconds: u64,
     pub experiment_meta: MetaExperiment,
@@ -70,6 +71,7 @@ impl Default for Config {
             trace_update_all: false,
             trace_track_lookup: false,
             trace_submixes: false,
+            trace_audio_chain: false,
             player_poll_ms: 250,
             heartbeat_seconds: 5,
             experiment_meta: MetaExperiment::Off,
@@ -144,6 +146,8 @@ fn load_config() -> Config {
             "trace_track_lookup" if off => c.trace_track_lookup = false,
             "trace_submixes" if on => c.trace_submixes = true,
             "trace_submixes" if off => c.trace_submixes = false,
+            "trace_audio_chain" if on => c.trace_audio_chain = true,
+            "trace_audio_chain" if off => c.trace_audio_chain = false,
             "player_poll_ms" => c.player_poll_ms = v.parse().unwrap_or(c.player_poll_ms),
             "heartbeat_seconds" => c.heartbeat_seconds = v.parse().unwrap_or(c.heartbeat_seconds),
             "experiment_meta_entries" => {
@@ -212,7 +216,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             .open(&file);
     }
     log(&format!(
-        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} poll={}ms heartbeat={}s redump={}s",
+        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} audio_chain={} poll={}ms heartbeat={}s redump={}s",
         unsafe { GetCurrentProcessId() },
         SELF_PATH
             .get()
@@ -230,6 +234,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         config.trace_update_all,
         config.trace_track_lookup,
         config.trace_submixes,
+        config.trace_audio_chain,
         config.player_poll_ms,
         config.heartbeat_seconds,
         config.redump_seconds,

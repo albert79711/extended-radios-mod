@@ -34,8 +34,10 @@ Each milestone should end with something runnable and a log, not only a theory.
       `i_guess_thats_why_they_call_it_the_blues.awc` (277.84 s). A non-native track entered a
       native station's rotation with no game file modified.
 - [ ] Map the audio reference for a pool entry: entry hash → wrapper → kind-1C record → slot/AWC.
-      Dump the registry objects and the active program list for two known tracks (COLA vs the
-      Elton track) and diff them.
+      Probe 0.8 (`trace_audio_chain=on`) logs registry inserts in entry order, the 0x68-byte
+      registry objects, their 8-byte vectors and the program window around the current track.
+      The target is a name/hash or stream id the DLL can satisfy from
+      `mods/extended-radios/<station>/<song>.awc`, without repacking an RPF.
   - Probe 0.5.1's in-place append crashed the title (`0x80000003`, terminate path reached from
     `AddTrack`): it overwrote the table's bucket count. 0.5.0 also never ran — the mods folder had
     the previous DLL. 0.5.1+ logs the version, INI path and experiment mode at startup.

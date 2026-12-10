@@ -24,6 +24,9 @@ pub const RVA_INIT_STATIONS: usize = 0x01DF_F060;
 pub const RVA_STATION_INIT: usize = 0x0242_ECB0;
 pub const RVA_STATION_UPDATE: usize = 0x050E_55F0;
 pub const RVA_ADD_TRACK: usize = 0x014D_88E0;
+/// `audRadioStation::AddTrack` ends here: `register(station, kind1C_record)`.
+/// Key `[record+8]` is the registry node key; called once per accepted entry.
+pub const RVA_REGISTER_TRACK: usize = 0x0133_AC30;
 pub const RVA_SET_OUTPUT_VOLUMES: usize = 0x04EE_DE30;
 pub const RVA_LOOKUP_RECORD: usize = 0x04DD_3550;
 /// `audRadioStationManager::GetPlayerRadioStation`: rcx = manager, returns the
@@ -58,6 +61,9 @@ const ENTRY_STATION_UPDATE: &[u8] = &[
 ];
 const ENTRY_ADD_TRACK: &[u8] = &[
     0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38,
+];
+const ENTRY_REGISTER_TRACK: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28,
 ];
 const ENTRY_SET_OUTPUT_VOLUMES: &[u8] = &[
     0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38,
@@ -106,7 +112,9 @@ static HOOK_INIT_STATIONS: AtomicU64 = AtomicU64::new(0);
 static HOOK_STATION_INIT: AtomicU64 = AtomicU64::new(0);
 static HOOK_STATION_UPDATE: AtomicU64 = AtomicU64::new(0);
 static HOOK_ADD_TRACK: AtomicU64 = AtomicU64::new(0);
+static HOOK_REGISTER_TRACK: AtomicU64 = AtomicU64::new(0);
 static SKIPPED_STATIONS: AtomicUsize = AtomicUsize::new(0);
+static SEEN_REG_KEYS: Mutex<Option<HashSet<(usize, u32)>>> = Mutex::new(None);
 static EXPERIMENT_DONE: AtomicUsize = AtomicUsize::new(0);
 static EXPERIMENT_WAIT_LOGGED: AtomicUsize = AtomicUsize::new(0);
 
@@ -534,6 +542,79 @@ fn dump_track_registry(tag: &str, station: usize) {
     log(&format!("[{tag}] registry buckets={buckets} nodes={nodes}"));
 }
 
+/// Read-only look at what a playing track is built from: the registry objects
+/// `AddTrack` creates and the 8-byte vector each one owns. The goal is to find
+/// where the audio/wave reference lives, so a custom track can reproduce it.
+fn dump_audio_chain(tag: &str, station: usize, program: usize) {
+    if !CONFIG.get().is_some_and(|c| c.trace_audio_chain) {
+        return;
+    }
+    let current = u64_at(program + PROGRAM_CURRENT_TRACK).unwrap_or(0) as usize;
+    if current < 0x10000 {
+        return;
+    }
+    let slot_hash = u32_at(current + 8).unwrap_or(0);
+    log(&format!(
+        "[{tag}] audio_chain slot=0x{current:x} slot_hash=0x{slot_hash:08x}"
+    ));
+    log(&format!(
+        "[{tag}] program[0x2C0..0x360]={}",
+        read_hex(program + 0x2C0, 0xA0)
+    ));
+    let map = u64_at(station + STATION_REGISTRY).unwrap_or(0) as usize;
+    let buckets = u32_at(station + STATION_REGISTRY_COUNT).unwrap_or(0) as usize;
+    if map < 0x10000 || buckets == 0 || buckets > 65536 {
+        log(&format!("[{tag}] audio_chain registry unavailable"));
+        return;
+    }
+    let mut nodes = 0usize;
+    for i in 0..buckets {
+        let mut node = u64_at(map + i * 8).unwrap_or(0) as usize;
+        let mut depth = 0;
+        while node > 0x10000 && depth < 64 && nodes < 256 {
+            let key = u32_at(node).unwrap_or(0);
+            let obj = u64_at(node + 8).unwrap_or(0) as usize;
+            log(&format!(
+                "[{tag}] audio_node[{i:04}/{depth:02}] key=0x{key:08x} obj=0x{obj:x}"
+            ));
+            if obj > 0x10000 {
+                log(&format!(
+                    "[{tag}] audio_obj[0..0x68]={}",
+                    read_hex(obj, 0x68)
+                ));
+                let size = u32_at(obj + 4).unwrap_or(0) as usize;
+                let data = u64_at(obj + 8).unwrap_or(0) as usize;
+                if size > 0 && size <= 512 && data > 0x10000 {
+                    let bytes = size * 8;
+                    log(&format!(
+                        "[{tag}] audio_vec size={size} data=0x{data:x} bytes={}",
+                        read_hex(data, bytes.min(0x180)),
+                    ));
+                    for j in 0..size.min(64) {
+                        let v = u64_at(data + j * 8).unwrap_or(0);
+                        if v as usize == current {
+                            log(&format!("[{tag}] audio_vec MATCH current at entry {j}"));
+                        } else if v as u32 == slot_hash {
+                            log(&format!(
+                                "[{tag}] audio_vec MATCH slot_hash at entry {j} (0x{v:x})"
+                            ));
+                        }
+                    }
+                }
+                for off in (0..0x68).step_by(8) {
+                    if u64_at(obj + off) == Some(current as u64) {
+                        log(&format!("[{tag}] audio_obj MATCH current at +0x{off:x}"));
+                    }
+                }
+            }
+            node = u64_at(node + 0x10).unwrap_or(0) as usize;
+            depth += 1;
+            nodes += 1;
+        }
+    }
+    log(&format!("[{tag}] audio_chain registry nodes={nodes}"));
+}
+
 fn find_track_key(station: usize, target: usize) -> Option<u32> {
     let map = u64_at(station + STATION_TRACK_MAP)? as usize;
     let buckets = u32_at(station + STATION_TRACK_MAP_COUNT)? as usize;
@@ -641,6 +722,7 @@ fn dump_current_track(tag: &str, station: usize, program: usize) {
         "[{tag}] current[0..0x100]={}",
         read_hex(track, 0x100)
     ));
+    dump_audio_chain(tag, station, program);
 }
 
 const STATION_SIZE: usize = 0x660;
@@ -929,6 +1011,33 @@ unsafe extern "C" fn before_station_init(regs: *mut Regs) {
     dump_station("init", station);
 }
 
+/// `register(station, kind1C_record)` is called in pool-entry order, so the log
+/// maps entry N to the registry key the dump later shows.
+unsafe extern "C" fn before_register_track(regs: *mut Regs) {
+    HOOK_REGISTER_TRACK.fetch_add(1, Ordering::Relaxed);
+    if !CONFIG.get().is_some_and(|c| c.trace_audio_chain) {
+        return;
+    }
+    let r = unsafe { &*regs };
+    let station = r.rcx as usize;
+    let record = r.rdx as usize;
+    if station < 0x10000 || record < 0x10000 {
+        return;
+    }
+    let key = u32_at(record + 8).unwrap_or(0);
+    let mut seen = SEEN_REG_KEYS.lock().unwrap_or_else(|e| e.into_inner());
+    let set = seen.get_or_insert_with(HashSet::new);
+    if set.len() >= 8192 || !set.insert((station, key)) {
+        return;
+    }
+    drop(seen);
+    log(&format!(
+        "[reg] station={} key=0x{key:08x} record=0x{record:x} bytes={}",
+        station_label(station_hash(station)),
+        read_hex(record, 0x20),
+    ));
+}
+
 unsafe extern "C" fn before_add_track(regs: *mut Regs) {
     HOOK_ADD_TRACK.fetch_add(1, Ordering::Relaxed);
     if !CONFIG.get().is_some_and(|c| c.trace_add_track) {
@@ -1122,6 +1231,12 @@ pub fn install(base: usize) -> Result<String, String> {
         ENTRY_ADD_TRACK,
         before_add_track,
         "station track add",
+    );
+    place(
+        RVA_REGISTER_TRACK,
+        ENTRY_REGISTER_TRACK,
+        before_register_track,
+        "station track registry insert",
     );
     place(
         RVA_STATION_UPDATE,

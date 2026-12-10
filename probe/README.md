@@ -150,6 +150,23 @@ Expected on `append`:
 and, on tuning Flash, `[player] registry ... nodes=20`. If the metadata does not match the
 expected layout (count 19, table ending at 0x188), the probe logs `... skipped` and writes nothing.
 
+### Audio-chain dump (read only)
+
+`trace_audio_chain=on` maps how a pool entry becomes audio. It logs:
+
+- `[reg] station=... key=0x... record=0x... bytes=...` — each registry insert, in pool-entry
+  order. The Nth line for a station is its Nth pool entry. `key` is the registry node key.
+- `[player] audio_chain slot=0x... slot_hash=0x...` — the playing slot record.
+- `[player] audio_node[...] key=... obj=...` — every registry node and its 0x68-byte object.
+- `[player] audio_obj[0..0x68]=...` — the object bytes.
+- `[player] audio_vec size=... data=... bytes=...` — the 8-byte vector the object owns, plus
+  `MATCH current` / `MATCH slot_hash` lines when an entry refers to the playing slot.
+- `[player] program[0x2C0..0x360]=...` — the program window around `program+0x2F8`.
+
+This is the data we need to decide whether a track record names its AWC (so the DLL can serve
+`mods/extended-radios/<station>/<song>.awc` itself) or only carries a stream id (which would have
+to be registered at runtime). It is large; use it for a short session.
+
 ## Send back
 
 `extended-radios.log` plus which stations you tuned, and the wall-clock time you started playing.

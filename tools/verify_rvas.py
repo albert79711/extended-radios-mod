@@ -31,6 +31,10 @@ RVAS = {
         0x014D_88E0,
         "41 57 41 56 56 57 55 53 48 83 EC 38",
     ),
+    "station track registry insert": (
+        0x0133_AC30,
+        "41 57 41 56 56 57 55 53 48 83 EC 28",
+    ),
     "audMixerSubmix::SetOutputVolumes": (
         0x04EE_DE30,
         "41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 38",

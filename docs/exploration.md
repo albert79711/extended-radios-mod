@@ -402,9 +402,21 @@ to declare the id of the bank name it is served as.
 
 The remaining problem is the byte source, not the format. LARP only loads DLL mods; it has no data
 overlay. The title itself uses a `platform:/` device for loose files (`platform:/data/ui/loose/...`
-appears in its strings), so the next probe asks the title's own device layer to open a known file
-(the probe DLL) under `R:\`, `platform:/`, `file:/`, `common:/`, `audio:/` and relative forms. The
-one that returns the DLL's size identifies the prefix for custom AWC files.
+appears in its strings), so probe 0.10.8 asked the title's own device layer to open a known file
+(the probe DLL) under several path forms. Result:
+
+```
+[host] "R:\Game\larp22\mods\extended-radios-probe.dll" status=0x108a size=0x48a00
+[host] "mods/extended-radios-probe.dll"                status=0x108b size=0x48a00
+[host] "platform:/mods/..."                            status=0xffffffff size=0x0
+```
+
+`0x48a00` is exactly the DLL size, so the title's device layer reaches loose host files through an
+absolute path or a `mods\`-relative path; the virtual prefixes do not. Probe 0.10.9 (`preset=serve`)
+uses that: at the AWC stream-open call (`0xFC242`) it calls the device open with
+`serve_awc_path` (`mods\extended-radios\test.awc`) instead of the mounted path, then skips the
+original open. The rest of the pipeline is unchanged, so the parser hook still rewrites the ids to
+the scheduled song.
 
 The station folder is the station key without `radio_` (`flash_fm`, `dirty_south_classics`, …).
 While one station plays, the game preloads AWCs for others, and the cached slot printed with a

@@ -27,7 +27,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.10.8";
+const VERSION: &str = "0.10.9";
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -47,6 +47,7 @@ pub enum Preset {
     Awc,
     Redirect,
     HostProbe,
+    Serve,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +96,10 @@ pub struct Config {
     /// One-shot diagnostic: ask the title's device layer to open the probe DLL
     /// under several path forms, to find a prefix that reaches the mods folder.
     pub probe_host_paths: bool,
+    /// Serve the redirected AWC from a loose file instead of the mounted RPF.
+    /// The title's device layer accepts absolute and `mods\`-relative host paths.
+    pub serve_awc: bool,
+    pub serve_awc_path: String,
 }
 
 impl Default for Config {
@@ -123,6 +128,8 @@ impl Default for Config {
             redirect_awc_to: String::new(),
             patch_awc_id: false,
             probe_host_paths: false,
+            serve_awc: false,
+            serve_awc_path: "mods\\extended-radios\\test.awc".into(),
         }
     }
 }
@@ -227,6 +234,21 @@ fn apply_preset(c: &mut Config) {
             c.trace_update = true;
             c.probe_host_paths = true;
         }
+        // Redirect Flash to Fame, but open the AWC from a loose file under the
+        // mods folder. The parser hook still rewrites the id per song, so the
+        // file can be a stock copy.
+        Preset::Serve => {
+            c.trace_awc = true;
+            c.trace_awc_paths = false;
+            c.dump_on_start = false;
+            c.trace_add_track = false;
+            c.trace_update = true;
+            c.redirect_awc = true;
+            c.redirect_awc_from = "Core.RadioStation.flash_fm".into();
+            c.redirect_awc_to = "Core.RadioStation.flash_fm\\fame_is_a_gun".into();
+            c.patch_awc_id = true;
+            c.serve_awc = true;
+        }
     }
 }
 
@@ -259,6 +281,7 @@ fn load_config() -> Config {
                 "awc" => Preset::Awc,
                 "redirect" => Preset::Redirect,
                 "hostprobe" => Preset::HostProbe,
+                "serve" => Preset::Serve,
                 _ => Preset::Off,
             };
             apply_preset(&mut c);
@@ -324,6 +347,9 @@ fn load_config() -> Config {
             "patch_awc_id" if off => c.patch_awc_id = false,
             "probe_host_paths" if on => c.probe_host_paths = true,
             "probe_host_paths" if off => c.probe_host_paths = false,
+            "serve_awc" if on => c.serve_awc = true,
+            "serve_awc" if off => c.serve_awc = false,
+            "serve_awc_path" => c.serve_awc_path = v.to_string(),
             _ => {}
         }
     }
@@ -370,7 +396,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             .open(&file);
     }
     log(&format!(
-        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} audio_chain={} awc={} awc_paths={} awc_all={} patch_id={} host_probe={} poll={}ms heartbeat={}s redump={}s",
+        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} audio_chain={} awc={} awc_paths={} awc_all={} patch_id={} host_probe={} serve={} poll={}ms heartbeat={}s redump={}s",
         unsafe { GetCurrentProcessId() },
         SELF_PATH
             .get()
@@ -395,6 +421,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         config.trace_awc_all,
         config.patch_awc_id,
         config.probe_host_paths,
+        config.serve_awc,
         config.player_poll_ms,
         config.heartbeat_seconds,
         config.redump_seconds,

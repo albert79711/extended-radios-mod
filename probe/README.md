@@ -22,7 +22,7 @@ mods/extended-radios.ini
 
 Delete any older `extended-radios-probe.dll` first; a copy made while the game or loader has the
 old one open silently keeps the old build. The first log line starts with
-`Extended Radios probe 0.10.8 loaded` and lists the INI it read, the preset and the effective
+`Extended Radios probe 0.10.9 loaded` and lists the INI it read, the preset and the effective
 `experiment_meta` plus the trace switches. **If that line shows an older version or
 `not found, using defaults`, the game did not load this build/INI.**
 
@@ -50,10 +50,12 @@ normally.
 | `awc` | no write; only the live AWC/bank name requests |
 | `redirect` | proven load test: every Flash FM AWC request becomes Fame is a Gun and the loaded AWC's channel id is rewritten in memory to the requested song's id, so the donor audio plays under the scheduled name |
 | `hostprobe` | no write; tries several path forms for the probe DLL through the title's device layer and logs which one opens |
+| `serve` | redirect Flash FM to Fame is a Gun, then open the AWC from `serve_awc_path` (a loose host file) instead of the mounted RPF; the parser still rewrites the id per requested song |
 
-The shipped INI uses `preset=redirect`: tune to Flash FM and the current/next segment should play
-Fame is a Gun. The log shows the swap, the resolved `{object, size}` record, and the id rewrite. If
-the id patch is what was missing, the station plays the donor audio under the scheduled song's name.
+The shipped INI uses `preset=serve`: put a stock-copy or custom AWC at
+`mods\extended-radios\test.awc`, tune to Flash FM, and the log should show `[serve] ... size=0x...`
+followed by `[awc] id patch ...`. The station plays the loose file's audio under the scheduled
+song's name.
 
 ## What it writes
 

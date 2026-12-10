@@ -1694,6 +1694,42 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
         r.rax = 0;
         return;
     }
+    // Serve the redirected AWC from a loose file under the mods folder. The
+    // title's device layer accepts absolute and `mods\`-relative host paths, so
+    // this replaces the mounted-RPF read without touching any archive.
+    if config.serve_awc && !config.serve_awc_path.is_empty() {
+        let target_leaf = config
+            .redirect_awc_to
+            .rsplit(|ch| ch == '\\' || ch == '/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !target_leaf.is_empty() && lower.contains(&target_leaf) {
+            let Ok(serve) = CString::new(config.serve_awc_path.clone()) else {
+                log("[serve] serve_awc_path contains a NUL");
+                r.rax = 0;
+                return;
+            };
+            let ret = unsafe {
+                open(
+                    r.rcx as usize,
+                    serve.as_ptr() as usize,
+                    r.r8 as usize,
+                    r.r9 as usize, // low byte is the "resolve device" flag
+                    0,
+                )
+            };
+            let status = mem::u32(r.rcx as usize).unwrap_or(0);
+            let size = mem::u64(r.r8 as usize).unwrap_or(0);
+            log(&format!(
+                "[serve] \"{path}\" -> \"{}\" ret=0x{ret:x} status=0x{status:08x} size=0x{size:x}",
+                config.serve_awc_path
+            ));
+            // Skip the thunk's own open on success; fall back on failure.
+            r.rax = if ret == 0 { 1 } else { 0 };
+            return;
+        }
+    }
     if !config.patch_awc_id {
         r.rax = 0;
         return;
@@ -1891,7 +1927,7 @@ pub fn install(base: usize) -> Result<String, String> {
 
     if CONFIG
         .get()
-        .is_some_and(|c| c.patch_awc_id || c.probe_host_paths)
+        .is_some_and(|c| c.patch_awc_id || c.probe_host_paths || c.serve_awc)
     {
         // The streaming bank reader is the path the live log names for radio
         // songs; wrap its device open so the mapped bytes can be inspected.

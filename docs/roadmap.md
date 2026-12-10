@@ -101,13 +101,14 @@ Two candidates, decide with evidence:
 - [x] Confirm the id patch at `0x1107C0`: Flash played Fame is a Gun under *Robyn — Show Me Love*
       and *Earthquake*. The serving contract is the bank name plus a matching `0x48` channel id;
       file size and declared duration are not validated.
-- [ ] Run `preset=hostprobe`: one shot tries the probe DLL under `R:\`, `platform:/`, `file:/`,
-      `common:/`, `audio:/` and relative forms. The form that returns the DLL's size
-      (`0x48940`) is the loose-file prefix for serving custom AWCs.
+- [x] Run `preset=hostprobe`: the title's device layer opened the probe DLL at
+      `R:\Game\larp22\mods\extended-radios-probe.dll` (status `0x108a`, size `0x48a00`) and at
+      `mods/extended-radios-probe.dll` (status `0x108b`, size `0x48a00`). `platform:/`, `file:/`,
+      `common:/` and `audio:/` forms all failed, so loose serving uses an absolute or `mods\`
+      relative host path.
+- [ ] Run `preset=serve` with a stock-copy AWC at `mods\extended-radios\test.awc`: the hook
+      replaces the mounted-RPF open with the loose file, then the parser rewrites the ids.
 - [ ] Put a custom AWC in the mods folder, serve it through that prefix, and verify playback.
-- [ ] If no host prefix works, hook the device read used by `0xFC1B0` (`0x140B48A10`) and serve a
-      DLL-owned AWC buffer instead.
-- [ ] Hook the load boundary and serve a DLL-owned AWC for a donor/custom bank name.
 - [ ] **Archive path**: keep as a fallback only; larp/another host overlay and RPF9 writing are not
       needed if the stream substitution works.
 - [ ] Encode a test tone/song to the title's supported AWC codec (Opus/XMA2) and verify it plays.

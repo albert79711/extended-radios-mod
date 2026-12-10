@@ -14,7 +14,7 @@ use std::ffi::CString;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use crate::hook::{hook_entry, redirect_call, write_live, Patch, Regs};
+use crate::hook::{hook_entry, redirect_call, tail_call_chain, write_live, Patch, Regs};
 use crate::mem;
 use crate::{log, CONFIG};
 
@@ -34,6 +34,35 @@ pub const RVA_LOOKUP_RECORD: usize = 0x04DD_3550;
 pub const RVA_LOOKUP_HASH: usize = 0x04DD_3330;
 /// `(id) -> const char *name`: the streamer's bank-name lookup.
 pub const RVA_NAME_BY_ID: usize = 0x0004_8D80;
+/// The `call 0x144DD3550` inside `AddTrack`; wrapping it captures the kind-15
+/// slot record the group key resolves to.
+pub const RVA_ADD_TRACK_SLOT_CALL: usize = 0x014D_8929;
+/// The per-sound stream builder; `rcx` is a 0xB0-byte object whose `+4` is the
+/// name id the AWC path is built from.
+pub const RVA_STREAM_SOUND: usize = 0x00FC_1B0;
+
+static LOOKUP_TYPED_ORIG: AtomicUsize = AtomicUsize::new(0);
+
+type TypedLookupFn = unsafe extern "C" fn(usize, u32, u32) -> usize;
+
+/// Tail wrapper for `AddTrack`'s `0x144DD3550(config, key, 0x1C)`: dump the
+/// returned kind-15 record so its fields can be matched to the streamer's name
+/// id. Diagnostic only; returns the original pointer untouched.
+unsafe extern "C" fn log_slot_record(config: usize, key: u32, kind: u32) -> usize {
+    let orig = LOOKUP_TYPED_ORIG.load(Ordering::Relaxed);
+    if orig == 0 {
+        return 0;
+    }
+    let f: TypedLookupFn = unsafe { std::mem::transmute(orig) };
+    let ret = unsafe { f(config, key, kind) };
+    if CONFIG.get().is_some_and(|c| c.trace_lookups) && ret > 0x10000 {
+        log(&format!(
+            "[slotrec] key=0x{key:08x} kind=0x{kind:x} ret=0x{ret:x} bytes={}",
+            read_hex(ret, 0x40)
+        ));
+    }
+    ret
+}
 /// `audRadioStationManager::GetPlayerRadioStation`: rcx = manager, returns the
 /// station object the local player is tuned to (0 when on foot / radio off).
 /// 0x00127200 + mov 0x1c0(rax),rax after the manager lookup.
@@ -100,6 +129,7 @@ const ENTRY_SET_OUTPUT_VOLUMES: &[u8] = &[
 const ENTRY_LOOKUP_RECORD: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20];
 const ENTRY_LOOKUP_HASH: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x30];
 const ENTRY_NAME_BY_ID: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x20];
+const ENTRY_STREAM_SOUND: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x50, 0x01, 0x00, 0x00];
 // Both helpers start with the same prologue: push r15, r14, rsi, rdi, rbx.
 const ENTRY_BUILD_AWC_NAME: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53];
 // `mov rcx,[rax]; mov rdx,[rax+8]` at 0x4888A, right after the AWC load's
@@ -1931,6 +1961,36 @@ unsafe extern "C" fn before_lookup_hash(regs: *mut Regs) {
     }
 }
 
+static SEEN_SOUNDS: Mutex<Option<HashSet<(u32, u32, u32, u32)>>> = Mutex::new(None);
+
+/// `0xFC1B0(sound)`: dump the fields that identify a streamed sound. `+4` is the
+/// name id; `+0x90/+0x94/+0x98` are the resolved audio range. If these can be
+/// driven from a synthesized slot, the AWC name can be rewritten per custom
+/// song without touching the config.
+unsafe extern "C" fn before_stream_sound(regs: *mut Regs) {
+    if !CONFIG.get().is_some_and(|c| c.trace_lookups) {
+        return;
+    }
+    let r = unsafe { &*regs };
+    let obj = r.rcx as usize;
+    if obj < 0x10000 {
+        return;
+    }
+    let id = u32_at(obj + 4).unwrap_or(0);
+    let f90 = u32_at(obj + 0x90).unwrap_or(0);
+    let f94 = u32_at(obj + 0x94).unwrap_or(0);
+    let f98 = u32_at(obj + 0x98).unwrap_or(0);
+    let mut seen = SEEN_SOUNDS.lock().unwrap_or_else(|e| e.into_inner());
+    let set = seen.get_or_insert_with(HashSet::new);
+    if set.len() < 4096 && set.insert((id, f90, f94, f98)) {
+        drop(seen);
+        log(&format!(
+            "[sound] id=0x{id:08x} f90=0x{f90:08x} f94=0x{f94:08x} f98=0x{f98:08x} caller=0x{:x}",
+            r.ret.wrapping_sub(crate::base() as u64)
+        ));
+    }
+}
+
 /// `0x48D80(id) -> const char *`: maps the streamer's per-track id to the bank
 /// name the AWC builder receives. Logging the id next to the builder line
 /// resolves the name identity that a synthetic track must supply.
@@ -2006,6 +2066,20 @@ pub fn install(base: usize) -> Result<String, String> {
         }
     }
 
+    if CONFIG.get().is_some_and(|c| c.trace_lookups) {
+        match tail_call_chain(
+            base + RVA_ADD_TRACK_SLOT_CALL,
+            log_slot_record as *const () as usize,
+            "AddTrack slot lookup",
+        ) {
+            Ok((p, orig)) => {
+                LOOKUP_TYPED_ORIG.store(orig, Ordering::Relaxed);
+                patches.push(p);
+            }
+            Err(e) => notes.push(e),
+        }
+    }
+
     let mut place = |rva: usize, entry: &[u8], before: crate::hook::Before, what: &'static str| {
         match hook_entry(base + rva, entry, before, what) {
             Ok(p) => patches.push(p),
@@ -2066,6 +2140,12 @@ pub fn install(base: usize) -> Result<String, String> {
             ENTRY_NAME_BY_ID,
             before_name_by_id,
             "name by id",
+        );
+        place(
+            RVA_STREAM_SOUND,
+            ENTRY_STREAM_SOUND,
+            before_stream_sound,
+            "stream sound",
         );
     }
     // The AWC builder is low-volume (three call sites). The device finder is a

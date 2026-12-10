@@ -196,6 +196,30 @@ Open questions this run left:
 - The audio reference is still unmapped: pool entry `0x2028c6` → slot `0x29a55305` → AWC. That is
   the chain a custom track must reproduce.
 
+### First audio-chain dump (probe 0.8.0)
+
+`trace_audio_chain` hooked the registry insert (`0x133AC30`) and dumped what `AddTrack` builds:
+
+- The insert receives the parsed kind-1C record, 0x40 bytes apart in the heap, with the layout
+  `1c aa aa aa | aa 00 00 00 | key | ffffffff | A | B | C | ffffffff`. `A` is the wrapper group
+  (`0x2000b2`, `0x202359`, or `0xffffffff`), `C` is a count (`0x28`, `0x2a`, `0x2e`, `0x3c`).
+- The station registry object is 0x68 bytes with two 16-entry vectors. Most vectors are zero;
+  three Flash banks point at `0x10e4e9xxx` objects.
+- The 0x20-byte slice we logged first was too short — the record is 0x40 and the rest may hold the
+  bank reference.
+- The AWC **name hashes** and **RPF hash64s** of the tracks that played (`OYSTER`/`SPACE_INVADERS`,
+  `1901`/`THIS_RHYTHM`, `SPORTS_CAR`) do not appear in the registry objects, the 0x20-byte records,
+  the slot record or the program window. The reference is either in the unlogged 0x20..0x40 bytes
+  of the record or behind the `0x10e4e9xxx` pointers.
+
+The Init loop itself was disassembled and confirms the chain: each 12-byte entry hash goes through
+`0x4DD3330` → kind-2 audio config → `0x4DD3360` → a parsed wrapper record; `AddTrack` then resolves
+the wrapper's `+8` group through the same lookup to a kind-1C record, and the wrapper's index byte
+selects within that bank.
+
+Probe 0.8.1 logs the full 0x40-byte record and follows the first eight vector pointers, which is
+the next step toward the AWC.
+
 ### What this means for adding songs
 
 Appending a track means inserting a 12-byte entry and rebuilding the record around it (the table

@@ -41,6 +41,9 @@ Each milestone should end with something runnable and a log, not only a theory.
   - Probe 0.5.1's in-place append crashed the title (`0x80000003`, terminate path reached from
     `AddTrack`): it overwrote the table's bucket count. 0.5.0 also never ran — the mods folder had
     the previous DLL. 0.5.1+ logs the version, INI path and experiment mode at startup.
+- [ ] Scale test: append many entries (copies of one track and a list of foreign ones) and check
+      that `Init` processes them, the table stays valid, and selection frequency tracks the count.
+      This also shows whether the scheduler de-duplicates repeated pool entries.
 - [ ] Build an offline station-record editor that inserts entries and rebuilds the lookup table,
       verified by `chain_end == byte_length`. That is the data-side counterpart of the runtime
       append and is needed if custom audio goes into the config/RPF instead of memory.
@@ -70,6 +73,9 @@ Two candidates, decide with evidence:
 - [ ] Add an in-process transcode path: decode MP3/FLAC/WAV/OGG (Symphonia, `opus`) and mux Opus
       into ADAT/AWC, caching the result beside the source (`<song>.awc`), so users keep regular
       formats and the engine still receives AWC.
+- [ ] Cache on disk only, never keep decoded/encoded songs resident: convert on demand or in the
+      background, keep a size-bounded cache with mtime/size invalidation and LRU eviction. The
+      host already works to keep memory pressure low and a song library can be large.
 
 ## M3 — Append a track to a native station
 

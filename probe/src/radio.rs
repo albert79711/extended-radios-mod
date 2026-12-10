@@ -249,7 +249,7 @@ fn run_meta_experiment(station: usize, hash: u32) {
                 [META_TRACKS..META_TRACKS + META_TRACK_STRIDE]
                 .try_into()
                 .unwrap_or([0; META_TRACK_STRIDE]);
-            for _ in 0..EXPERIMENT_APPEND {
+            for _ in 0..EXPERIMENT_APPEND * config.experiment_meta_copies.max(1) as usize {
                 extras.push(entry);
             }
         } else {
@@ -259,7 +259,9 @@ fn run_meta_experiment(station: usize, hash: u32) {
                 // Flash FM's entries all carry 0xffffffff / 0 in the tail
                 // fields; that is observed data, not an invented value.
                 entry[4..8].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
-                extras.push(entry);
+                for _ in 0..config.experiment_meta_copies.max(1) {
+                    extras.push(entry);
+                }
             }
         }
     }
@@ -597,6 +599,12 @@ fn dump_audio_chain(tag: &str, station: usize, program: usize) {
                         } else if v as u32 == slot_hash {
                             log(&format!(
                                 "[{tag}] audio_vec MATCH slot_hash at entry {j} (0x{v:x})"
+                            ));
+                        }
+                        if j < 8 && v > 0x10000 && v < 0x7fff_ffff_ffff {
+                            log(&format!(
+                                "[{tag}] audio_vec[{j}] -> 0x{v:x} bytes={}",
+                                read_hex(v as usize, 0x40),
                             ));
                         }
                     }
@@ -1034,7 +1042,7 @@ unsafe extern "C" fn before_register_track(regs: *mut Regs) {
     log(&format!(
         "[reg] station={} key=0x{key:08x} record=0x{record:x} bytes={}",
         station_label(station_hash(station)),
-        read_hex(record, 0x20),
+        read_hex(record, 0x40),
     ));
 }
 

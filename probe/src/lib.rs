@@ -27,7 +27,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.8.0";
+const VERSION: &str = "0.8.1";
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -58,6 +58,8 @@ pub struct Config {
     /// Pool-entry hashes to append in `Append` mode. Empty means "four copies
     /// of Flash FM's entry[0]" (the original mechanics test).
     pub experiment_entries: Vec<u32>,
+    /// How many times each configured entry is inserted in `Append` mode.
+    pub experiment_meta_copies: u32,
     pub redump_seconds: u64,
     pub max_lines: u32,
 }
@@ -76,6 +78,7 @@ impl Default for Config {
             heartbeat_seconds: 5,
             experiment_meta: MetaExperiment::Off,
             experiment_entries: Vec::new(),
+            experiment_meta_copies: 1,
             redump_seconds: 0,
             max_lines: 200_000,
         }
@@ -159,6 +162,7 @@ fn load_config() -> Config {
                     .take(64)
                     .collect();
             }
+            "experiment_meta_copies" => c.experiment_meta_copies = v.parse().unwrap_or(1).min(64),
             "experiment_meta" => {
                 c.experiment_meta = if v.eq_ignore_ascii_case("copy") {
                     MetaExperiment::Copy
@@ -242,7 +246,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     if config.experiment_meta != MetaExperiment::Off {
         log(&format!(
             "[experiment] armed: {:?} Flash FM's metadata during its init \
-             (the lookup table is preserved; nothing is written in place); entries={}",
+             (the lookup table is preserved; nothing is written in place); entries={} copies={}",
             config.experiment_meta,
             if config.experiment_entries.is_empty() {
                 "4 x entry[0]".to_string()
@@ -254,6 +258,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
                     .collect::<Vec<_>>()
                     .join(",")
             },
+            config.experiment_meta_copies,
         ));
     }
 

@@ -133,6 +133,7 @@ hashes; empty means four copies of entry[0]):
 ```ini
 experiment_meta=append
 experiment_meta_entries=0x002028c6   ; Emotion 98.3 entry[1]
+experiment_meta_copies=1             ; repeat the entry to raise its pool share
 ```
 
 A duplicate of entry[0] resolves to the same wrapper and is de-duplicated by the registry key, so
@@ -155,12 +156,15 @@ expected layout (count 19, table ending at 0x188), the probe logs `... skipped` 
 `trace_audio_chain=on` maps how a pool entry becomes audio. It logs:
 
 - `[reg] station=... key=0x... record=0x... bytes=...` — each registry insert, in pool-entry
-  order. The Nth line for a station is its Nth pool entry. `key` is the registry node key.
+  order. The Nth line for a station is its Nth pool entry. `key` is the registry node key and the
+  record is dumped as 0x40 bytes (the observed record stride).
 - `[player] audio_chain slot=0x... slot_hash=0x...` — the playing slot record.
 - `[player] audio_node[...] key=... obj=...` — every registry node and its 0x68-byte object.
 - `[player] audio_obj[0..0x68]=...` — the object bytes.
 - `[player] audio_vec size=... data=... bytes=...` — the 8-byte vector the object owns, plus
   `MATCH current` / `MATCH slot_hash` lines when an entry refers to the playing slot.
+- `[player] audio_vec[N] -> 0x... bytes=...` — the first eight vector entries followed one level,
+  which is where the bank/wave objects live.
 - `[player] program[0x2C0..0x360]=...` — the program window around `program+0x2F8`.
 
 This is the data we need to decide whether a track record names its AWC (so the DLL can serve

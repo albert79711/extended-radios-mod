@@ -1725,8 +1725,11 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
                 "[serve] \"{path}\" -> \"{}\" ret=0x{ret:x} status=0x{status:08x} size=0x{size:x}",
                 config.serve_awc_path
             ));
-            // Skip the thunk's own open on success; fall back on failure.
-            r.rax = if ret == 0 { 1 } else { 0 };
+            // `status` is nonzero even on success (0x108a/0x108b host opens);
+            // only the not-found status plus a zero size mean failure. Skip the
+            // thunk's own open when the loose file resolved, else fall back.
+            let ok = status != u32::MAX && size != 0;
+            r.rax = if ok { 1 } else { 0 };
             return;
         }
     }

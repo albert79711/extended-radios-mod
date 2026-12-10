@@ -22,7 +22,7 @@ mods/extended-radios.ini
 
 Delete any older `extended-radios-probe.dll` first; a copy made while the game or loader has the
 old one open silently keeps the old build. The first log line starts with
-`Extended Radios probe 0.10.2 loaded` and lists the INI it read, the preset and the effective
+`Extended Radios probe 0.10.3 loaded` and lists the INI it read, the preset and the effective
 `experiment_meta` plus the trace switches. **If that line shows an older version or
 `not found, using defaults`, the game did not load this build/INI.**
 
@@ -48,11 +48,11 @@ normally.
 | `foreign` | append Emotion 98.3 entry[1] x8 plus the audio-chain dump and AWC names |
 | `audio` | no write; audio-chain dump plus AWC names |
 | `awc` | no write; only the live AWC/bank name requests |
-| `redirect` | write test: every Flash FM AWC request becomes Fame is a Gun |
+| `redirect` | write test: every Flash FM AWC request becomes Fame is a Gun, then the loaded AWC's channel id is rewritten in memory to the requested song's id |
 
-The shipped INI uses `preset=awc`: tune a station, let a song play, and the log shows the bank
-name the streamer asks for. The probe logs `preset=...` plus the effective experiment and trace
-state at startup.
+The shipped INI uses `preset=redirect`: tune to Flash FM and the current/next segment should play
+Fame is a Gun. The log shows the swap, the resolved `{object, size}` record, and the id rewrite. If
+the id patch is what was missing, the station plays the donor audio under the scheduled song's name.
 
 ## What it writes
 
@@ -62,6 +62,9 @@ state at startup.
 [tick] init=... station_init=... update=... add=... awc=... find=... skipped=... player=0x... station=0x... (Name) track=0x... pos=...s dur=...ms
 [awc] bank="Core.RadioStation.flash_fm\forever_more" station=0x89290e4e slot=0x... caller=RVA 0xfc226
 [awc] find "Core.RadioStation.flash_fm\forever_more.awc" flag=1 obj=0x...
+[awc] stream "Core.RadioStation.flash_fm\persuasive.awc" data=0x... mag=ADAT
+[awc] loaded record=0x... object=0x... size=0x... data=0x...
+[awc] id patch "Core.RadioStation.flash_fm\persuasive" -> 0x1f73ac36: stream1 0x137a3105->0x1f73ac36, channel0 0x137a3105->0x1f73ac36
 [manager] ptr=... num_stations=23 num_wheel=...
 [slots] RadioDjSc_0..7 = [...]
 [slots] RadioDSP_0..7 = [...]

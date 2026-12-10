@@ -343,11 +343,29 @@ Core.RadioStation.flash_fm\forever_more.awc
 Core.RadioStation.flash_fm\flash_ident_q_5.awc
 ```
 
-The three callers are wave-pack loaders (`0x48866`, `0xFC221`, `0x1101E4`); the result is passed
-to `0x48C90`, a general finder that tries the mounted device table (35 static call sites). So the
-engine never hashes the AWC name to find a member: it builds a virtual path and asks the device
-layer. The builder also runs for resident/SFX banks (`core.resident\...`), so a trace must filter
-on `.RadioStation.`.
+The three callers are wave-pack loaders (`0x48866`, `0xFC221`, `0x1101E4`). The radio-song requests
+in the live log come from `0xFC221`: the streaming bank reader at `0xFC1B0` builds the same path,
+then opens it through the device manager at `0x142A89670` (path in `rdx`, status-out in `rcx`,
+mapped-data out in `r8`). The older `0x48780` loader uses `0x48C90`, a general finder over the
+mounted devices; both paths exist, so a trace must cover both. The builder also runs for
+resident/SFX banks (`core.resident\...`), so a trace must filter on `.RadioStation.`.
+
+### The AWC's channel id is the real audio key
+
+A 0.10.2 redirect of Flash's scheduled **Persuasive** to `fame_is_a_gun.awc` played silence while
+the UI still showed "Persuasive". The path was found and the file was accepted, but the song's
+audio channel is looked up by
+`joaat(lowercase bank leaf) & 0x1fffffff`, which appears both as the AWC's stream id and in its
+`0x48` channel record:
+
+| Song | `joaat(leaf)` | id in the file |
+|---|---|---|
+| Persuasive | `0x3f73ac36` | `0x1f73ac36` |
+| Fame is a Gun | `0xd37a3105` | `0x137a3105` |
+
+So a custom or redirected AWC must answer to the id of the *name it is served as*, not the donor's
+id. Probe 0.10.3 patches the mapped AWC at the load boundary in memory and logs
+`[awc] id patch ...`; this settles whether the id (and not size/duration) is the last blocker.
 
 The station folder is the station key without `radio_` (`flash_fm`, `dirty_south_classics`, …).
 While one station plays, the game preloads AWCs for others, and the cached slot printed with a

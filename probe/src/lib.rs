@@ -27,7 +27,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.10.2";
+const VERSION: &str = "0.10.3";
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -87,6 +87,10 @@ pub struct Config {
     pub redirect_awc: bool,
     pub redirect_awc_from: String,
     pub redirect_awc_to: String,
+    /// Opt-in write test at the load boundary: rewrite the channel ids inside
+    /// the loaded AWC to `joaat(requested bank name)`. The engine looks the
+    /// song up by that id, so a redirected donor file otherwise plays silence.
+    pub patch_awc_id: bool,
 }
 
 impl Default for Config {
@@ -113,6 +117,7 @@ impl Default for Config {
             redirect_awc: false,
             redirect_awc_from: String::new(),
             redirect_awc_to: String::new(),
+            patch_awc_id: false,
         }
     }
 }
@@ -198,6 +203,10 @@ fn apply_preset(c: &mut Config) {
             c.redirect_awc = true;
             c.redirect_awc_from = "Core.RadioStation.flash_fm\\".into();
             c.redirect_awc_to = "Core.RadioStation.flash_fm\\fame_is_a_gun".into();
+            // The donated file still carries Fame's channel id; the title looks
+            // the song up by the requested name's id, so rewrite it in memory.
+            c.patch_awc_id = true;
+            c.trace_awc_paths = true;
         }
     }
 }
@@ -291,6 +300,8 @@ fn load_config() -> Config {
             "redirect_awc" if off => c.redirect_awc = false,
             "redirect_awc_from" => c.redirect_awc_from = v.to_string(),
             "redirect_awc_to" => c.redirect_awc_to = v.to_string(),
+            "patch_awc_id" if on => c.patch_awc_id = true,
+            "patch_awc_id" if off => c.patch_awc_id = false,
             _ => {}
         }
     }
@@ -337,7 +348,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             .open(&file);
     }
     log(&format!(
-        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} audio_chain={} awc={} awc_paths={} awc_all={} poll={}ms heartbeat={}s redump={}s",
+        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} submixes={} audio_chain={} awc={} awc_paths={} awc_all={} patch_id={} poll={}ms heartbeat={}s redump={}s",
         unsafe { GetCurrentProcessId() },
         SELF_PATH
             .get()
@@ -360,6 +371,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         config.trace_awc,
         config.trace_awc_paths,
         config.trace_awc_all,
+        config.patch_awc_id,
         config.player_poll_ms,
         config.heartbeat_seconds,
         config.redump_seconds,

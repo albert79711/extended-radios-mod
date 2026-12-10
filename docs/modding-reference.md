@@ -270,9 +270,58 @@ redirect_awc_from=forever_more
 redirect_awc_to=Core.RadioStation.flash_fm\fame_is_a_gun
 ```
 
-If either swap is heard, the requested name is the only thing the engine needs. If it rejects the
-swap (silence or the original song), the AWC's internal stream id or size is validated and a custom
-file must preserve those fields.
+A 0.10.2 run swapped Flash's scheduled **Persuasive** (`0x23537fae`, 162.334 s) to Fame is a Gun:
+the station kept updating its position and displayed "Persuasive", but played **silence**. That
+rules out "the name is all the engine needs" and showed the audio lookup is keyed by something
+inside the file. The id is `joaat(bank leaf) & 0x1fffffff`:
+
+| Song | `joaat(leaf)` | AWC stream/channel id |
+|---|---|---|
+| Persuasive | `0x3f73ac36` | `0x1f73ac36` |
+| Fame is a Gun | `0xd37a3105` | `0x137a3105` |
+
+The loaded Fame file advertises `0x137a3105`, so the title's request for Persuasive's
+`0x3f73ac36` found no channel. The AWC's display name comes from the pool entry, not the file, which
+is why the UI still said "Persuasive".
+
+Probe 0.10.3 tests the fix in memory. The AWC loader does:
+
+```
+0x4884F  build <dir><bank>.awc
+0x48880  call device finder 0x48C90      -> rax = {object, size}
+0x4888A  rcx=[rax]; rdx=[rax+8]          <- hook here, AWC not parsed yet
+0x48894  wave-pack vtable [object+0x98]
+```
+
+`patch_awc_id=on` (already set by `preset=redirect`) finds the `ADAT` buffer behind that record and
+rewrites the stream ids and the `0x48` descriptor's channel id to the **requested** song's id before
+the parse. No file is written. If Flash then plays Fame is a Gun while showing another song's name,
+serving a DLL-owned AWC only needs to emit that id (plus the donor's size/duration, still untested).
+
+The live log also names `caller=RVA 0xfc226` for every radio song. That is a second, higher-level
+path: the streaming bank reader at `0xfc1b0` builds the same path, opens it through the device
+manager at `0x142a89670`, and maps the file. Probe 0.10.3 wraps that call too (`0xfc242`), lets the
+real open fill the data-out in `r8`, and patches the mapping if it starts with `ADAT`. Whichever
+path the title takes, the log now shows where the bytes are:
+
+```
+[awc] stream "Core.RadioStation.flash_fm\persuasive.awc" data=0x... mag=ADAT
+[awc] loaded record=0x... object=0x... size=0x... data=0x...
+```
+
+```ini
+preset=redirect          ; name swap + id patch + path trace
+```
+
+The log shows the resolved record and the rewrite:
+
+```
+[awc] loaded record=0x... object=0x... size=0x... data=0x...
+[awc] id patch "Core.RadioStation.flash_fm\persuasive" -> 0x1f73ac36: stream1 0x137a3105->0x1f73ac36, channel0 0x137a3105->0x1f73ac36
+```
+
+If a redirected file still fails with the ids patched, the remaining discriminators are the
+declared duration/sample count and the exact file byte length; a custom AWC must match those too.
 
 ## Hash namespaces
 

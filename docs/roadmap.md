@@ -87,9 +87,14 @@ Two candidates, decide with evidence:
       through the device table at `0x48C90`; the load boundary is identified.
 - [ ] Decide the first serving route: donor slot (an unused music bank whose `.awc` is redirected)
       vs. cloned kind-15/kind-12 records plus a new audio-config lookup entry.
-- [ ] Run the fast name-swap test (`preset=redirect`): every Flash AWC request becomes
-      `fame_is_a_gun`. If Flash plays Fame is a Gun, the load boundary is sufficient and only the
-      file source remains. The controlled one-song version uses the explicit redirect keys.
+- [x] Run the fast name-swap test (`preset=redirect`): every Flash AWC request becomes
+      `fame_is_a_gun`. Result: the UI kept the scheduled name but played **silence**, so the file
+      is validated beyond its path.
+- [x] Identify the rejected field: the loaded AWC's channel/stream id is `joaat(bank leaf) &
+      0x1fffffff`, and the title resolves the song's channel by that id. A redirected donor file
+      carries the donor's id and finds no channel.
+- [ ] Run the in-memory id patch (`patch_awc_id=on`, set by `preset=redirect`) at `0x4888A`: if the
+      donor audio now plays under the scheduled name, the serving contract is name + matching id.
 - [ ] Hook the load boundary and serve a DLL-owned AWC for a donor/custom bank name.
 - [ ] **Archive path**: keep as a fallback only; larp/another host overlay and RPF9 writing are not
       needed if the load boundary works.

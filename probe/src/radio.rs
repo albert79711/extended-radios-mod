@@ -14,7 +14,7 @@ use std::ffi::CString;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use crate::hook::{hook_entry, write_live, Patch, Regs};
+use crate::hook::{hook_entry, redirect_call, write_live, Patch, Regs};
 use crate::mem;
 use crate::{log, CONFIG};
 
@@ -52,6 +52,18 @@ pub const RVA_BUILD_AWC_NAME: usize = 0x0048_BA0;
 /// Resolves a formatted virtual path against the mounted devices (35 call
 /// sites; a general file finder). Only traced with `trace_awc_paths=on`.
 pub const RVA_FIND_FILE: usize = 0x0048_C90;
+/// Return point of the AWC loader's call to the device finder:
+/// `call 0x48C90; test rax,rax; je ...; mov rcx,[rax]; mov rdx,[rax+8]`.
+/// At this instruction `rax` is the resolved file record `{object, size}` that
+/// the loader hands to the wave-pack vtable, so patching here runs before the
+/// AWC is parsed. The replaced bytes are plain `mov`s (no relative branch), so
+/// they can be replayed from the hook thunk.
+pub const RVA_AWC_LOADED: usize = 0x0048_88A;
+/// The streaming bank reader opens `<dir><bank>.awc` here (`call 0x142A89670`)
+/// with the built path in `rdx`, a status-out in `rcx`, and a data-out in `r8`.
+/// This is the caller the live `[awc] bank=... caller=RVA 0xfc226` lines name.
+pub const RVA_AWC_STREAM_OPEN_CALL: usize = 0x00FC_242;
+pub const RVA_DEVICE_OPEN: usize = 0x02A8_9670;
 
 type GetPlayerStationFn = unsafe extern "C" fn(usize) -> usize;
 type GetTimeFn = unsafe extern "C" fn(u32) -> f32;
@@ -79,6 +91,9 @@ const ENTRY_SET_OUTPUT_VOLUMES: &[u8] = &[
 const ENTRY_LOOKUP_RECORD: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20];
 // Both helpers start with the same prologue: push r15, r14, rsi, rdi, rbx.
 const ENTRY_BUILD_AWC_NAME: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53];
+// `mov rcx,[rax]; mov rdx,[rax+8]` at 0x4888A, right after the AWC load's
+// finder call and its null check.
+const ENTRY_AWC_LOADED: &[u8] = &[0x48, 0x8B, 0x08, 0x48, 0x8B, 0x50, 0x08];
 
 // `audRadioStation` offsets (verified against bbc-mods and this build's init/update code).
 const STATION_META: usize = 0x360;
@@ -137,6 +152,13 @@ static HOOK_FIND_FILE: AtomicU64 = AtomicU64::new(0);
 /// pointer is process-lifetime; the title may read it from any thread.
 static REDIRECT_TO: AtomicUsize = AtomicUsize::new(0);
 static SEEN_REDIRECTS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+/// Last name the AWC builder was asked for (before any redirect), used to
+/// compute the channel id the title expects for that song.
+static LAST_AWC_REQUEST: Mutex<Option<String>> = Mutex::new(None);
+static HOOK_AWC_LOADED: AtomicU64 = AtomicU64::new(0);
+static HOOK_AWC_STREAM: AtomicU64 = AtomicU64::new(0);
+static SEEN_AWC_RECORDS: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
+static SEEN_AWC_STREAMS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
 /// Flash FM's config record is 392 bytes (0x188). The first 0x124 bytes are the
 /// header and the 19 entries; the remaining 0x64 bytes are **not slack**: they
@@ -375,7 +397,13 @@ fn read_cstr(a: usize, max: usize) -> Option<String> {
     let end = b.iter().position(|&c| c == 0).unwrap_or(max);
     let s: String = b[..end]
         .iter()
-        .map(|&c| if (0x20..0x7f).contains(&c) { c as char } else { '?' })
+        .map(|&c| {
+            if (0x20..0x7f).contains(&c) {
+                c as char
+            } else {
+                '?'
+            }
+        })
         .collect();
     if s.is_empty() {
         None
@@ -1224,6 +1252,12 @@ unsafe extern "C" fn before_build_awc_name(regs: *mut Regs) {
     let Some(name) = read_cstr(r.r8 as usize, 128) else {
         return;
     };
+    // Remember what the title asked for, before any redirect: that name's hash
+    // is the channel id the engine expects inside the loaded AWC. Resident/SFX
+    // banks are irrelevant here and would overwrite the last song request.
+    if name.to_ascii_lowercase().contains("radiostation") {
+        *LAST_AWC_REQUEST.lock().unwrap_or_else(|e| e.into_inner()) = Some(name.clone());
+    }
 
     // Opt-in write test: swap the name before the builder appends ".awc".
     let mut rewritten = false;
@@ -1315,6 +1349,300 @@ unsafe extern "C" fn before_find_file(regs: *mut Regs) {
     ));
 }
 
+/// Jenkins one-at-a-time hash: the title's string id (case-insensitive).
+fn joaat(text: &str) -> u32 {
+    let mut hash = 0u32;
+    for byte in text.to_ascii_lowercase().bytes() {
+        hash = hash.wrapping_add(byte as u32);
+        hash = hash.wrapping_add(hash << 10);
+        hash ^= hash >> 6;
+    }
+    hash = hash.wrapping_add(hash << 3);
+    hash ^= hash >> 11;
+    hash.wrapping_add(hash << 15)
+}
+
+/// The 29-bit wave/channel id for a bank: `joaat(leaf)` with the top three bits
+/// cleared, matching the id stored in the AWC and the audio-config record.
+fn song_id(name: &str) -> u32 {
+    let leaf = name
+        .rsplit(|ch| ch == '\\' || ch == '/')
+        .next()
+        .unwrap_or(name);
+    joaat(leaf.trim()) & 0x1fff_ffff
+}
+
+fn is_adat(address: usize) -> bool {
+    if address < 0x10000 {
+        return false;
+    }
+    let mut magic = [0u8; 4];
+    if !mem::bytes(address, &mut magic) || &magic != b"ADAT" {
+        return false;
+    }
+    mem::u32(address + 12).is_some_and(|size| (20..=0x4000).contains(&size))
+}
+
+/// The finder returns `{object, size}`. The loaded AWC bytes are either the
+/// record itself or a pointer inside the object it names; look for the `ADAT`
+/// magic rather than guessing an offset.
+fn find_adat_buffer(record: usize, object: usize) -> usize {
+    if is_adat(record) {
+        return record;
+    }
+    if object < 0x10000 {
+        return 0;
+    }
+    if is_adat(object) {
+        return object;
+    }
+    for offset in (0..0x800).step_by(8) {
+        let Some(value) = mem::u64(object + offset) else {
+            break;
+        };
+        let pointer = value as usize;
+        if is_adat(pointer) {
+            return pointer;
+        }
+    }
+    0
+}
+
+/// Rewrite the wave-pack channel ids inside a loaded AWC so they match the
+/// requested bank name. The engine resolves the song's channel by
+/// `joaat(bank)`; a redirected file still carries the donor's id, which is why
+/// the name swap played silence. Returns a short description of the changes.
+fn patch_awc_ids(buffer: usize, limit: usize, id: u32) -> Option<Vec<String>> {
+    let mut head = [0u8; 16];
+    if !mem::bytes(buffer, &mut head) || &head[..4] != b"ADAT" {
+        return None;
+    }
+    let flags = u32::from_le_bytes(head[4..8].try_into().ok()?);
+    let streams = u32::from_le_bytes(head[8..12].try_into().ok()?) as usize;
+    let header_size = u32::from_le_bytes(head[12..16].try_into().ok()?) as usize;
+    if streams == 0 || streams > 64 || !(20..=0x4000).contains(&header_size) {
+        return None;
+    }
+    if limit > 0 && header_size > limit {
+        return None;
+    }
+
+    let mut position = 16usize;
+    if flags & 0x0040_0000 != 0 {
+        position += 4;
+    }
+    if flags & 0x0001_0000 != 0 {
+        position += streams * 2;
+    }
+    if flags & 0x0020_0000 != 0 {
+        position += (streams + 1) * 4;
+    }
+    let info_at = position;
+    position += streams * 4;
+    if position > header_size {
+        return None;
+    }
+
+    let mut tag_total = 0usize;
+    for index in 0..streams {
+        let packed = mem::u32(buffer + info_at + index * 4)?;
+        tag_total += (packed >> 29) as usize;
+    }
+    if position + tag_total * 8 > header_size {
+        return None;
+    }
+
+    let mut changes = Vec::new();
+    for index in 0..streams {
+        let at = buffer + info_at + index * 4;
+        let packed = mem::u32(at)?;
+        let old = packed & 0x1fff_ffff;
+        if old != 0 && old != id && mem::force_write_u32(at, (packed & 0xe000_0000) | id) {
+            changes.push(format!("stream{index} 0x{old:08x}->0x{id:08x}"));
+        }
+    }
+    for tag in 0..tag_total {
+        let Some(word) = mem::u64(buffer + position + tag * 8) else {
+            break;
+        };
+        let kind = (word >> 56) & 0xff;
+        let relative = (word & 0x0fff_ffff) as usize;
+        if kind != 0x48 || relative + 16 > header_size {
+            continue;
+        }
+        let count = mem::u32(buffer + relative + 8).unwrap_or(1) as usize;
+        for channel in 0..count.min(8) {
+            let at = buffer + relative + 12 + channel * 16;
+            if at + 4 > buffer + header_size {
+                break;
+            }
+            let Some(old) = mem::u32(at) else {
+                break;
+            };
+            if old != id && mem::force_write_u32(at, id) {
+                changes.push(format!("channel{channel} 0x{old:08x}->0x{id:08x}"));
+            }
+        }
+    }
+    Some(changes)
+}
+
+type DeviceOpenFn = unsafe extern "C" fn(usize, usize, usize, u8) -> usize;
+
+/// Wraps the streaming bank reader's device open (`call 0x142A89670`). The
+/// title's own bank reader reaches this call for every AWC it streams. We let
+/// the real open run, inspect the mapping it produced (out pointer in `r8`),
+/// patch the channel id if it is a radio song, and then skip the duplicate call
+/// the thunk would make. `r9b` is the "mapped" flag passed by the caller.
+unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
+    HOOK_AWC_STREAM.fetch_add(1, Ordering::Relaxed);
+    let r = unsafe { &mut *regs };
+    let Some(path) = read_cstr(r.rdx as usize, 260) else {
+        r.rax = 0;
+        return;
+    };
+    let lower = path.to_ascii_lowercase();
+    if !lower.contains("radiostation") || !lower.contains(".awc") {
+        r.rax = 0;
+        return;
+    }
+
+    let base = crate::base();
+    if base == 0 {
+        r.rax = 0;
+        return;
+    }
+    let open: DeviceOpenFn = unsafe { std::mem::transmute(base + RVA_DEVICE_OPEN) };
+    let ret = unsafe {
+        open(
+            r.rcx as usize,
+            r.rdx as usize,
+            r.r8 as usize,
+            (r.r9 & 0xff) as u8,
+        )
+    };
+    let data = mem::u64(r.r8 as usize).unwrap_or(0) as usize;
+
+    let fresh = {
+        let mut seen = SEEN_AWC_STREAMS.lock().unwrap_or_else(|e| e.into_inner());
+        let set = seen.get_or_insert_with(HashSet::new);
+        set.len() < 4096 && set.insert(path.clone())
+    };
+    if fresh {
+        log(&format!(
+            "[awc] stream \"{path}\" data=0x{data:x} mag={}",
+            if is_adat(data) {
+                "ADAT".to_string()
+            } else {
+                read_hex(data, 4)
+            }
+        ));
+    }
+    if is_adat(data) {
+        if let Some(name) = LAST_AWC_REQUEST
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            if name.to_ascii_lowercase().contains("radiostation") {
+                let id = song_id(&name);
+                match patch_awc_ids(data, 0, id) {
+                    Some(changes) if changes.is_empty() => {}
+                    Some(changes) => log(&format!(
+                        "[awc] id patch \"{name}\" -> 0x{id:08x}: {}",
+                        changes.join(", ")
+                    )),
+                    None => {
+                        if fresh {
+                            log(&format!(
+                                "[awc] id patch \"{name}\" -> 0x{id:08x}: header not parsable"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Skip the call the thunk would otherwise make; the out slots are filled.
+    r.rax = if ret == 0 { 1 } else { ret as u64 };
+}
+
+/// Runs immediately after the AWC loader's device-finder call, before the
+/// wave-pack vtable parses the file. Logs the resolved record once and, when
+/// `patch_awc_id` is on, makes the loaded file answer to the requested song id.
+unsafe extern "C" fn after_awc_loaded(regs: *mut Regs) {
+    HOOK_AWC_LOADED.fetch_add(1, Ordering::Relaxed);
+    if !CONFIG.get().is_some_and(|c| c.patch_awc_id) {
+        return;
+    }
+    let r = unsafe { &*regs };
+    let record = r.rax as usize;
+    if record < 0x10000 {
+        return;
+    }
+    let object = mem::u64(record).unwrap_or(0) as usize;
+    let size = mem::u64(record + 8).unwrap_or(0) as usize;
+    let data = find_adat_buffer(record, object);
+
+    let first = {
+        let mut seen = SEEN_AWC_RECORDS.lock().unwrap_or_else(|e| e.into_inner());
+        let set = seen.get_or_insert_with(HashSet::new);
+        set.len() < 4096 && set.insert(record)
+    };
+    if first {
+        log(&format!(
+            "[awc] loaded record=0x{record:x} object=0x{object:x} size=0x{size:x} data=0x{data:x}"
+        ));
+    }
+    if data == 0 {
+        if first {
+            log(
+                "[awc] loaded: no ADAT buffer in the record or the first 0x800 bytes of the object",
+            );
+        }
+        return;
+    }
+    if first {
+        log(&format!("[awc] loaded head={}", read_hex(data, 0x30)));
+    }
+
+    let name = LAST_AWC_REQUEST
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let Some(name) = name else {
+        return;
+    };
+    if !name.to_ascii_lowercase().contains("radiostation") {
+        return;
+    }
+    let id = song_id(&name);
+    let limit = if size > 0x1000 { size } else { 0 };
+    match patch_awc_ids(data, limit, id) {
+        Some(changes) if changes.is_empty() => {
+            if first {
+                log(&format!(
+                    "[awc] id patch requested 0x{id:08x}: already matches"
+                ));
+            }
+        }
+        Some(changes) => {
+            log(&format!(
+                "[awc] id patch \"{name}\" -> 0x{id:08x}: {}",
+                changes.join(", ")
+            ));
+        }
+        None => {
+            if first {
+                log(&format!(
+                    "[awc] id patch \"{name}\" -> 0x{id:08x}: not a parsable AWC header"
+                ));
+            }
+        }
+    }
+}
+
 unsafe extern "C" fn before_lookup_record(regs: *mut Regs) {
     if !CONFIG.get().is_some_and(|c| c.trace_track_lookup) {
         return;
@@ -1375,6 +1703,21 @@ pub fn install(base: usize) -> Result<String, String> {
         }
     }
 
+    if CONFIG.get().is_some_and(|c| c.patch_awc_id) {
+        // The streaming bank reader is the path the live log names for radio
+        // songs; wrap its device open so the mapped bytes can be inspected.
+        match redirect_call(
+            base + RVA_AWC_STREAM_OPEN_CALL,
+            base + RVA_DEVICE_OPEN,
+            at_awc_stream_open,
+            true,
+            "AWC stream open",
+        ) {
+            Ok(p) => patches.push(p),
+            Err(e) => notes.push(e),
+        }
+    }
+
     let mut place = |rva: usize, entry: &[u8], before: crate::hook::Before, what: &'static str| {
         match hook_entry(base + rva, entry, before, what) {
             Ok(p) => patches.push(p),
@@ -1428,13 +1771,21 @@ pub fn install(base: usize) -> Result<String, String> {
     // for; both are skipped entirely when the trace/redirect is off.
     let awc_trace = CONFIG
         .get()
-        .is_some_and(|c| c.trace_awc || c.trace_awc_paths || c.redirect_awc);
+        .is_some_and(|c| c.trace_awc || c.trace_awc_paths || c.redirect_awc || c.patch_awc_id);
     if awc_trace {
         place(
             RVA_BUILD_AWC_NAME,
             ENTRY_BUILD_AWC_NAME,
             before_build_awc_name,
             "AWC filename builder",
+        );
+    }
+    if CONFIG.get().is_some_and(|c| c.patch_awc_id) {
+        place(
+            RVA_AWC_LOADED,
+            ENTRY_AWC_LOADED,
+            after_awc_loaded,
+            "AWC load boundary",
         );
     }
     if CONFIG.get().is_some_and(|c| c.trace_awc_paths) {

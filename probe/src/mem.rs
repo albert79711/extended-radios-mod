@@ -4,7 +4,7 @@ use std::ffi::c_void;
 
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Memory::{
-    VirtualQuery, MEMORY_BASIC_INFORMATION, MEM_COMMIT, PAGE_EXECUTE_READWRITE,
+    VirtualProtect, VirtualQuery, MEMORY_BASIC_INFORMATION, MEM_COMMIT, PAGE_EXECUTE_READWRITE,
     PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS, PAGE_READWRITE, PAGE_WRITECOPY,
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
@@ -66,6 +66,31 @@ pub fn write_u32(address: usize, value: u32) -> bool {
     }
     // SAFETY: the page was just seen committed and writable.
     unsafe { std::ptr::write_unaligned(address as *mut u32, value) };
+    true
+}
+
+/// Writes one `u32` even on a read-only mapping: temporarily protects the page,
+/// writes, then restores the old protection. Used to patch a loaded AWC header.
+pub fn force_write_u32(address: usize, value: u32) -> bool {
+    if address < 0x1_0000 {
+        return false;
+    }
+    if writable(address) {
+        // SAFETY: the page was just seen committed and writable.
+        unsafe { std::ptr::write_unaligned(address as *mut u32, value) };
+        return true;
+    }
+    let page = address & !0xfff;
+    let mut old = 0u32;
+    // SAFETY: a page of our own process; the call fails instead of faulting.
+    if unsafe { VirtualProtect(page as *const c_void, 0x1000, PAGE_READWRITE, &mut old) } == 0 {
+        return false;
+    }
+    // SAFETY: the page was just made writable.
+    unsafe { std::ptr::write_unaligned(address as *mut u32, value) };
+    let mut restored = 0u32;
+    // SAFETY: put back the protection the query reported.
+    unsafe { VirtualProtect(page as *const c_void, 0x1000, old, &mut restored) };
     true
 }
 

@@ -46,8 +46,10 @@ meta + 0x3C   track count (u32)
 meta + 0x40   12-byte track entries, count * 12
 ```
 
-For each entry, init takes the first u32 (the track hash), resolves it through the audio config's
-`type 0x1C` record lookup, and inserts the result into the station's track hash map:
+For each entry, init takes the first u32 (the entry hash), resolves it through the audio config's
+`type 0x1C` record lookup, then `0x1414D88E0` reads the resolved record's `+0x08` hash and inserts
+the playable record into the station's track hash map. The entry hash is therefore the lookup
+name; the map key is the record's own identity.
 
 | Offset | Meaning |
 |---|---|
@@ -85,8 +87,10 @@ The lookup path used by init is:
 0x1414D88E0(station, record, flags)
 ```
 
-The probe hooks `0x144DD3550` and logs unique `type 0x1C` hashes when `trace_track_lookup=on`.
-That is the first step to mapping a station's 12-byte entries to actual config records.
+The probe hooks `0x1414D88E0` and logs each `(station, record)` pair and the first `0xC0` bytes of
+the record during station init. It also hooks `0x144DD3550` and logs unique `type 0x1C` hashes when
+`trace_track_lookup=on`. Together those are the first step to mapping a station's 12-byte entries
+to actual config records.
 
 ## 3. The 32 radio audio entities
 

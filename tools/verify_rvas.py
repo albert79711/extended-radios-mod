@@ -21,11 +21,15 @@ RVAS = {
     ),
     "audRadioStation::Init": (
         0x0242_ECB0,
-        "41 57 41 56 41 54 56 57 55 53 48 81",
+        "41 57 41 56 41 54 56 57 55 53 48 81 EC 80 00 00 00",
     ),
     "audRadioStation::Update": (
         0x050E_55F0,
         "56 57 48 81 EC 98 00 00 00 48 89 CE",
+    ),
+    "station track add": (
+        0x014D_88E0,
+        "41 57 41 56 56 57 55 53 48 83 EC 38",
     ),
     "audMixerSubmix::SetOutputVolumes": (
         0x04EE_DE30,

@@ -37,6 +37,7 @@ static LOG_LINES: AtomicU32 = AtomicU32::new(0);
 #[derive(Debug, Clone)]
 pub struct Config {
     pub dump_on_start: bool,
+    pub trace_add_track: bool,
     pub trace_update: bool,
     pub trace_track_lookup: bool,
     pub trace_submixes: bool,
@@ -48,6 +49,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             dump_on_start: true,
+            trace_add_track: true,
             trace_update: true,
             trace_track_lookup: false,
             trace_submixes: false,
@@ -109,6 +111,8 @@ fn load_config() -> Config {
         match k {
             "dump_on_start" if on => c.dump_on_start = true,
             "dump_on_start" if off => c.dump_on_start = false,
+            "trace_add_track" if on => c.trace_add_track = true,
+            "trace_add_track" if off => c.trace_add_track = false,
             "trace_update" if on => c.trace_update = true,
             "trace_update" if off => c.trace_update = false,
             "trace_track_lookup" if on => c.trace_track_lookup = true,
@@ -163,9 +167,10 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             .open(&file);
     }
     log(&format!(
-        "Extended Radios probe {VERSION} loaded (pid {}); config dump_on_start={} update={} lookup={} submixes={} redump={}s",
+        "Extended Radios probe {VERSION} loaded (pid {}); config dump_on_start={} add_track={} update={} lookup={} submixes={} redump={}s",
         unsafe { GetCurrentProcessId() },
         config.dump_on_start,
+        config.trace_add_track,
         config.trace_update,
         config.trace_track_lookup,
         config.trace_submixes,

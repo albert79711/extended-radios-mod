@@ -55,6 +55,7 @@ station), open the radio wheel, wait a few seconds, then close the title.
 
 ```ini
 dump_on_start=on
+trace_add_track=on
 trace_update=on
 trace_track_lookup=off
 trace_submixes=off

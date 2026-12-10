@@ -23,6 +23,7 @@ pub const RVA_RADIO_AUDIO_ENTITY: usize = 0x0AA2_82E0;
 pub const RVA_INIT_STATIONS: usize = 0x01DF_F060;
 pub const RVA_STATION_INIT: usize = 0x0242_ECB0;
 pub const RVA_STATION_UPDATE: usize = 0x050E_55F0;
+pub const RVA_ADD_TRACK: usize = 0x014D_88E0;
 pub const RVA_SET_OUTPUT_VOLUMES: usize = 0x04EE_DE30;
 pub const RVA_LOOKUP_RECORD: usize = 0x04DD_3550;
 
@@ -30,10 +31,14 @@ const ENTRY_INIT_STATIONS: &[u8] = &[
     0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xE0, 0x00, 0x00, 0x00,
 ];
 const ENTRY_STATION_INIT: &[u8] = &[
-    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81,
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00,
+    0x00,
 ];
 const ENTRY_STATION_UPDATE: &[u8] = &[
     0x56, 0x57, 0x48, 0x81, 0xEC, 0x98, 0x00, 0x00, 0x00, 0x48, 0x89, 0xCE,
+];
+const ENTRY_ADD_TRACK: &[u8] = &[
+    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38,
 ];
 const ENTRY_SET_OUTPUT_VOLUMES: &[u8] = &[
     0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38,
@@ -59,6 +64,7 @@ const RADIO_SLOTS_BASE: usize = 0xBEC8; // RadioDjSc, then DSP, M, S; 8 i16 each
 
 static LAST_TRACK: Mutex<Option<HashMap<usize, usize>>> = Mutex::new(None);
 static SEEN_STATIONS: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
+static SEEN_TRACK_ADDS: Mutex<Option<HashSet<(usize, usize)>>> = Mutex::new(None);
 static TRACK_HASHES: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
 static SUBMIX_LAST: Mutex<Option<HashMap<u32, u32>>> = Mutex::new(None);
 static LAST_MANAGER: AtomicUsize = AtomicUsize::new(0);
@@ -354,6 +360,38 @@ unsafe extern "C" fn before_station_init(regs: *mut Regs) {
     dump_station("init", station);
 }
 
+unsafe extern "C" fn before_add_track(regs: *mut Regs) {
+    if !CONFIG.get().is_some_and(|c| c.trace_add_track) {
+        return;
+    }
+    let r = unsafe { &*regs };
+    let station = r.rcx as usize;
+    let record = r.rdx as usize;
+    if station < 0x10000 || record < 0x10000 {
+        return;
+    }
+    let mut seen = SEEN_TRACK_ADDS.lock().unwrap_or_else(|e| e.into_inner());
+    let set = seen.get_or_insert_with(HashSet::new);
+    if set.len() >= 4096 || !set.insert((station, record)) {
+        return;
+    }
+    drop(seen);
+    let meta = u64_at(station + STATION_META).unwrap_or(0) as usize;
+    let station_hash = if meta > 0x10000 {
+        u32_at(meta + META_HASH).unwrap_or(0)
+    } else {
+        0
+    };
+    let map_key = u32_at(record + 8).unwrap_or(0);
+    log(&format!(
+        "[add] station=0x{station:x} hash={} record=0x{record:x} map_key=0x{map_key:08x} r8=0x{:x} r9=0x{:x}",
+        station_label(station_hash),
+        r.r8,
+        r.r9,
+    ));
+    log(&format!("[add] record[0..0xC0]={}", read_hex(record, 0xC0)));
+}
+
 unsafe extern "C" fn before_station_update(regs: *mut Regs) {
     if !CONFIG.get().is_some_and(|c| c.trace_update) {
         return;
@@ -491,6 +529,12 @@ pub fn install(base: usize) -> Result<String, String> {
         ENTRY_STATION_INIT,
         before_station_init,
         "audRadioStation::Init",
+    );
+    place(
+        RVA_ADD_TRACK,
+        ENTRY_ADD_TRACK,
+        before_add_track,
+        "station track add",
     );
     place(
         RVA_STATION_UPDATE,

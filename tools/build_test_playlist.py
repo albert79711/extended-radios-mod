@@ -46,6 +46,20 @@ def durations() -> dict[str, float]:
     return result
 
 
+def slot_keys() -> dict[str, str]:
+    """Map lower-case bank leaf -> live slot hash (catalog key)."""
+    result: dict[str, str] = {}
+    slots_path = ROOT / "catalog" / "native_slots.json"
+    if not slots_path.exists():
+        return result
+    slots = json.load(slots_path.open())["slots"]
+    for key, value in slots.items():
+        name = (value.get("bankName") or "").lower()
+        if name:
+            result.setdefault(name, key)
+    return result
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out-dir", default=str(PLAYLIST))
@@ -105,6 +119,12 @@ def main() -> int:
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
         made += 1
         print(f"[{index + 1:02d}/{len(leaves)}] {leaf} {seconds:.2f}s", flush=True)
+    keys = slot_keys()
+    slot_lines = [
+        f"{keys[leaf.lower()]} {leaf}" for leaf in leaves if leaf.lower() in keys
+    ]
+    (out / "donor_slots.txt").write_text("\n".join(slot_lines) + "\n")
+    print(f"wrote {out / 'donor_slots.txt'} ({len(slot_lines)} rows)")
     print(f"generated {made}, skipped {skipped}, bitrate {args.bitrate} -> {out}")
     return 0
 

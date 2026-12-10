@@ -217,6 +217,10 @@ static SEEN_ADAT_PARSE: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
 static SEEN_LOOKUP_HASHES: Mutex<Option<HashSet<(u32, u64)>>> = Mutex::new(None);
 /// `(id, caller)` pairs already logged by the name-by-id lookup.
 static SEEN_NAME_IDS: Mutex<Option<HashSet<(u32, u64)>>> = Mutex::new(None);
+/// Donor-handle lookups seen during playback, independent of the trace flags.
+static SEEN_DONOR_LOOKUPS: Mutex<Option<HashSet<(u32, u64)>>> = Mutex::new(None);
+/// One-shot post-Init track-map/registry dump.
+static POST_INIT_DUMPED: AtomicUsize = AtomicUsize::new(0);
 
 /// Flash FM's config record is 392 bytes (0x188). The first 0x124 bytes are the
 /// header and the 19 entries; the remaining 0x64 bytes are **not slack**: they
@@ -979,6 +983,19 @@ pub fn poll_player(base: usize) -> bool {
     PLAYER_PROGRAM.store(program, Ordering::Release);
     PLAYER_TRACK.store(track, Ordering::Release);
 
+    if let Some(config) = CONFIG.get() {
+        if config.dump_post_init
+            && hash == EXPERIMENT_STATION
+            && POST_INIT_DUMPED.swap(1, Ordering::AcqRel) == 0
+            && u32_at(station + STATION_TRACK_MAP_COUNT).unwrap_or(0) > 0
+        {
+            log("[postinit] dumping the station's post-Init maps");
+            dump_station("postinit", station);
+            dump_meta_tail("postinit", station);
+            dump_active_program("postinit", station);
+        }
+    }
+
     if station != prev_station {
         log(&format!(
             "[player] tuned station=0x{station:x} hash={} meta=0x{meta:x} program=0x{program:x} track=0x{track:x}",
@@ -993,6 +1010,14 @@ pub fn poll_player(base: usize) -> bool {
         dump_station("player", station);
         dump_meta_tail("player", station);
         dump_active_program("player", station);
+        if track > 0x10000 {
+            let slot = u32_at(track + 8).unwrap_or(0);
+            if let Some(leaf) = donor_leaf_for_slot(slot) {
+                log(&format!(
+                    "[donor] ACTIVE leaf=\"{leaf}\" slot=0x{slot:08x} station=0x{hash:08x} program=0x{program:x} track=0x{track:x}"
+                ));
+            }
+        }
         return true;
     }
 
@@ -1010,6 +1035,14 @@ pub fn poll_player(base: usize) -> bool {
             "[player] track change station={} program=0x{program:x} track=0x{track:x}",
             station_label(hash)
         ));
+        if track > 0x10000 {
+            let slot = u32_at(track + 8).unwrap_or(0);
+            if let Some(leaf) = donor_leaf_for_slot(slot) {
+                log(&format!(
+                    "[donor] ACTIVE leaf=\"{leaf}\" slot=0x{slot:08x} station=0x{hash:08x} program=0x{program:x} track=0x{track:x}"
+                ));
+            }
+        }
         dump_current_track("player", station, program);
         return true;
     }
@@ -1360,15 +1393,22 @@ unsafe extern "C" fn before_build_awc_name(regs: *mut Regs) {
         }
     }
 
-    if !CONFIG.get().is_some_and(|c| c.trace_awc) {
+    let Some(config) = CONFIG.get() else {
+        return;
+    };
+    if !config.trace_awc {
         return;
     }
     // Resident/SFX banks dominate the builder calls; radio songs are the
     // `Core.RadioStation.<folder>\<leaf>` paths.
     if !rewritten
-        && !CONFIG.get().is_some_and(|c| c.trace_awc_all)
+        && !config.trace_awc_all
         && !name.to_ascii_lowercase().contains("radiostation")
     {
+        return;
+    }
+    // Per-station filter: keep only the requested source station folders.
+    if !source_allowed(config, &name) {
         return;
     }
     let mut seen = SEEN_AWC_NAMES.lock().unwrap_or_else(|e| e.into_inner());
@@ -1393,8 +1433,15 @@ unsafe extern "C" fn before_build_awc_name(regs: *mut Regs) {
         0
     };
     let station = player_hash();
+    let source = source_folder(&name).unwrap_or_else(|| "?".into());
+    let leaf = leaf_name(&name);
+    let donor = config
+        .donor_slots
+        .iter()
+        .any(|(_, known)| known.eq_ignore_ascii_case(leaf));
     log(&format!(
-        "[awc] bank=\"{name}\" station=0x{station:08x} slot=0x{slot:08x} caller=RVA 0x{caller:x}"
+        "[awc] bank=\"{name}\" source=\"{source}\" donor={} station=0x{station:08x} slot=0x{slot:08x} caller=RVA 0x{caller:x}",
+        if donor { "yes" } else { "no" }
     ));
 }
 
@@ -1767,6 +1814,47 @@ fn leaf_name(key: &str) -> &str {
     key.rsplit(['\\', '/']).next().unwrap_or(key)
 }
 
+/// The station folder from a `Core.RadioStation.<folder>\<leaf>` key.
+fn source_folder(key: &str) -> Option<String> {
+    let lower = key.to_ascii_lowercase();
+    let at = lower.find("radiostation.")? + "radiostation.".len();
+    let rest = &lower[at..];
+    let end = rest.find(['\\', '/']).unwrap_or(rest.len());
+    (end > 0).then(|| rest[..end].to_string())
+}
+
+fn source_allowed(config: &crate::Config, key: &str) -> bool {
+    if config.trace_source_station.is_empty() {
+        return true;
+    }
+    let Some(source) = source_folder(key) else {
+        return true;
+    };
+    config
+        .trace_source_station
+        .split(',')
+        .map(|part| part.trim().to_ascii_lowercase())
+        .filter(|part| !part.is_empty())
+        .any(|part| part == source)
+}
+
+fn is_donor_handle(config: &crate::Config, hash: u32) -> bool {
+    let key = hash & 0x7fff_ffff;
+    config
+        .experiment_entries
+        .iter()
+        .any(|handle| *handle == hash || (*handle & 0x7fff_ffff) == key)
+}
+
+fn donor_leaf_for_slot(slot: u32) -> Option<String> {
+    CONFIG
+        .get()?
+        .donor_slots
+        .iter()
+        .find(|(key, _)| *key == slot)
+        .map(|(_, leaf)| leaf.clone())
+}
+
 /// Prefer a file generated specifically for this donor leaf
 /// (`<playlist_dir>\<leaf>.awc`), so its AWC already declares the right id.
 fn playlist_leaf_file(dir: &str, leaf: &str) -> Option<String> {
@@ -1841,6 +1929,12 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
         {
             let key = bank_key(&path);
             let leaf = leaf_name(&key);
+            let source = source_folder(&key).unwrap_or_else(|| "?".into());
+            let log_source = source_allowed(config, &key);
+            let donor = config
+                .donor_slots
+                .iter()
+                .any(|(_, known)| known.eq_ignore_ascii_case(leaf));
             if let Some(file) = playlist_leaf_file(&config.serve_playlist_dir, leaf) {
                 let Ok(serve) = CString::new(file.clone()) else {
                     r.rax = 0;
@@ -1857,9 +1951,10 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
                 };
                 let status = mem::u32(r.rcx as usize).unwrap_or(0);
                 let size = mem::u64(r.r8 as usize).unwrap_or(0);
-                if PLAYLIST_LOGGED.fetch_add(1, Ordering::Relaxed) < 64 {
+                if log_source && PLAYLIST_LOGGED.fetch_add(1, Ordering::Relaxed) < 64 {
                     log(&format!(
-                        "[playlist] station=0x{station:08x} \"{key}\" -> \"{file}\" ret=0x{ret:x} status=0x{status:08x} size=0x{size:x}"
+                        "[playlist] source=\"{source}\" donor={} station=0x{station:08x} \"{key}\" -> \"{file}\" ret=0x{ret:x} status=0x{status:08x} size=0x{size:x}",
+                        if donor { "yes" } else { "no" }
                     ));
                 }
                 let ok = status != u32::MAX && size != 0;
@@ -1872,10 +1967,11 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let set = skipped.get_or_insert_with(HashSet::new);
-            if set.len() < 64 && set.insert(key.clone()) {
+            if log_source && set.len() < 64 && set.insert(key.clone()) {
                 drop(skipped);
                 log(&format!(
-                    "[playlist] skip \"{key}\" (no {leaf}.awc in the playlist folder)"
+                    "[playlist] source=\"{source}\" donor={} skip \"{key}\" (no {leaf}.awc in the playlist folder)",
+                    if donor { "yes" } else { "no" }
                 ));
             }
         }
@@ -2065,6 +2161,16 @@ unsafe extern "C" fn before_lookup_record(regs: *mut Regs) {
     let kind = r.r8 as u32;
     let hash = r.rdx as u32;
     let caller = r.ret.wrapping_sub(crate::base() as u64);
+    if is_donor_handle(config, hash) {
+        let mut seen = SEEN_DONOR_LOOKUPS.lock().unwrap_or_else(|e| e.into_inner());
+        let set = seen.get_or_insert_with(HashSet::new);
+        if set.len() < 4096 && set.insert((hash, caller)) {
+            drop(seen);
+            log(&format!(
+                "[donor] record lookup key=0x{hash:08x} type=0x{kind:x} caller=0x{caller:x}"
+            ));
+        }
+    }
     // `trace_lookups` is the identity diagnostic: only the two callers that
     // matter (Init's station default type 0x15 and AddTrack's group lookup).
     // `trace_track_lookup` keeps the older, unfiltered group-lookup view.
@@ -2089,12 +2195,25 @@ unsafe extern "C" fn before_lookup_record(regs: *mut Regs) {
 /// `0x144DD3330(hash, &key)`: the hash -> config-key step used by `AddTrack`
 /// for the wrapper's group and by init for the pool entry hash.
 unsafe extern "C" fn before_lookup_hash(regs: *mut Regs) {
-    if !CONFIG.get().is_some_and(|c| c.trace_lookups) {
+    let Some(config) = CONFIG.get() else {
         return;
-    }
+    };
     let r = unsafe { &*regs };
     let hash = r.rcx as u32;
     let caller = r.ret.wrapping_sub(crate::base() as u64);
+    if is_donor_handle(config, hash) {
+        let mut seen = SEEN_DONOR_LOOKUPS.lock().unwrap_or_else(|e| e.into_inner());
+        let set = seen.get_or_insert_with(HashSet::new);
+        if set.len() < 4096 && set.insert((hash, caller)) {
+            drop(seen);
+            log(&format!(
+                "[donor] hash lookup handle=0x{hash:08x} caller=0x{caller:x}"
+            ));
+        }
+    }
+    if !config.trace_lookups {
+        return;
+    }
     // Init resolves the pool entry hash; AddTrack resolves the wrapper's group.
     if !matches!(caller, 0x242_ED53 | 0x14D_8911 | 0x242_EE31) {
         return;

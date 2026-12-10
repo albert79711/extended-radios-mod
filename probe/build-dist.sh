@@ -52,6 +52,7 @@ fi
 # Keep the synthetic test playlist and its donor map in sync. Real user songs
 # are not stored here.
 cp "$root/playlists/flash_fm/donors.txt" "$dist/extended-radios/flash_fm/donors.txt"
+cp "$root/playlists/flash_fm/donor_slots.txt" "$dist/extended-radios/flash_fm/donor_slots.txt"
 if compgen -G "$root/playlists/flash_fm/*.awc" >/dev/null; then
     rm -f "$dist/extended-radios/flash_fm/"*.awc
     cp "$root"/playlists/flash_fm/*.awc "$dist/extended-radios/flash_fm/"
@@ -63,6 +64,7 @@ Copy the contents of this folder into the game's `mods` folder:
   extended-radios-probe.dll
   extended-radios.ini
   extended-radios/flash_fm/donors.txt
+  extended-radios/flash_fm/donor_slots.txt
   extended-radios/flash_fm/*.awc
 
 Then start the title, load a save, and tune to Flash FM. The shipped INI uses

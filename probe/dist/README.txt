@@ -3,6 +3,7 @@ Copy the contents of this folder into the game's `mods` folder:
   extended-radios-probe.dll
   extended-radios.ini
   extended-radios/flash_fm/donors.txt
+  extended-radios/flash_fm/donor_slots.txt
   extended-radios/flash_fm/*.awc
 
 Then start the title, load a save, and tune to Flash FM. The shipped INI uses

@@ -88,6 +88,23 @@ share. Add more **distinct** donor handles instead. Do **not** use
 `experiment_meta_keep_native=off` yet: replacing the pool currently destabilises
 the station record/lookup table and produces silence or rapid program changes.
 
+## Donor diagnostics
+
+`dump_post_init=on` dumps the target station's track map and registry once,
+after Init. `donor_slots.txt` maps each donor leaf to its live slot hash. The
+log then distinguishes the possible failure modes:
+
+```
+[donor] hash lookup handle=0x002028b3 caller=0x...     # entry was resolved
+[donor] record lookup key=0x002028b3 type=0x1c ...     # wrapper/bank resolved
+[donor] ACTIVE leaf="the_conversation" slot=0x51673eef # it became the current slot
+```
+
+`[awc] ... source="back_country_radio" donor=yes` means a donor bank was
+requested; `source` is the requested station folder, not the tuned station. Use
+`trace_source_station=flash_fm,back_country_radio` to keep only those sources
+in the log.
+
 ## Block length and bitrate
 
 The stock AWCs use blocks of about 30 s each: 254 subblocks of 2 KiB per 524,288-byte block, at

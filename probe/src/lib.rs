@@ -138,6 +138,16 @@ pub struct Config {
     pub serve_playlist_folder: String,
     /// Donor pool entry appended in `Custom` mode (Emotion 98.3 entry[1]).
     pub custom_donor: u32,
+    /// One-shot diagnostic: after the first player poll, dump the station's
+    /// post-Init track map and registry. This shows whether appended donors
+    /// actually reached the runtime structures.
+    pub dump_post_init: bool,
+    /// Comma-separated source station folders to keep in `[awc]`/`[playlist]`
+    /// logs (e.g. `flash_fm,back_country_radio`). Empty = log every source.
+    pub trace_source_station: String,
+    /// `donor_slots.txt` rows: `<slot_hash> <bank_leaf>`. Used to recognize a
+    /// donor when it becomes the player's current slot.
+    pub donor_slots: Vec<(u32, String)>,
 }
 
 impl Default for Config {
@@ -179,6 +189,9 @@ impl Default for Config {
             serve_playlist_station: 0x8929_0E4E,
             serve_playlist_folder: "flash_fm".into(),
             custom_donor: 0x0020_28C6,
+            dump_post_init: false,
+            trace_source_station: String::new(),
+            donor_slots: Vec::new(),
         }
     }
 }
@@ -354,6 +367,26 @@ fn read_entry_file(path: &Path) -> Vec<u32> {
         .collect()
 }
 
+/// Read `<slot-hash-hex> <bank-leaf>` rows used to recognize donor playback.
+fn read_slot_file(path: &Path) -> Vec<(u32, String)> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    text.lines()
+        .map(|line| line.split('#').next().unwrap_or("").trim())
+        .filter(|line| !line.is_empty())
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let key = parts.next()?;
+            let leaf = parts.next()?;
+            let key = key.trim_start_matches("0x").trim_start_matches("0X");
+            let key = u32::from_str_radix(key, 16).ok()?;
+            Some((key, leaf.to_string()))
+        })
+        .take(512)
+        .collect()
+}
+
 fn load_config() -> Config {
     let mut c = Config::default();
     let Some(path) = SELF_PATH.get() else {
@@ -402,6 +435,9 @@ fn load_config() -> Config {
         match k {
             "dump_on_start" if on => c.dump_on_start = true,
             "dump_on_start" if off => c.dump_on_start = false,
+            "dump_post_init" if on => c.dump_post_init = true,
+            "dump_post_init" if off => c.dump_post_init = false,
+            "trace_source_station" => c.trace_source_station = v.to_string(),
             "trace_add_track" if on => c.trace_add_track = true,
             "trace_add_track" if off => c.trace_add_track = false,
             "trace_update" if on => c.trace_update = true,
@@ -512,6 +548,7 @@ fn load_config() -> Config {
             };
             c.experiment_entries = read_entry_file(&file);
         }
+        c.donor_slots = read_slot_file(&Path::new(&c.serve_playlist_dir).join("donor_slots.txt"));
         if c.preset == Preset::Custom && c.experiment_entries.is_empty() {
             // An empty/missing donor file must not fall back to appending
             // copies of a stock entry.
@@ -561,7 +598,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             .open(&file);
     }
     log(&format!(
-        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} lookups={} submixes={} audio_chain={} awc={} awc_paths={} awc_all={} patch_id={} host_probe={} serve={} poll={}ms heartbeat={}s redump={}s",
+        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} lookups={} submixes={} audio_chain={} awc={} awc_paths={} awc_all={} patch_id={} host_probe={} serve={} poll={}ms heartbeat={}s redump={}s post_init={} source_filter=\"{}\" donor_slots={}",
         unsafe { GetCurrentProcessId() },
         SELF_PATH
             .get()
@@ -591,6 +628,9 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         config.player_poll_ms,
         config.heartbeat_seconds,
         config.redump_seconds,
+        config.dump_post_init,
+        config.trace_source_station,
+        config.donor_slots.len(),
     ));
     if config.serve_playlist {
         log(&format!(

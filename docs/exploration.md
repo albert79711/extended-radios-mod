@@ -382,6 +382,12 @@ hooks that parser and rewrites the ids there, guarded by the redirect target's i
 name prefix so unrelated ADAT files are untouched. The `[tick]` line now also counts `adat=` and
 `stream=` so the next log proves which path the song takes.
 
+That run played "Lazy" from `Core.RadioStation.flash_fm_unlockables\lazy` with normal audio. The
+redirect pattern still ended in a backslash (`Core.RadioStation.flash_fm\`), so the unlockables
+folder did not match and nothing was redirected. It is a useful control: the `0x1107C0` hook ran
+(`adat=326`) and the guards left the stock file alone. The preset pattern is now
+`Core.RadioStation.flash_fm` without the trailing backslash, covering both folders.
+
 The station folder is the station key without `radio_` (`flash_fm`, `dirty_south_classics`, …).
 While one station plays, the game preloads AWCs for others, and the cached slot printed with a
 request can be one song behind; the path leaf is the reliable identifier.

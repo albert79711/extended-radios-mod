@@ -27,7 +27,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.10.5";
+const VERSION: &str = "0.10.6";
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -201,7 +201,9 @@ fn apply_preset(c: &mut Config) {
             c.trace_add_track = false;
             c.trace_update = true;
             c.redirect_awc = true;
-            c.redirect_awc_from = "Core.RadioStation.flash_fm\\".into();
+            // No trailing backslash: Flash also uses `flash_fm_unlockables\`
+            // for bonus tracks, and the old prefix silently skipped it.
+            c.redirect_awc_from = "Core.RadioStation.flash_fm".into();
             c.redirect_awc_to = "Core.RadioStation.flash_fm\\fame_is_a_gun".into();
             // The donated file still carries Fame's channel id; the title looks
             // the song up by the requested name's id, so rewrite it in memory.

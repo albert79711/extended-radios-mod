@@ -1947,7 +1947,10 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
 /// `patch_awc_id` is on, makes the loaded file answer to the requested song id.
 unsafe extern "C" fn after_awc_loaded(regs: *mut Regs) {
     HOOK_AWC_LOADED.fetch_add(1, Ordering::Relaxed);
-    if !CONFIG.get().is_some_and(|c| c.patch_awc_id) {
+    let Some(c) = CONFIG.get() else {
+        return;
+    };
+    if !c.patch_awc_id {
         return;
     }
     let r = unsafe { &*regs };
@@ -1990,6 +1993,17 @@ unsafe extern "C" fn after_awc_loaded(regs: *mut Regs) {
     };
     if !name.to_ascii_lowercase().contains("radiostation") {
         return;
+    }
+    // Playlist serving: leave stock files alone; only the file the hook opened
+    // may be rewritten. Peek here (the ADAT parser consumes the marker).
+    if c.serve_playlist {
+        let served = LAST_SERVED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if served.as_deref() != Some(name.to_ascii_lowercase().as_str()) {
+            return;
+        }
     }
     let id = song_id(&name);
     let limit = if size > 0x1000 { size } else { 0 };

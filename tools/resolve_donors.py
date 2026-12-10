@@ -8,8 +8,10 @@ synthetic file then falls through to its native audio. That is why the old
 hardcoded donor list leaked "Friend Do Remix" and other VCRR tracks onto Flash.
 
 This tool keeps only wrappers with exactly one slot and one bank, i.e. a
-one-song program. It writes the same `<handle> <leaf>` lines the runtime reads
-from `donors.txt`.
+one-song program. It also skips preview/unlockable wrappers by default
+(subtype 0x04, V-Rock, or unknown banks), because those can transition after
+~30 s even when the slot duration is the full song. It writes the same
+`<handle> <leaf>` lines the runtime reads from `donors.txt`.
 
     python3 tools/resolve_donors.py --carve /path/to/audio.rpf
     python3 tools/resolve_donors.py --resource family86.bin --out /tmp/donors.txt
@@ -96,6 +98,11 @@ def main() -> int:
     ap.add_argument("--catalog", default=str(ROOT / "catalog" / "radio_stations.json"))
     ap.add_argument("--exclude-station", default="0x89290e4e")
     ap.add_argument("--out", default=str(ROOT / "playlists" / "flash_fm" / "donors.txt"))
+    ap.add_argument(
+        "--include-preview",
+        action="store_true",
+        help="include subtype-0x04/V-Rock/unknown single-slot previews",
+    )
     ap.add_argument("--check", action="store_true", help="only verify an existing donors file")
     args = ap.parse_args()
 
@@ -141,11 +148,20 @@ def main() -> int:
         name = bank_name(resource, bank_record[0], bank_record[1])
         if not name:
             continue
+        station = by_bank.get(name.lower())
+        if not args.include_preview:
+            # Subtype 0x04 and the V-Rock/unlockable wrappers are preview
+            # programs: the slot says full length, but the station transitions
+            # after ~30 s. Unknown banks are also excluded from the normal set.
+            if resource.data[offset + 1] == 0x04:
+                continue
+            if station == "V-Rock" or station is None:
+                continue
         row = resource.rows_by_key().get(key)
         if row is None:
             continue
         handle = 0x00200000 | row
-        if handle in target_handles or by_bank.get(name.lower()) == target_name:
+        if handle in target_handles or station == target_name:
             continue
         found.setdefault(name.lower(), handle)
 

@@ -418,6 +418,13 @@ uses that: at the AWC stream-open call (`0xFC242`) it calls the device open with
 original open. The rest of the pipeline is unchanged, so the parser hook still rewrites the ids to
 the scheduled song.
 
+**Confirmed live:** Flash displayed *That's Not My Name* (`0x0b01c598`) and played Fame is a Gun
+from the loose file. The open reported `status=0x108a size=0x2f7a90`, exactly `test.awc`'s length,
+so the mounted RPF was bypassed. Note the device open's return value is not a success flag
+(`ret=0x20c7000000001`), so success is detected from `status != 0xffffffff` plus a nonzero size.
+This is the last byte-source blocker solved: a user-supplied AWC now plays from the mods folder
+without repacking any archive.
+
 The station folder is the station key without `radio_` (`flash_fm`, `dirty_south_classics`, …).
 While one station plays, the game preloads AWCs for others, and the cached slot printed with a
 request can be one song behind; the path leaf is the reliable identifier.

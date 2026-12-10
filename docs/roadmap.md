@@ -106,11 +106,13 @@ Two candidates, decide with evidence:
       `mods/extended-radios-probe.dll` (status `0x108b`, size `0x48a00`). `platform:/`, `file:/`,
       `common:/` and `audio:/` forms all failed, so loose serving uses an absolute or `mods\`
       relative host path.
-- [ ] Run `preset=serve` with a stock-copy AWC at `mods\extended-radios\test.awc`: the hook
-      replaces the mounted-RPF open with the loose file, then the parser rewrites the ids.
-- [ ] Put a custom AWC in the mods folder, serve it through that prefix, and verify playback.
+- [x] Run `preset=serve` with a stock-copy AWC at `mods\extended-radios\test.awc`: the hook
+      replaced the mounted-RPF open with the loose file (`size=0x2f7a90`, status `0x108a`) and the
+      parser rewrote the ids. Flash displayed *That's Not My Name* and played Fame is a Gun.
+      Success is `status != 0xffffffff && size != 0`; the open's return value is not a flag.
+- [ ] Put a **custom** AWC (encoded from user audio) at that path and verify playback.
 - [ ] **Archive path**: keep as a fallback only; larp/another host overlay and RPF9 writing are not
-      needed if the stream substitution works.
+      needed now that stream substitution works.
 - [ ] Encode a test tone/song to the title's supported AWC codec (Opus/XMA2) and verify it plays.
 - [ ] Add an in-process transcode path: decode MP3/FLAC/WAV/OGG (Symphonia, `opus`) and mux Opus
       into ADAT/AWC, caching the result beside the source (`<song>.awc`), so users keep regular

@@ -9,10 +9,10 @@ host that loads `mods\*.dll`). All addresses are RVAs from the preferred image b
 `0x140000000`.
 
 > **Status:** research + probe. The probe is read-only by default; opt-in experiments relocate
-> Flash FM's metadata record and, in `preset=redirect`, rewrite the loaded AWC's channel id in
-> memory. The load boundary is now proven: Flash plays a donor song while displaying another
-> song's name. No game files are modified. The probe DLL is `extended-radios-probe.dll`
-> (source in `probe/`).
+> Flash FM's metadata record and rewrite the loaded AWC's channel id in memory. Both the load
+> boundary and the byte source are proven: `preset=serve` plays an AWC from a loose file under
+> `mods\` while displaying another song's name, and no game files are modified. The probe DLL is
+> `extended-radios-probe.dll` (source in `probe/`).
 
 ## The short answer
 

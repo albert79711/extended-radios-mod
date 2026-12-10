@@ -72,6 +72,10 @@ const STATION_PROGRAMS: usize = 0x18;
 const PROGRAM_CURRENT_TRACK: usize = 0x2F8;
 const STATION_TRACK_MAP: usize = 0x3B8;
 const STATION_TRACK_MAP_COUNT: usize = 0x3C0;
+/// Track registry used by `AddTrack`: `[station+0x3D0]` is the bucket array,
+/// `station+0x3D8` the bucket count, nodes are keyed by `kind1C+8`.
+const STATION_REGISTRY: usize = 0x3D0;
+const STATION_REGISTRY_COUNT: usize = 0x3D8;
 const META_FLAGS: usize = 0x01;
 const META_HASH: usize = 0x08;
 const META_WHEEL_POS: usize = 0x0C;
@@ -225,19 +229,36 @@ fn run_meta_experiment(station: usize, hash: u32) {
         ));
         return;
     }
-    let extra = if mode == crate::MetaExperiment::Append {
-        EXPERIMENT_APPEND
-    } else {
-        0
-    };
-    let new_count = count + extra;
-    let new_used = META_TRACKS + new_count * META_TRACK_STRIDE;
-    let new_len = new_used + tables.end - tables.used;
     let mut header = vec![0u8; tables.used];
     if !mem::bytes(meta, &mut header) {
         log("[experiment] could not read the metadata header; skipped");
         return;
     }
+    let mut extras: Vec<[u8; META_TRACK_STRIDE]> = Vec::new();
+    if mode == crate::MetaExperiment::Append {
+        if config.experiment_entries.is_empty() {
+            let entry: [u8; META_TRACK_STRIDE] = header
+                [META_TRACKS..META_TRACKS + META_TRACK_STRIDE]
+                .try_into()
+                .unwrap_or([0; META_TRACK_STRIDE]);
+            for _ in 0..EXPERIMENT_APPEND {
+                extras.push(entry);
+            }
+        } else {
+            for hash in &config.experiment_entries {
+                let mut entry = [0u8; META_TRACK_STRIDE];
+                entry[..4].copy_from_slice(&hash.to_le_bytes());
+                // Flash FM's entries all carry 0xffffffff / 0 in the tail
+                // fields; that is observed data, not an invented value.
+                entry[4..8].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
+                extras.push(entry);
+            }
+        }
+    }
+    let extra = extras.len();
+    let new_count = count + extra;
+    let new_used = META_TRACKS + new_count * META_TRACK_STRIDE;
+    let new_len = new_used + tables.end - tables.used;
     let mut tail = vec![0u8; tables.end - tables.used];
     if !mem::bytes(meta + tables.used, &mut tail) {
         log("[experiment] could not read the lookup table; skipped");
@@ -246,14 +267,11 @@ fn run_meta_experiment(station: usize, hash: u32) {
     let mut buffer = vec![0u8; new_len];
     buffer[..tables.used].copy_from_slice(&header);
     buffer[new_used..new_used + tail.len()].copy_from_slice(&tail);
+    for (i, entry) in extras.iter().enumerate() {
+        let at = META_TRACKS + (count + i) * META_TRACK_STRIDE;
+        buffer[at..at + META_TRACK_STRIDE].copy_from_slice(entry);
+    }
     if extra > 0 {
-        let entry: [u8; META_TRACK_STRIDE] = header[META_TRACKS..META_TRACKS + META_TRACK_STRIDE]
-            .try_into()
-            .unwrap_or([0; META_TRACK_STRIDE]);
-        for i in 0..extra {
-            let at = META_TRACKS + (count + i) * META_TRACK_STRIDE;
-            buffer[at..at + META_TRACK_STRIDE].copy_from_slice(&entry);
-        }
         buffer[META_TRACK_COUNT..META_TRACK_COUNT + 4]
             .copy_from_slice(&(new_count as u32).to_le_bytes());
     }
@@ -430,6 +448,7 @@ pub fn dump_station(tag: &str, station: usize) {
         }
     }
     dump_track_map(tag, station);
+    dump_track_registry(tag, station);
 }
 
 /// Metadata records are packed in one heap buffer. The delta between two
@@ -481,6 +500,38 @@ fn dump_track_map(tag: &str, station: usize) {
             break;
         }
     }
+}
+
+/// The registry `AddTrack` fills (`0x133AC30`). Its node count is how many
+/// pool entries actually became playable tracks; duplicates of an entry that
+/// resolve to the same kind-1C record share a key and do not add a node.
+fn dump_track_registry(tag: &str, station: usize) {
+    let map = u64_at(station + STATION_REGISTRY).unwrap_or(0) as usize;
+    let buckets = u32_at(station + STATION_REGISTRY_COUNT).unwrap_or(0) as usize;
+    if map < 0x10000 || buckets == 0 || buckets > 65536 {
+        log(&format!("[{tag}] registry buckets={buckets} map=0x{map:x}"));
+        return;
+    }
+    let mut nodes = 0usize;
+    for i in 0..buckets {
+        let mut node = u64_at(map + i * 8).unwrap_or(0) as usize;
+        let mut depth = 0;
+        while node > 0x10000 && depth < 64 && nodes < 8192 {
+            log(&format!(
+                "[{tag}] registry[{i:04}/{depth:02}] node=0x{node:x} key=0x{:08x} raw={}",
+                u32_at(node).unwrap_or(0),
+                read_hex(node, 0x20),
+            ));
+            node = u64_at(node + 0x10).unwrap_or(0) as usize;
+            depth += 1;
+            nodes += 1;
+        }
+        if nodes >= 8192 {
+            log(&format!("[{tag}] registry truncated at 8192 nodes"));
+            break;
+        }
+    }
+    log(&format!("[{tag}] registry buckets={buckets} nodes={nodes}"));
 }
 
 fn find_track_key(station: usize, target: usize) -> Option<u32> {
@@ -893,12 +944,19 @@ unsafe extern "C" fn before_add_track(regs: *mut Regs) {
     if !is_known_station(station_hash) && station != player_station() {
         return;
     }
-    let mut seen = SEEN_TRACK_ADDS.lock().unwrap_or_else(|e| e.into_inner());
-    let set = seen.get_or_insert_with(HashSet::new);
-    if set.len() >= 4096 || !set.insert((station, record)) {
-        return;
+    // The experiment station must log every call, including duplicates that
+    // resolve to the same record: that is how we count what Init processed.
+    let experimenting = station_hash == EXPERIMENT_STATION
+        && CONFIG
+            .get()
+            .is_some_and(|c| c.experiment_meta != crate::MetaExperiment::Off);
+    if !experimenting {
+        let mut seen = SEEN_TRACK_ADDS.lock().unwrap_or_else(|e| e.into_inner());
+        let set = seen.get_or_insert_with(HashSet::new);
+        if set.len() >= 4096 || !set.insert((station, record)) {
+            return;
+        }
     }
-    drop(seen);
     let map_key = u32_at(record + 8).unwrap_or(0);
     log(&format!(
         "[add] station=0x{station:x} hash={} record=0x{record:x} map_key=0x{map_key:08x} r8=0x{:x} r9=0x{:x}",

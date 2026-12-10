@@ -55,6 +55,8 @@ normally.
 [player] station[0..0x660]=...
 [player] meta_tail hash=... ptr=0x... count=19 used=0x124 writable=true table_at=0x... table_writable=true
 [player] meta_tables used=0x124 bucket_count=10 chain_at=0x178 chain_count=1 end=0x188 {0x000000b2,64,0x02}
+[player] registry[0000/00] node=0x... key=0x... raw=...
+[player] registry buckets=... nodes=19
 [player] meta[0..0x200]=...
 [player] programs count=3 array=0x...
 [player] program[00]=0x...
@@ -117,7 +119,7 @@ Flash FM's 392-byte metadata record is `header + 19 entries + lookup table`. The
 ```ini
 experiment_meta=off     ; read only (default)
 experiment_meta=copy    ; copy the record, repoint station+0x360, change nothing else
-experiment_meta=append  ; copy, insert four copies of entry[0] before the table, count 19 -> 23
+experiment_meta=append  ; copy, insert experiment_meta_entries before the table
 ```
 
 The probe copies the record into a buffer it owns, copies the table to
@@ -125,16 +127,28 @@ The probe copies the record into a buffer it owns, copies the table to
 pointer swap is safe; `append` then proves the count/table mechanics. Run `copy` for one short
 session before `append`.
 
+In `append` mode, `experiment_meta_entries` selects what to insert (comma-separated pool-entry
+hashes; empty means four copies of entry[0]):
+
+```ini
+experiment_meta=append
+experiment_meta_entries=0x002028cd   ; an Emotion 98.3 entry
+```
+
+A duplicate of entry[0] resolves to the same wrapper and is de-duplicated by the registry key, so
+it changes the count but adds no playable track. A **foreign** hash resolves to a different
+wrapper, should be registered as a new track, and can be heard on Flash FM.
+
 Expected on `append`:
 
 ```
-[experiment] Append meta 0x... -> 0x... count 19 -> 23 len=0x1b8 (used 0x124, table 0x64) bucket_count=10 chain_count=1
-[experiment] station ptr=... tracks=23 ...
+[experiment] Append meta 0x... -> 0x... count 19 -> 20 len=0x194 (used 0x130, table 0x64) bucket_count=10 chain_count=1
+[experiment] station ptr=... tracks=20 ...
+[experiment] registry buckets=... nodes=20
 ```
 
-If the metadata does not match the expected layout (count 19, table ending at 0x188), the probe
-logs `... skipped` and writes nothing. Duplicate entries may still be de-duplicated by the
-wrapper key at runtime; this is a mechanics test, not an audible one.
+and, on tuning Flash, `[player] registry ... nodes=20`. If the metadata does not match the
+expected layout (count 19, table ending at 0x188), the probe logs `... skipped` and writes nothing.
 
 ## Send back
 

@@ -27,7 +27,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.6.0";
+const VERSION: &str = "0.7.0";
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -54,6 +54,9 @@ pub struct Config {
     pub player_poll_ms: u64,
     pub heartbeat_seconds: u64,
     pub experiment_meta: MetaExperiment,
+    /// Pool-entry hashes to append in `Append` mode. Empty means "four copies
+    /// of Flash FM's entry[0]" (the original mechanics test).
+    pub experiment_entries: Vec<u32>,
     pub redump_seconds: u64,
     pub max_lines: u32,
 }
@@ -70,6 +73,7 @@ impl Default for Config {
             player_poll_ms: 250,
             heartbeat_seconds: 5,
             experiment_meta: MetaExperiment::Off,
+            experiment_entries: Vec::new(),
             redump_seconds: 0,
             max_lines: 200_000,
         }
@@ -142,6 +146,15 @@ fn load_config() -> Config {
             "trace_submixes" if off => c.trace_submixes = false,
             "player_poll_ms" => c.player_poll_ms = v.parse().unwrap_or(c.player_poll_ms),
             "heartbeat_seconds" => c.heartbeat_seconds = v.parse().unwrap_or(c.heartbeat_seconds),
+            "experiment_meta_entries" => {
+                c.experiment_entries = v
+                    .split(|ch: char| ch == ',' || ch.is_whitespace())
+                    .map(|t| t.trim().trim_start_matches("0x").trim_start_matches("0X"))
+                    .filter(|t| !t.is_empty())
+                    .filter_map(|t| u32::from_str_radix(t, 16).ok())
+                    .take(64)
+                    .collect();
+            }
             "experiment_meta" => {
                 c.experiment_meta = if v.eq_ignore_ascii_case("copy") {
                     MetaExperiment::Copy
@@ -224,8 +237,18 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     if config.experiment_meta != MetaExperiment::Off {
         log(&format!(
             "[experiment] armed: {:?} Flash FM's metadata during its init \
-             (the lookup table is preserved; nothing is written in place)",
-            config.experiment_meta
+             (the lookup table is preserved; nothing is written in place); entries={}",
+            config.experiment_meta,
+            if config.experiment_entries.is_empty() {
+                "4 x entry[0]".to_string()
+            } else {
+                config
+                    .experiment_entries
+                    .iter()
+                    .map(|h| format!("0x{h:08x}"))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            },
         ));
     }
 

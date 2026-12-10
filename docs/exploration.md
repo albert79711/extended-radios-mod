@@ -142,6 +142,30 @@ own, insert the new entries **between the entries and the table**, copy the tabl
 `0x40 + 12*new_count`, and repoint `station+0x360`. That is what probe 0.6.0's
 `experiment_meta=copy|append` does.
 
+### Relocation and append, live
+
+Both modes ran on the title:
+
+- `copy` relocated Flash FM's record (`0x10df878a4 -> 0x2626b9fb000`), kept `tracks=19`, and
+  playback was normal. Nothing in the title held a stale pointer to the original record.
+- `append` relocated it again (`0x10e0b7524 -> 0x2d4725455b0`) with `tracks=23`, table at
+  `meta+0x154`, `end=0x1b8`, and no crash. The probe's `AddTrack` counter went from **473** to
+  **477** calls between the two sessions, so the title's `Init` loop really iterated the 23
+  entries and passed the four appended ones to `AddTrack`.
+
+The four appended entries were copies of entry[0], so they resolved to the same wrapper record as
+entry[0]. `AddTrack` keys its registry (`station+0x3D0`, count at `+0x3D8`) by the resolved
+kind-1C record's `+8`, so they were de-duplicated: the pool has 23 entries, but only 19 distinct
+tracks became playable.
+
+That points to the next test: append a **foreign** entry from another station's pool. Its wrapper
+is different, so it should produce a new registry node and become part of Flash FM's rotation,
+with no custom audio involved. If that works, any audio-config track can be appended and the only
+remaining work is creating the config record/AWC for our own audio.
+
+Probe 0.7.0 adds `experiment_meta_entries=<hash,...>` for that test and dumps the registry nodes,
+so the log shows directly whether a new track was registered.
+
 ### What this means for adding songs
 
 Appending a track means inserting a 12-byte entry and rebuilding the record around it (the table

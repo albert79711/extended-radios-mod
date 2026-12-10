@@ -23,11 +23,15 @@ Each milestone should end with something runnable and a log, not only a theory.
 - [x] Map the metadata record exactly: header + entries + an inline lookup table whose position is
       `0x40 + 12*count`. Verified against every family-86 station record (`chain_end` equals the
       record's `byte_length`), so there is **no slack** after the track entries.
-- [ ] Run the safe relocation test (`experiment_meta=copy`) and confirm a normal session with
-      `tracks=19` after `station+0x360` points at the copied record.
-- [ ] Run `experiment_meta=append` and confirm `tracks 19 -> 23`, four extra `[add]` calls and no
-      crash. Duplicate entries are expected to be de-duplicated by the wrapper key; this test
-      proves the pool/count/table mechanics, not new audio.
+- [x] Run the safe relocation test (`experiment_meta=copy`): clean session, Flash `tracks=19`,
+      `station+0x360` pointed at the copied record and playback was normal.
+- [x] Run `experiment_meta=append`: clean session, Flash `tracks=23`, and the title's own
+      `AddTrack` call counter went from 473 to 477 — it really processed the four extra entries.
+      Duplicates resolve to the same wrapper record as entry[0], so they were de-duplicated by the
+      registry key; the mechanics are proven, not new audio.
+- [ ] Append one **foreign** pool entry (e.g. Emotion 98.3's `0x002028cd`) and confirm a new
+      registry node plus audible playback on Flash. This validates arbitrary config tracks in a
+      station pool before any custom AWC work.
   - Probe 0.5.1's in-place append crashed the title (`0x80000003`, terminate path reached from
     `AddTrack`): it overwrote the table's bucket count. 0.5.0 also never ran — the mods folder had
     the previous DLL. 0.5.1+ logs the version, INI path and experiment mode at startup.

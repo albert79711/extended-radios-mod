@@ -353,6 +353,9 @@ fn install_f166(
         return Err(Outcome::Retry);
     };
     let cat = cats + index * CAT_STRIDE;
+    if mem::u8(cat + CAT_VALID) != Some(1) {
+        return Err(Outcome::Retry);
+    }
     let (Some(data), Some(size_q), Some(table), Some(count), Some(capacity), Some(alt_count), Some(alt_table)) = (
         mem::u64(cat + CAT_DATA_BASE),
         mem::u64(cat + CAT_DATA_SIZE),
@@ -374,13 +377,8 @@ fn install_f166(
     if data != data_base || data < 0x1_0000 || table < 0x1_0000 || alt_table < 0x1_0000 {
         return Err(Outcome::Retry);
     }
-    if count != lib.stock_rows {
-        log(&format!(
-            "[library] family-166 rows {count} do not match the library's {}",
-            lib.stock_rows
-        ));
-        return Err(Outcome::Fatal);
-    }
+    // Family-166 rows are not the family-86 row count; the category is
+    // identified by the resolved template provider, not by a shared count.
 
     let Some(name_count) = mem::u32(cat + CAT_NAME_COUNT) else {
         return Err(Outcome::Retry);

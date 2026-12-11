@@ -2647,7 +2647,10 @@ pub fn install(base: usize) -> Result<String, String> {
                     name_by_id_detour as *const () as usize,
                     "stream name lookup",
                 ) {
-                    Ok(p) => patches.push(p),
+                    Ok(p) => {
+                        log("[install] stream name lookup hook installed");
+                        patches.push(p);
+                    }
                     Err(e) => notes.push(e),
                 }
             } else {

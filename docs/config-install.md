@@ -63,6 +63,15 @@ The read hook is the primary signal:
 A target entry will approach **11,030,779** bytes (family-86) or **15,574,463**
 bytes (family-166). The same entry pointer should recur across many chunk reads.
 
+The three direct calls to the declared-size accessor are also wrapped:
+
+```
+[config] size entry=0x... idx=0x6 size=11030779 (0xA83DDB)
+```
+
+That is the cleanest discriminator for the install hook, because it is available
+before the first byte is read.
+
 The scan is the secondary signal:
 
 ```

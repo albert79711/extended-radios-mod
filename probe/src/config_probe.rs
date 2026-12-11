@@ -15,10 +15,11 @@
 //!
 //! Nothing is written. The hook only reads registers and the state fields.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use crate::hook::{hook_entry, Patch, Regs};
+use crate::hook::{hook_entry, tail_call_chain, Patch, Regs};
 use crate::{log, mem, CONFIG};
 
 /// `0x140314330` absolute; RVA 0x314330 on image base 0x140000000.
@@ -42,6 +43,48 @@ struct ReadStats {
 
 static READS: Mutex<Option<HashMap<usize, ReadStats>>> = Mutex::new(None);
 
+/// Direct calls to the size accessor, found in the RPF helpers:
+/// `0x1428CD3F0`, `0x1428CD7F3`, `0x1428CF970`.
+const RVA_SIZE_CALLS: [usize; 3] = [0x028C_D3F0, 0x028C_D7F3, 0x028C_F970];
+static SIZE_ORIG: [AtomicUsize; 3] = [
+    AtomicUsize::new(0),
+    AtomicUsize::new(0),
+    AtomicUsize::new(0),
+];
+static SIZE_LOGGED: Mutex<Option<HashSet<(usize, u32)>>> = Mutex::new(None);
+
+type SizeFn = unsafe extern "C" fn(usize, u32) -> u64;
+
+fn log_size(entry: usize, index: u32, size: u64) {
+    let mut guard = SIZE_LOGGED.lock().unwrap_or_else(|e| e.into_inner());
+    let set = guard.get_or_insert_with(HashSet::new);
+    if set.len() >= 512 || !set.insert((entry, index)) {
+        return;
+    }
+    log(&format!(
+        "[config] size entry=0x{entry:X} idx=0x{index:X} size={size} (0x{size:X})"
+    ));
+}
+
+macro_rules! size_wrapper {
+    ($name:ident, $slot:expr) => {
+        unsafe extern "C" fn $name(entry: usize, index: u32) -> u64 {
+            let orig = SIZE_ORIG[$slot].load(Ordering::Relaxed);
+            if orig == 0 {
+                return 0;
+            }
+            let f: SizeFn = unsafe { std::mem::transmute(orig) };
+            let size = unsafe { f(entry, index) };
+            log_size(entry, index, size);
+            size
+        }
+    };
+}
+
+size_wrapper!(log_size0, 0);
+size_wrapper!(log_size1, 1);
+size_wrapper!(log_size2, 2);
+
 pub fn patches(base: usize) -> (Vec<Patch>, Vec<String>) {
     let mut patches = Vec::new();
     let mut notes = Vec::new();
@@ -56,6 +99,21 @@ pub fn patches(base: usize) -> (Vec<Patch>, Vec<String>) {
     ) {
         Ok(p) => patches.push(p),
         Err(e) => notes.push(e),
+    }
+
+    let wrappers: [usize; 3] = [
+        log_size0 as *const () as usize,
+        log_size1 as *const () as usize,
+        log_size2 as *const () as usize,
+    ];
+    for (slot, rva) in RVA_SIZE_CALLS.iter().enumerate() {
+        match tail_call_chain(base + rva, wrappers[slot], "RPF decoded-size call") {
+            Ok((p, orig)) => {
+                SIZE_ORIG[slot].store(orig, Ordering::Relaxed);
+                patches.push(p);
+            }
+            Err(e) => notes.push(e),
+        }
     }
     (patches, notes)
 }

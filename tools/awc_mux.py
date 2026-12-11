@@ -158,6 +158,7 @@ def build_music_awc(
     samples: int | None = None,
     markers: bytes = b"",
     extra: tuple[int, int, int] = (0, 0, 0),
+    descriptor_unknown: int = 0x11,
     chunk_bytes: int = CHUNK,
 ) -> bytes:
     """Build one ADAT music container from packetized 48 kHz Opus."""
@@ -206,7 +207,7 @@ def build_music_awc(
 
     descriptor = struct.pack("<3I", len(blocks), chunk_bytes, 1)
     descriptor += struct.pack(
-        "<IIHHBBH", channel_id, samples, 0x11, RATE, CODEC_OPUS, channels, 0xFFFF
+        "<IIHHBBH", channel_id, samples, descriptor_unknown, RATE, CODEC_OPUS, channels, 0xFFFF
     )
     block_table = struct.pack(f"<{len(starts)}I", *starts)
 

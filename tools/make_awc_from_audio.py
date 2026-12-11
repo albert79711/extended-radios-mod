@@ -86,6 +86,7 @@ def build(
     seconds: float | None = None,
     bitrate: int = 128000,
     extra: tuple[int, int, int] = (0, 0, 0),
+    descriptor_unknown: int = 0x11,
 ) -> tuple[bytes, float]:
     pcm, _decoded_seconds = decode_to_pcm(path, seconds)
     packets = encode_packets(pcm, bitrate=bitrate)
@@ -104,6 +105,7 @@ def build(
         samples=frames * 2,
         markers=markers,
         extra=extra,
+        descriptor_unknown=descriptor_unknown,
     ), frames / RATE
 
 
@@ -124,6 +126,11 @@ def main() -> int:
         default="0,0,0",
         help="comma-separated ADAT extra table",
     )
+    ap.add_argument(
+        "--descriptor-unknown",
+        default="0x11",
+        help="descriptor field at +16; stock raw music uses 0xff44, remuxes use 0x11",
+    )
     args = ap.parse_args()
     extra = tuple(int(x, 0) for x in args.extra.split(","))
     blob, seconds = build(
@@ -132,6 +139,7 @@ def main() -> int:
         seconds=args.seconds,
         bitrate=args.bitrate,
         extra=extra,
+        descriptor_unknown=int(args.descriptor_unknown, 0),
     )
     with open(args.out, "wb") as handle:
         handle.write(blob)

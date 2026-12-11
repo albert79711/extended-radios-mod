@@ -232,9 +232,12 @@ The offline join is in [`../catalog/native_slots.json`](../catalog/native_slots.
 This also resolves the earlier 190.50 s ambiguity: it is **1901**, not Bulletproof or Sexy Magic.
 
 The station folder is the station key without the `radio_` prefix (`flash_fm`,
-`dirty_south_classics`, …). The live log also shows the game preloading other stations' AWCs while
-one station plays, and the cached slot printed beside an AWC request can be one song behind, so
-match a request by its path leaf, not by the slot field.
+`dirty_south_classics`, …). All stations stream at runtime (NPC vehicles and placed radios), and
+the game also preloads the next song, so an AWC request is not necessarily the player's current
+track. The probe's `station=` field is the cached player station, not the requester. A 0.12.2
+`[awc]` line adds `player=yes/no`: `yes` means the requested leaf's id
+(`joaat(leaf) & 0x1fffffff`) equals the live current-track slot. Use that, not the folder alone,
+when deciding whether a request belongs to the tuned station.
 
 ## AWC container (what a custom track must be)
 

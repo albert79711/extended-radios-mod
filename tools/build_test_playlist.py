@@ -10,9 +10,14 @@ playlist is missing.
     python3 tools/build_test_playlist.py --force --bitrate 128000
 
 Each donor leaf is generated at the donor's native duration (or 180 s when the
-catalog has no duration) with a transposed test pattern. 128 kbps matches the
-stock AWC block structure; lower bitrates make each 0x80000 block much longer
-than the engine expects.
+catalog has no duration) with a transposed test pattern.
+
+The default is an adaptive bitrate that targets about 2.5 data blocks
+(`0x80000` bytes each). Stock music AWCs always have at least three blocks; a
+one-block file is a case the streamer does not handle and cuts out abruptly.
+The clamp keeps every test file between two and four blocks (and under ~2 MB),
+while giving short songs 64-80 kbps instead of the old 24 kbps. Pass `--bitrate`
+to force one value for an experiment.
 """
 from __future__ import annotations
 
@@ -29,6 +34,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PLAYLIST = ROOT / "playlists" / "flash_fm"
 TOOL = ROOT / "tools" / "make_test_awc.py"
+
+
+def adaptive_bitrate(seconds: float) -> int:
+    """Pick a bitrate that keeps an AWC between two and four data blocks.
+
+    One 0x80000 block holds about 3.2 s of 128 kbps audio, 6.8 s of 56 kbps and
+    26 s of 24 kbps. Stock music is always 128 kbps and at least ~86 s long, so
+    it never has fewer than three blocks. A one-block file is outside that
+    tested range and was observed to stop abruptly, while the 30 s block
+    boundary bug starts at eight blocks. Target ~2.5 blocks and clamp to a
+    28-80 kbps range.
+    """
+    target = 2.5 * 0x80000 / max(seconds, 1.0)
+    bitrate = int((target - 200.0) * 8.0)
+    bitrate = max(28000, min(80000, bitrate))
+    return int(round(bitrate / 1000.0)) * 1000
 
 
 def durations() -> dict[str, float]:
@@ -66,7 +87,12 @@ def slot_keys() -> dict[str, str]:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out-dir", default=str(PLAYLIST))
-    ap.add_argument("--bitrate", type=int, default=128000)
+    ap.add_argument(
+        "--bitrate",
+        type=int,
+        default=0,
+        help="force one bitrate; 0 selects the adaptive 2-4 block policy",
+    )
     ap.add_argument("--force", action="store_true", help="overwrite existing files")
     ap.add_argument("--keep-extra", action="store_true", help="keep .awc files not in donors.txt")
     ap.add_argument("--seconds", type=float, default=None, help="override every duration")
@@ -142,6 +168,7 @@ def main() -> int:
     def run(task: tuple[int, str, Path, float]) -> None:
         nonlocal made
         index, leaf, target, seconds = task
+        bitrate = args.bitrate or adaptive_bitrate(seconds)
         cmd = [
             sys.executable,
             str(TOOL),
@@ -154,13 +181,13 @@ def main() -> int:
             "--transpose",
             str(-12 + (index % cycle)),
             "--bitrate",
-            str(args.bitrate),
+            str(bitrate),
         ]
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
         with lock:
             made += 1
             print(
-                f"[{made:03d}/{len(tasks)}] {leaf} {seconds:.2f}s",
+                f"[{made:03d}/{len(tasks)}] {leaf} {seconds:.2f}s @{bitrate // 1000}k",
                 flush=True,
             )
 
@@ -178,7 +205,8 @@ def main() -> int:
         f"wrote {out / 'leaves.txt'} ({len(unique_leaves)} leaves) and "
         f"{out / 'donor_slots.txt'} ({len(slot_lines)} slots)"
     )
-    print(f"generated {made}, skipped {skipped}, bitrate {args.bitrate} -> {out}")
+    policy = f"fixed {args.bitrate}" if args.bitrate else "adaptive 2-4 blocks"
+    print(f"generated {made}, skipped {skipped}, bitrate {policy} -> {out}")
     return 0
 
 

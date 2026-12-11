@@ -64,13 +64,16 @@ Proven in the title:
   selected on Flash; `cooties` became the current slot (`0xd0263f80`, 104.94 s), the loose AWC
   was served from `vcrr_unlockables\cooties`, and the tail transitioned cleanly into a Flash
   ident. The `[donor] ACTIVE` line and the clean slot-boundary exit confirm the type rule.
-- **Loose-AWC size/block issue observed:** `bulletproof_ski_mask` (same program, 227.36 s,
-  128 kbps, **8** `0x80000` data blocks) started but crackled, muted at ~14 s, and the next
-  native song started at ~30 s — the first block boundary. `cooties` (104.94 s, **4** blocks)
-  played completely. The working files are all small; the failing one is 3.99 MB / 8 blocks.
-  The test bundle is therefore generated at **24 kbps**, which keeps every leaf at ≤4 blocks
-  and well under 2 MB. This is a test-bundle workaround until the exact streamer block/size
-  limit is identified.
+- **Loose-AWC block-count issue observed:** `bulletproof_ski_mask` (227.36 s, 128 kbps,
+  **8** `0x80000` data blocks) started but crackled, muted at ~14 s, and the next native song
+  started at ~30 s — the first block boundary. `cooties` (104.94 s, **4** blocks) played
+  completely. A **24 kbps** bundle then avoided the 8-block case but created **52 one-block
+  files** (every song shorter than ~175 s); those cut out abruptly, while the two-block
+  `rhyno` played fully. Stock music AWCs are 128 kbps and the shortest is ~86 s, so they never
+  have fewer than three blocks: a one-block file is outside the shape the streamer was tested
+  with. The test bundle now uses an **adaptive 28-80 kbps** rate targeting ~2.5 blocks:
+  5 files at 2 blocks, 210 at 3, 2 at 4, largest 1.89 MB. This keeps every leaf in the
+  proven 2-4 block range (and under 2 MB) while restoring far better audio than 24 kbps.
 - **Title-image ambiguity fixed:** on the 0.12.0 restart the worker found a PE image with the
   correct 1.0.2.1 timestamp/image size at `0x26582000000`, but its code bytes were an
   encrypted/file-backed copy; all nine hook signatures failed (`0 radio hooks installed`).
@@ -83,14 +86,28 @@ Proven in the title:
   `shattered_dreams`, `wild_dog`, `floral`, `illegal`, `emerge`, `countess_bathory` and
   `here_we_go_again` are now generated as extra leaves. They serve a synth on the Flash-gated
   hook without adding donor handles.
-- **DJ/mute diagnosis open:** `joha` (149 s) and `rckstrliving` (184.6 s) kept advancing their
-  program clocks but the audio reportedly muted after the opening DJ speech. This is not the
-  old 30 s block cut. `trace_submixes=on` is enabled in the 0.12.1 test INI to log the
-  RadioDjSc/DSP/M/S volume changes around the next occurrence.
+- **All stations are live at runtime:** the title creates 141 station objects (23 UI stations),
+  and NPC vehicles and placed radios keep tuning/updating them. A `[awc] bank="..."` line is
+  therefore **not necessarily the player's stream**: it can be an NPC radio on another station.
+  The `station=` field is the probe's cached *player* station, not the requester. The requested
+  leaf's id (`joaat(leaf) & 0x1fffffff`) matches the player's `[tick] slot8=` only for the
+  player's own track; `wktt\...` or `vice_city_fm\lips_like_sugar` appearing mid-song are other
+  vehicles, not a mid-song replacement. This explains the earlier "different radio logs" confusion.
+- **Mute is an abrupt stream stop, not a duck:** `joha` (149 s) and `rckstrliving` (184.6 s)
+  kept advancing their program clocks, but the user reports the audio cuts off abruptly rather
+  than fading. The 0.12.1 submix trace agrees: gains stayed around 0.6-0.99 and never crossed
+  zero. The reported 01:55:45 event was `get_money_anthem` (128.86 s), a valid **one-block**
+  AWC whose decoded packets are continuous (verified with libopus), so the file content and
+  mixer are not the cause. The leading explanation is the one-block shape described above:
+  `rhyno` (two blocks) played fully, while the one-block songs cut out. That run also wrote
+  **46,327 submix lines** (96% of a 4.8 MB log) on the audio thread and produced crackling; the
+  trace is now rate-limited and off by default, but it is not needed to explain the cutoffs.
+  Re-test with the adaptive 2-4 block bundle.
 - The small four-program set is rare in practice, so the test set is now every appendable
   type-`0x00`/`0x04` program in group `0xB2` that does not contain a Flash-owned leaf:
   **20 programs / 208 unique leaves / 449 slot rows**. Every leaf gets a full-length synthetic
-  AWC at 24 kbps; the runtime appends each distinct program handle once. This raises the donor
+  AWC at an adaptive 28-80 kbps (2-4 blocks); the runtime appends each distinct program handle
+  once. This raises the donor
   candidate count from 4 to 20 without removing any native song. The six mostly-Flash programs
   are excluded because they would replay native Flash audio rather than a synth.
 - Duplicate entries do not raise selection share: a 595-entry run (9 donors x 64 copies) still

@@ -25,8 +25,9 @@ station.
 
 The set deliberately includes large multi-slot programs. When the selector
 chooses one, it plays one of its slots; each slot's leaf has its own synthetic
-file, so no native donor audio leaks through. The generated files use **24 kbps**
-Opus and full slot durations; the `.awc` files are generated and not tracked.
+file, so no native donor audio leaks through. The generated files use an
+**adaptive 28-80 kbps** Opus rate and full slot durations; the `.awc` files are
+generated and not tracked.
 
 Some appended programs also contain slots whose bank record is in a different
 config resource, so `donors.txt` alone cannot enumerate them. `extra_leaves.txt`
@@ -35,11 +36,15 @@ lists the music leaves observed from those unresolved slots (`robocop`,
 per extra leaf and adds it to `leaves.txt`, so those slots serve a synth instead
 of the native donor audio. They do not add donor handles.
 
-The 24 kbps choice is deliberate. A 227 s / 128 kbps file (8 × `0x80000` data
+The block count is deliberate. A 227 s / 128 kbps file (8 × `0x80000` data
 blocks, 3.99 MB) crackled and stopped at the first block boundary in the title,
-while a 105 s / 4-block file played completely. The small files keep every leaf
-at ≤4 blocks and under 2 MB. If quality matters later, raise the bitrate only
-while keeping the block count ≤4 (roughly ≤64 kbps for a 227 s song).
+while a 105 s / 4-block file played completely. A later 24 kbps bundle avoided
+eight blocks but produced 52 **one-block** files, and those cut out abruptly;
+two-block files played fully. Stock music AWCs always have at least three
+blocks, so the generator now picks a bitrate from the duration to land in the
+**2-4 block** range. The current set is 5 files at 2 blocks, 210 at 3 and 2 at
+4, with the largest at 1.89 MB. This also restores usable quality (52-80 kbps
+for most songs instead of 24 kbps).
 
 The selector rule comes from disassembly (`docs/disasm-trackmap.md`): the
 next-track builder skips every wrapper whose `byte[wrapper+1] & 3 == 1`. Type
@@ -133,11 +138,13 @@ in the log.
 
 ## Block length and bitrate
 
-The stock AWCs use blocks of about 30 s each: 254 subblocks of 2 KiB per 524,288-byte block, at
-roughly 128 kbps. At 24 kbps the same 254 subblocks cover about 162 s, and the engine appeared to
-stop after that oversized first block (about two minutes of silence at the end of a 3.5-minute
-track). The generated test set therefore uses **128 kbps**, which matches the stock block
-structure: about seven blocks of 30 s for a 3.5-minute track.
+A data block is 254 subblocks of 2 KiB (524,288 bytes of encoded packets). Stock music is
+~128 kbps, so a block covers about 30 s and even the shortest song has three blocks. The
+streamer handles the 2-4 block range we have seen in the title (two-block `rhyno` and four-block
+`cooties` played fully) but cuts out on one-block files, and fails at eight blocks. The generator
+therefore targets ~2.5 blocks per file: `bitrate = (2.5 * 0x80000 / seconds - 200) * 8`, clamped
+to 28-80 kbps. Short songs get 64-80 kbps; long songs get 28-40 kbps; the largest file is under
+2 MB. Pass a fixed `--bitrate` only for a deliberate experiment.
 
 ## Regenerate
 

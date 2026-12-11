@@ -492,7 +492,10 @@ The first log showed two problems that are now fixed in the probe:
 
 1. `audRadioStation::Init` runs for every internal audio object, not just the 23 UI stations
    (141 objects, 23 known hashes). NPC vehicles and placed radios then keep calling `Update`,
-   which flooded `[update]` and buried the actual test.
+   which flooded `[update]` and buried the actual test. The same concurrency affects the AWC
+   builder: all stations stream at once, so `[awc] bank="..."` can be another vehicle's request.
+   Only the player's request has `joaat(leaf) & 0x1fffffff` equal to `[tick] slot8=`; the
+   `station=` field in the probe is the cached player station, not the caller's station.
 2. The log stopped at 12:13 even though play continued, so we could not tell whether the hooks
    kept running. There was no liveness signal.
 

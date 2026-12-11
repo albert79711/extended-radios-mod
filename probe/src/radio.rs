@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use crate::hook::{hook_entry, redirect_call, tail_call_chain, write_live, Patch, Regs};
 use crate::mem;
@@ -175,7 +176,10 @@ static LAST_TRACK: Mutex<Option<HashMap<usize, usize>>> = Mutex::new(None);
 static SEEN_STATIONS: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
 static SEEN_TRACK_ADDS: Mutex<Option<HashSet<(usize, usize)>>> = Mutex::new(None);
 static TRACK_HASHES: Mutex<Option<HashSet<(u32, u32)>>> = Mutex::new(None);
-static SUBMIX_LAST: Mutex<Option<HashMap<u32, u32>>> = Mutex::new(None);
+/// `submix id -> (last raw volume bits, last logged gain, last log time)`.
+/// The raw 4-float matrix is rewritten every audio buffer (one non-zero lane),
+/// so only material gain changes are logged, at most four times a second.
+static SUBMIX_LAST: Mutex<Option<HashMap<u32, (u32, f32, Instant)>>> = Mutex::new(None);
 static LAST_MANAGER: AtomicUsize = AtomicUsize::new(0);
 
 /// The station object the local player is tuned to, refreshed by the worker.
@@ -1341,15 +1345,35 @@ unsafe extern "C" fn before_submix(regs: *mut Regs) {
         ^ v1.to_bits().rotate_left(7)
         ^ v2.to_bits().rotate_left(13)
         ^ v3.to_bits().rotate_left(21);
+    // The title passes a four-float matrix with the live gain in one lane and
+    // zeros in the rest, rotating the lane every call. The peak is the gain.
+    let gain = [v0, v1, v2, v3]
+        .into_iter()
+        .filter(|value| value.is_finite())
+        .map(f32::abs)
+        .fold(0.0f32, f32::max);
+    let now = Instant::now();
     let mut last = SUBMIX_LAST.lock().unwrap_or_else(|e| e.into_inner());
     let map = last.get_or_insert_with(HashMap::new);
-    if map.get(&dst).copied() == Some(bits) {
+    let entry = map
+        .entry(dst)
+        .or_insert((bits, 0.0, now - Duration::from_secs(1)));
+    if entry.0 == bits {
         return;
     }
-    map.insert(dst, bits);
+    entry.0 = bits;
+    let crossed_mute = (gain < 0.05) != (entry.1 < 0.05);
+    let moved = (gain - entry.1).abs() >= 0.10;
+    let due = now.saturating_duration_since(entry.2) >= Duration::from_millis(250);
+    if !crossed_mute && !(moved && due) {
+        return;
+    }
+    entry.1 = gain;
+    entry.2 = now;
     drop(last);
     log(&format!(
-        "[submix] id={dst} slot={slot} vol=[{v0:.4}, {v1:.4}, {v2:.4}, {v3:.4}]"
+        "[submix] id={dst} slot={slot} gain={gain:.4}{}",
+        if gain < 0.05 { " muted" } else { "" }
     ));
 }
 
@@ -1436,9 +1460,14 @@ unsafe extern "C" fn before_build_awc_name(regs: *mut Regs) {
     let source = source_folder(&name).unwrap_or_else(|| "?".into());
     let leaf = leaf_name(&name);
     let donor = is_donor_leaf(config, leaf);
+    // Every station streams concurrently (NPC vehicles, placed radios), so this
+    // builder call is not necessarily the player's. The player's own request is
+    // the one whose leaf id equals the live current-track slot.
+    let own = song_id(leaf) == slot;
     log(&format!(
-        "[awc] bank=\"{name}\" source=\"{source}\" donor={} station=0x{station:08x} slot=0x{slot:08x} caller=RVA 0x{caller:x}",
-        if donor { "yes" } else { "no" }
+        "[awc] bank=\"{name}\" source=\"{source}\" donor={} player={} station=0x{station:08x} slot=0x{slot:08x} caller=RVA 0x{caller:x}",
+        if donor { "yes" } else { "no" },
+        if own { "yes" } else { "no" }
     ));
 }
 

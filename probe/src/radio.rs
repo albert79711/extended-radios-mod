@@ -172,7 +172,10 @@ const MGR_NUM_STATIONS: usize = 0x840;
 const MGR_NUM_WHEEL: usize = 0x964;
 const RADIO_SLOTS_BASE: usize = 0xBEC8; // RadioDjSc, then DSP, M, S; 8 i16 each
 
-static LAST_TRACK: Mutex<Option<HashMap<usize, usize>>> = Mutex::new(None);
+/// `station -> (current track pointer, time the pointer last changed)`. The
+/// elapsed time at the next change is the track's real airtime, including the
+/// donor program's early cut, without calling into the title from the hook.
+static LAST_TRACK: Mutex<Option<HashMap<usize, (usize, Instant)>>> = Mutex::new(None);
 static SEEN_STATIONS: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
 static SEEN_TRACK_ADDS: Mutex<Option<HashSet<(usize, usize)>>> = Mutex::new(None);
 static TRACK_HASHES: Mutex<Option<HashSet<(u32, u32)>>> = Mutex::new(None);
@@ -1294,13 +1297,25 @@ unsafe extern "C" fn before_station_update(regs: *mut Regs) {
         return;
     }
     let hash = u32_at(meta + META_HASH).unwrap_or(0);
+    let now = Instant::now();
     let mut last = LAST_TRACK.lock().unwrap_or_else(|e| e.into_inner());
     let map = last.get_or_insert_with(HashMap::new);
-    if map.get(&station).copied() == Some(current) {
+    let previous = map.get(&station).copied();
+    if previous.map(|(track, _)| track) == Some(current) {
         return;
     }
-    map.insert(station, current);
+    map.insert(station, (current, now));
     drop(last);
+    if let Some((previous, changed)) = previous {
+        if previous > 0x10000 {
+            let previous_slot = u32_at(previous + 8).unwrap_or(0);
+            let leaf = donor_leaf_for_slot(previous_slot).unwrap_or_else(|| "?".into());
+            log(&format!(
+                "[update] previous leaf=\"{leaf}\" slot=0x{previous_slot:08x} airtime={:.1}s",
+                now.saturating_duration_since(changed).as_secs_f32()
+            ));
+        }
+    }
     if current < 0x10000 {
         log(&format!(
             "[update] station={} current=0",

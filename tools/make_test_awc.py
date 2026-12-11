@@ -96,15 +96,18 @@ def encode(
     bitrate: int = 128000,
     total_seconds: float | None = None,
     beep: bool = False,
+    fade_out_seconds: float = 0.25,
 ) -> list[bytes]:
     """Encode `samples`, optionally tiling them to `total_seconds`.
 
-    Tiling an 8 s periodic block keeps full-length test tracks cheap to
-    generate; a one-off 1 kHz beep marks the absolute start of the file.
+    Tiling an 8 s periodic block keeps test tracks cheap to generate; a one-off
+    1 kHz beep marks the absolute start and a short fade-out makes EOF clean
+    when the station switches at or near the end of a trimmed excerpt.
     """
     frames = int(total_seconds * RATE) if total_seconds is not None else len(samples)
     frames -= frames % FRAME
     loop = len(samples) < frames
+    fade_frames = max(0, min(frames, int(fade_out_seconds * RATE)))
     err = ctypes.c_int(0)
     enc = lib.opus_encoder_create(
         RATE, 2, OPUS_APPLICATION_AUDIO, ctypes.byref(err)
@@ -127,6 +130,10 @@ def encode(
                     tone = 0.28 * env * math.sin(2 * math.pi * 1000.0 * t)
                     left += tone
                     right += tone
+                if fade_frames and absolute >= frames - fade_frames:
+                    gain = max(0.0, (frames - 1 - absolute) / fade_frames)
+                    left *= gain
+                    right *= gain
                 pcm[2 * j] = int(max(-1.0, min(1.0, left)) * 32767)
                 pcm[2 * j + 1] = int(max(-1.0, min(1.0, right)) * 32767)
             n = lib.opus_encode(enc, pcm, FRAME, buf, len(buf))
@@ -167,6 +174,12 @@ def main() -> int:
         help="omit the 1 kHz start marker",
     )
     ap.add_argument(
+        "--fade-out",
+        type=float,
+        default=0.25,
+        help="seconds of fade-out at the end (clean EOF; 0 disables)",
+    )
+    ap.add_argument(
         "--extra",
         default="0,0,0",
         help="comma-separated ADAT extra table; a stock donor's values are safest",
@@ -185,6 +198,7 @@ def main() -> int:
         bitrate=args.bitrate,
         total_seconds=args.seconds,
         beep=not args.no_beep,
+        fade_out_seconds=args.fade_out,
     )
     frames = sum(awc_mux.packet_frames(p) for p in packets)
     channel_id = awc_mux.joaat(args.name) & 0x1FFFFFFF

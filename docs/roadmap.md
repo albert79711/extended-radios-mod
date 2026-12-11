@@ -74,6 +74,8 @@ Proven in the title:
   with. The test bundle now uses an **adaptive 28-80 kbps** rate targeting ~2.5 blocks:
   5 files at 2 blocks, 210 at 3, 2 at 4, largest 1.89 MB. This keeps every leaf in the
   proven 2-4 block range (and under 2 MB) while restoring far better audio than 24 kbps.
+  The 0.12.2 run on that bundle played several songs with **no mute**; the remaining artifact
+  was a brief pitch/crackle at the donor program's early track switch (next bullet).
 - **Title-image ambiguity fixed:** on the 0.12.0 restart the worker found a PE image with the
   correct 1.0.2.1 timestamp/image size at `0x26582000000`, but its code bytes were an
   encrypted/file-backed copy; all nine hook signatures failed (`0 radio hooks installed`).
@@ -102,12 +104,21 @@ Proven in the title:
   `rhyno` (two blocks) played fully, while the one-block songs cut out. That run also wrote
   **46,327 submix lines** (96% of a 4.8 MB log) on the audio thread and produced crackling; the
   trace is now rate-limited and off by default, but it is not needed to explain the cutoffs.
-  Re-test with the adaptive 2-4 block bundle.
+  The 2-4 block bundle fixed the mutes; the 0.12.2 run had none.
+- **Donor programs cut songs early (airtime):** the 0.12.2 log shows full native durations
+  (154-310 s) but the station changes track at **35.1 s, 43.2 s, 63.6 s and 81.2 s**. That is the
+  donor program's own airtime (its schedule), not the song length; the cut lands mid-stream and
+  is the reported "pitch up + crackle". A fixed test length cannot match every program, so the
+  bundle now uses a **35 s / 220 kbps** excerpt (three blocks): it ends before the shortest
+  observed music airtime (~35 s), so the switch is at or near EOF instead of mid-sample. Longer
+  program airtimes leave a silence gap after the excerpt, which is expected for the test bundle.
+  The new `[update] previous ... airtime=` line measures the real cut per leaf; the proper fix is
+  a per-song duration record (final identity work), not a longer file.
 - The small four-program set is rare in practice, so the test set is now every appendable
   type-`0x00`/`0x04` program in group `0xB2` that does not contain a Flash-owned leaf:
-  **20 programs / 208 unique leaves / 449 slot rows**. Every leaf gets a full-length synthetic
-  AWC at an adaptive 28-80 kbps (2-4 blocks); the runtime appends each distinct program handle
-  once. This raises the donor
+  **20 programs / 208 unique leaves / 449 slot rows**. Every leaf gets a **35 s** synthetic
+  AWC at 220 kbps (three blocks); the runtime appends each distinct program handle once. This
+  raises the donor
   candidate count from 4 to 20 without removing any native song. The six mostly-Flash programs
   are excluded because they would replay native Flash audio rather than a synth.
 - Duplicate entries do not raise selection share: a 595-entry run (9 donors x 64 copies) still

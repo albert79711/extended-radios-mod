@@ -97,6 +97,12 @@ def main() -> int:
     ap.add_argument("--keep-extra", action="store_true", help="keep .awc files not in donors.txt")
     ap.add_argument("--seconds", type=float, default=None, help="override every duration")
     ap.add_argument(
+        "--max-seconds",
+        type=float,
+        default=None,
+        help="cap each leaf's native duration at this many seconds (test bundles)",
+    )
+    ap.add_argument(
         "--transpose-cycle",
         type=int,
         default=24,
@@ -159,6 +165,8 @@ def main() -> int:
             skipped += 1
             continue
         seconds = args.seconds or known.get(leaf.lower() + ".awc", 180.0)
+        if args.max_seconds is not None:
+            seconds = min(seconds, args.max_seconds)
         tasks.append((index, leaf, target, seconds))
 
     made = 0

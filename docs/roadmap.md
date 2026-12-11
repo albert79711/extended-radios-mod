@@ -108,17 +108,20 @@ Proven in the title:
 - **Donor programs cut songs early (airtime):** the 0.12.2 log shows full native durations
   (154-310 s) but the station changes track at **35.1 s, 43.2 s, 63.6 s and 81.2 s**. That is the
   donor program's own airtime (its schedule), not the song length; the cut lands mid-stream and
-  is the reported "pitch up + crackle". A fixed test length cannot match every program, so the
-  bundle now uses a **35 s / 220 kbps** excerpt (three blocks): it ends before the shortest
-  observed music airtime (~35 s), so the switch is at or near EOF instead of mid-sample. Longer
-  program airtimes leave a silence gap after the excerpt, which is expected for the test bundle.
-  The new `[update] previous ... airtime=` line measures the real cut per leaf; the proper fix is
-  a per-song duration record (final identity work), not a longer file.
+  is the reported "pitch up + crackle". A **35 s container** was tried first, but the 0.12.3 run
+  stalled at the native -> donor handoff: the DJ/ident played, the next donor AWC was preloaded,
+  and then the station's current track went to `0` and stayed there (silence). The file is much
+  shorter than the native provider, so the streamer appears to reject/clear that track instead
+  of starting it. The fix is to keep the **native container duration** and make only the first
+  **35 s audible**, filling the rest with silence. The AWC is 220 kbps and exactly three blocks;
+  the station's own airtime now cuts silence, not a mid-song stream, and the loader still sees a
+  full-length track. The `[update] previous ... airtime=` line measures the real cut per leaf;
+  the proper fix is a per-song duration record (final identity work).
 - The small four-program set is rare in practice, so the test set is now every appendable
   type-`0x00`/`0x04` program in group `0xB2` that does not contain a Flash-owned leaf:
-  **20 programs / 208 unique leaves / 449 slot rows**. Every leaf gets a **35 s** synthetic
-  AWC at 220 kbps (three blocks); the runtime appends each distinct program handle once. This
-  raises the donor
+  **20 programs / 208 unique leaves / 449 slot rows**. Every leaf gets a **35 s audible**
+  synthetic AWC at 220 kbps (three blocks, native container duration, silence tail); the runtime
+  appends each distinct program handle once. This raises the donor
   candidate count from 4 to 20 without removing any native song. The six mostly-Flash programs
   are excluded because they would replay native Flash audio rather than a synth.
 - Duplicate entries do not raise selection share: a 595-entry run (9 donors x 64 copies) still

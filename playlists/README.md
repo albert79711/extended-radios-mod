@@ -25,8 +25,9 @@ station.
 
 The set deliberately includes large multi-slot programs. When the selector
 chooses one, it plays one of its slots; each slot's leaf has its own synthetic
-file, so no native donor audio leaks through. The **test bundle** uses 35-second
-excerpts at 220 kbps (three blocks each); the generator's default remains
+file, so no native donor audio leaks through. The **test bundle** uses
+35-second audible excerpts at 220 kbps with the **native container duration**
+and a silence tail (three blocks each); the generator's default remains
 native-duration with an adaptive 28-80 kbps rate. The `.awc` files are generated
 and not tracked.
 
@@ -40,15 +41,19 @@ of the native donor audio. They do not add donor handles.
 One-block files are the known failure shape: the 24 kbps bundle produced 52 of
 them and all cut out abruptly, while two-block files played fully. Stock music
 AWCs always have at least three blocks. The generator's default adaptive rate
-keeps a native-duration file in the **2-4 block** range. The test bundle goes
-further and trims every leaf to **35 s at 220 kbps**, which is exactly three
-blocks (217/217 files) and ends before the shortest observed donor-program
-airtime. The 0.12.2 run on the 2-4 block native-duration bundle had no mutes;
-its remaining artifact was a mid-stream switch when the donor program's airtime
-(31-81 s) expired before the song file. The trimmed bundle avoids that switch
-by ending at or before it, at the cost of a silence gap on programs with longer
-airtime. The `[update] previous ... airtime=` log line records the real cut
-length for each leaf so the test lengths can be tuned.
+keeps a native-duration file in the **2-4 block** range. The 0.12.2 run on that
+bundle had no mutes; its remaining artifact was a mid-stream switch when the
+donor program's airtime (31-81 s) expired before the song file.
+
+A **35 s container** was tried next, but it stalled the native -> donor handoff:
+the DJ played, the next donor AWC was preloaded, then the station's current
+track went to `0` and stayed silent. The file duration was much shorter than the
+native provider, so the streamer cleared the track. The test bundle therefore
+keeps the **native container duration** and makes only the first **35 s
+audible**, with silence for the rest. All 217 files are 220 kbps and exactly
+three blocks. The station's own airtime now cuts silence, not a mid-song
+stream. The `[update] previous ... airtime=` log line records the real cut
+length for each leaf so the test excerpt lengths can be tuned.
 
 The selector rule comes from disassembly (`docs/disasm-trackmap.md`): the
 next-track builder skips every wrapper whose `byte[wrapper+1] & 3 == 1`. Type
@@ -147,9 +152,11 @@ A data block is 254 subblocks of 2 KiB (524,288 bytes of encoded packets). Stock
 streamer handles the 2-4 block range we have seen in the title (two-block `rhyno` and four-block
 `cooties` played fully) but cuts out on one-block files. For native-duration files the generator
 targets ~2.5 blocks: `bitrate = (2.5 * 0x80000 / seconds - 200) * 8`, clamped to 28-80 kbps.
-For the test bundle, `--max-seconds 35 --bitrate 220000` gives 35 s and three blocks for every
-leaf (about 1.18 MB each). The `--seconds` option overrides every duration, `--max-seconds` caps
-longer native durations, and `--bitrate` forces a fixed rate for experiments.
+For the test bundle, `--audible-seconds 35 --bitrate 220000` keeps each leaf's native container
+duration but makes only the first 35 s audible (silence tail), at three blocks and about
+1.0-1.3 MB each. The `--seconds` option overrides every duration, `--max-seconds` caps longer
+native durations, `--audible-seconds` shortens only the audible part, and `--bitrate` forces a
+fixed rate for experiments.
 
 ## Regenerate
 

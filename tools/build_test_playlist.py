@@ -103,6 +103,12 @@ def main() -> int:
         help="cap each leaf's native duration at this many seconds (test bundles)",
     )
     ap.add_argument(
+        "--audible-seconds",
+        type=float,
+        default=0.0,
+        help="audible excerpt per leaf; native container duration, rest silence",
+    )
+    ap.add_argument(
         "--transpose-cycle",
         type=int,
         default=24,
@@ -190,6 +196,8 @@ def main() -> int:
             str(-12 + (index % cycle)),
             "--bitrate",
             str(bitrate),
+            "--audible-seconds",
+            str(args.audible_seconds),
         ]
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
         with lock:

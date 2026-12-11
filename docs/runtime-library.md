@@ -208,7 +208,27 @@ The family-166 installer in probe 0.15.0 now uses that design: it appends the
 provider/wave records, normal rows and alt pairs, points the family-86 provider
 markers at the new providers, and serves the names through the hook.
 
-### Provider duration must match the AWC duration
+### Block layout and test bitrate matter
+
+The 215.5 s test files were encoded at 16 kbps, which produced a **single
+0x80000-byte data block** with one seek-table entry. A custom track can start at
+a non-zero station-timeline position (the station is live), so the streamer has
+to seek; a one-block file with no block-aligned seek entries behaved badly:
+~10–15 s of audio, then silence while the timeline continued.
+
+The stock AWCs are multi-block (cooties: 4 × 0x80000 blocks, 254 subblocks
+each, a `0xa3` seek entry per block). The test bundle therefore now uses
+60 s, 128 kbps files (2 blocks, 2 seek entries), matching a realistic user-song
+bitrate. That is the fast loop for checking full playback and transitions;
+once it is clean, scale the same settings to 215.5 s (about 7 blocks). Do not
+judge the engine with sub-32 kbps single-block long tracks.
+
+A radio is a live timeline: a track may start at any position on load, when a
+scene changes, or when the player tunes in. A 60 s test file can therefore be
+joined at 50 s and only have 10 s left; that is normal, not a failure. The test
+is whether the remaining part is clean and the next track starts normally. For
+a long-track check that survives random joins, use full 215.5 s files at a
+realistic bitrate (about 7 blocks) rather than short files.
 
 The first full-length attempt exposed the latent "custom over donor" glitch:
 a 60 s synthetic AWC was installed under a 215.5 s provider. The station

@@ -232,6 +232,28 @@ the custom path, and `parse_provider_index` returns the new provider duration an
 wave channel. This settles the "donor duration" blocker at the record level: the
 custom song has its own provider and wave, so its length is not tied to a donor.
 
+### Station relocation and the 100-song library
+
+Moving the kind-16 station record to the end of the data region shifts every
+reference word inside it. The loader's location table must list the **new**
+offsets, not just the new track entry: the header handles (including the `+0x18`
+music map) and all stock entries, with the inline hash table shifted by the
+inserted 12 bytes. Early builds only added the new entry, so the moved station's
+header and stock entries were unlisted even though gta6x followed the one new
+path. Both builders now relocate every station-internal location.
+
+`tools/build_custom_library.py` chains the builder to produce `song1..songN` in
+one pair. A 100-song run validates with gta6x:
+
+```
+station entries: 119 (19 stock + 100 custom)
+custom bank paths resolved: 100/100
+last wrapper row: 0x18130 (well below the 19-bit handle limit)
+```
+
+The offline half of the library is therefore done. Runtime installation of the
+patched buffers is still the missing piece.
+
 The remaining work is installation: feed the loaded title the patched family-86
 and family-166 buffers (resource-load hook or in-memory base patch). The current
 runtime still appends donor wrappers; the clean builder is the offline half of the

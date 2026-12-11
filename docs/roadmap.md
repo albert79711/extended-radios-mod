@@ -49,6 +49,12 @@ Proven in the title:
 - Foreign donor entries enter the native rotation and play on the target station.
 - Loose AWC serving with a matching `joaat(leaf) & 0x1fffffff` channel id; wrong id = silence.
 - Fully synthetic AWC playback, zero game-file modification.
+- Offline custom identity: one family-86/166 pair with `song1..song100`, each with its own
+  bank/slot/wrapper, provider/wave, 215.5 s duration and channel id. The station record now
+  relocates every internal reference location when it moves, so its header handles (including the
+  `+0x18` music map) and stock entries stay resolvable. gta6x resolves all 100 custom paths.
+- Read-only config probe 0.13.0 (`preset=config`) scans for the decoded family-86/166 buffers and
+  the pointers that reference them; this is the next experiment, not yet run.
 - 0.11.2 log confirms an appended donor track became Flash's current track
   (`when_the_lights_go_out`, slot `0xe58bf67b`, 179.43 s).
 - Full-length synthetic test files (donor native duration, start beep) are generated at 128 kbps.
@@ -196,10 +202,18 @@ This removes the donor title/duration and the carrier ratio. See
 - [ ] **Install the cloned family-86 resource without RPF.** This is the current critical blocker.
       Preferred: hook the config resource load/decompression and return the cloned buffer.
       Fallback: virtualize `0x144DD3330`/`0x144DD3550` and the wrapper +0x4C reference resolver.
-- [ ] Clone the family-166 provider/wave record so the slot duration is ours, not the donor's.
+      Probe 0.13.0 (`preset=config`) scans memory for the decoded family-86/166 buffers and
+      reports their base, size, protection, and pointer references. Run that before choosing the
+      hook point.
+- [x] Clone the family-166 provider/wave record so the slot duration is ours, not the donor's.
+- [x] Fix station relocation: moving a station record now relocates every reference-word location
+      inside it (header handles and stock entries, inline table shifted by the inserted entry).
+      Without this, the moved station's `+0x18` music map and stock entries were unlisted.
+- [x] Scale test offline: `tools/build_custom_library.py` builds `song1..song100` in one
+      family-86/166 pair; gta6x resolves all 100 custom bank paths, 119 station entries, and the
+      last wrapper row is well below the 19-bit handle limit.
 - [ ] Set the title/artist source (see M5) or keep it as a separate hook.
 - [ ] Test one custom song with its own leaf, correct duration and no donor identity.
-- [ ] Scale test: 100-500 appended entries, table validity, memory, startup time.
 
 Acceptance: a custom song plays under its own bank leaf, for its own duration, with no donor name.
 

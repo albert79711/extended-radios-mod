@@ -208,6 +208,28 @@ The family-166 installer in probe 0.15.0 now uses that design: it appends the
 provider/wave records, normal rows and alt pairs, points the family-86 provider
 markers at the new providers, and serves the names through the hook.
 
+### Provider duration must match the AWC duration
+
+The first full-length attempt exposed the latent "custom over donor" glitch:
+a 60 s synthetic AWC was installed under a 215.5 s provider. The station
+timeline advanced correctly, but after 60 s the streamer read past the AWC's
+data: the audio pitch-shifted/crackled and then went silent, while the UI still
+showed the remaining 215.5 s duration. The next custom track inherited the bad
+stream state and played muted.
+
+The family-166 provider's `+15` duration and the AWC's `0x48` descriptor
+`samples` (interleaved; divide by channels and 48 kHz for seconds) must
+describe the same length. The test bundle now carries 215.5 s AWCs at a low
+bitrate, matching the manifest, so a clean run can confirm the fix. For real
+user songs, the transcode step must read the source/AWC duration and write that
+same value into the manifest; a fixed duration is not safe.
+
+The `[awc]` line may name another station's bank while a custom track plays;
+the docs already note that the cached slot can be one request behind and the
+path leaf is the reliable identifier. The WWFM line seen during `song64` is
+likely such a preload, not the active stream; the audible fault is the duration
+mismatch above.
+
 The 14:45 run proved the install path itself:
 
 ```

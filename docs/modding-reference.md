@@ -290,6 +290,11 @@ subblocks); the last block is shorter. The `0xa3` seek table stores the cumulati
 `frames * channels_per_record` at each block start. Declared `samples` may be a few thousand
 below the padded packet total (end trim), so set it to the real trimmed duration.
 
+The AWC duration and the family-166 provider duration (`+0x0F`) must match. A provider that
+claims a longer track makes the streamer read past the AWC data after the file ends, which
+sounds like a pitch-shifted fragment followed by silence while the station timeline continues.
+Set both from the same source duration.
+
 That format is simple enough to write: decode user MP3/WAV/OGG/FLAC to 48 kHz PCM, encode Opus
 frames, pack them into subblocks, build the descriptor/seek table, and cache `<song>.awc` beside
 the source. No RPF packing is required if the load path is intercepted.

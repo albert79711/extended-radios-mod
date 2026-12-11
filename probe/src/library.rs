@@ -455,9 +455,17 @@ fn find_station(base: usize, wanted: u32) -> Option<usize> {
     None
 }
 
+fn hex_at(address: usize, len: usize) -> String {
+    let mut bytes = vec![0u8; len];
+    if !mem::bytes(address, &mut bytes) {
+        return "<unreadable>".into();
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
+}
+
 /// Resolve one wrapper handle and register it through the title's own
 /// `AddTrack`, exactly as the station-init loop does for stock entries.
-fn register_one(mgr: usize, station: usize, handle: u32) -> bool {
+fn register_one(mgr: usize, station: usize, handle: u32) -> Option<usize> {
     let base = crate::base();
     type ResolveRefFn = unsafe extern "C" fn(u32, *mut u32);
     type ResolveRecordFn = unsafe extern "C" fn(usize, u32) -> usize;
@@ -470,19 +478,19 @@ fn register_one(mgr: usize, station: usize, handle: u32) -> bool {
     unsafe { resolve_ref(handle, &mut data_ref) };
     if data_ref == u32::MAX {
         log(&format!("[library] handle 0x{handle:08x} did not resolve"));
-        return false;
+        return None;
     }
     let record = unsafe { resolve_record(mgr, data_ref) };
     if record < 0x1_0000 {
         log(&format!(
             "[library] handle 0x{handle:08x} ref 0x{data_ref:08x} has no record"
         ));
-        return false;
+        return None;
     }
     // Stock metadata entries carry 0 in the third word; station init derives
     // the same zero flags from it.
     unsafe { add_track(station, record, 0, 0) };
-    true
+    Some(record)
 }
 
 /// Poll after startup. Station init can finish before the config row table is
@@ -582,10 +590,21 @@ fn progress() -> bool {
     }
     let Some(manager) = get_manager() else { return true };
     let mut ok = 0usize;
+    let mut first_record = 0usize;
     for song in &available {
-        if register_one(manager, station, song.handle) {
+        if let Some(record) = register_one(manager, station, song.handle) {
             ok += 1;
+            if first_record == 0 {
+                first_record = record;
+            }
         }
+    }
+    if first_record >= 0x1_0000 {
+        let group = mem::u32(first_record + 8).unwrap_or(0);
+        log(&format!(
+            "[library] wrapper=0x{first_record:x} head={} group=0x{group:08x}",
+            hex_at(first_record, 16),
+        ));
     }
     log(&format!(
         "[library] registered {ok}/{} custom wrappers on station 0x{:08x}; \

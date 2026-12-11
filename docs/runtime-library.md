@@ -206,8 +206,22 @@ stock sound.
 
 The family-166 installer in probe 0.15.0 now uses that design: it appends the
 provider/wave records, normal rows and alt pairs, points the family-86 provider
-markers at the new providers, and serves the names through the hook. It is
-pending live verification.
+markers at the new providers, and serves the names through the hook.
+
+The 14:45 run proved the install path itself:
+
+```
+[install] stream name lookup hook installed
+[library] family-166 installed: data=0x1303ec2c0 (0x924067) table=0x130d10340
+          rows=198293 alt=0x130ef4530 (242199) names=4990
+          first_id=0x40000000 first_path="Core.RadioStation.flash_fm\\song1"
+[library] installed: data=0x1310cd600 (0x6ee92b) table=0x1317bbf40 rows=98612
+[library] registered 5/5 custom wrappers
+```
+
+No custom slot happened to be selected in that short run (the two tracks were
+stock), so playback through the new provider is still unverified. The bundle now
+ships 100 synthetic AWCs so selection is likely within a couple of tracks.
 
 ## Family-166 is not installed yet
 

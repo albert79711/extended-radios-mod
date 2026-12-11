@@ -190,12 +190,45 @@ example; stock Flash songs remain.
 * `handle ... did not resolve` — a wrapper row/index does not match the
   installed table; registration for that song is skipped.
 
+## What the first installed run proved
+
+The family-86 half works end to end. Flash FM selected a custom wrapper:
+
+```
+[player] program change ... program=0x27f6bea10 track=0x130a8cf67
+[player] current slot=0x130a8cf67 ... slot_hash=0xd784b1f8
+         offset=0x00217fa7 extra=0x00217fa5 dur=104.94s
+```
+
+`0xd784b1f8` is `song1`'s slot key, and the slot's provider/bank words are the
+same handles stored in the installed record. The program advanced in real time,
+so the scheduler, wrapper vector and slot chain all work.
+
+The **audio was still the stock provider's**. Duration was 104.94 s (the
+template provider), not the manifest's 215.5 s, and the AWC name builder never
+requested `song1.awc`. The AWC path is produced from the stream definition's
+name id, which comes from the provider/wave record, not the family-86 kind-12
+bank name:
+
+```
+0x1400FC1C3  ecx = [stream+4]           ; name id
+0x140048A40  name = name_by_id(id)      ; manager 1 lookup
+0x140048BA0  build path from name
+```
+
+So to get custom audio and duration, the family-166 provider/wave pair must be
+installed too. The provider table is not manager 2's category 0; the template
+row's ref `0x8960A8` is a family-166 data offset (the cooties provider record)
+and does not fit category 0's `0x6D0EF3` data size. `library` now dumps every
+manager/category and resolves that ref against each data base to identify the
+provider manager.
+
 ## Remaining work
 
-1. Live-verify one song end to end (dry run, then install).
-2. Install the family-166 provider/wave tail instead of copying a stock
-   provider, so `GetTrackDuration` and the progress bar use the manifest.
-3. Title/artist UI hook (`0x04C0BBD0` / `0x04C0BD00`, or wheel `+0xB8/+0xBC`
+1. Install the family-166 provider/wave tail into the manager/category that
+   owns the provider data base, so `GetTrackDuration` and the AWC stream use
+   the manifest.
+2. Title/artist UI hook (`0x04C0BBD0` / `0x04C0BD00`, or wheel `+0xB8/+0xBC`
    plus the `0x0375D280` label resolver).
-4. Optional stock-song removal.
-5. Generate AWCs for the full library and scale-test table growth/selection.
+3. Optional stock-song removal.
+4. Generate AWCs for the full library and scale-test table growth/selection.

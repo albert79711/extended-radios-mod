@@ -408,9 +408,14 @@ fn install(lib: &Library, dry: bool) -> Outcome {
         },
     };
     let template_ref = u32::from_le_bytes([template[4], template[5], template[6], template[7]]);
+    let unresolved_stock = stock_table
+        .chunks_exact(10)
+        .filter(|row| u32::from_le_bytes([row[4], row[5], row[6], row[7]]) == u32::MAX)
+        .count();
     if dry {
         log(&format!(
-            "[library] dry run: stock rows settled; template row b=0x{template_ref:08x} tag={}",
+            "[library] dry run: stock rows settled; template row b=0x{template_ref:08x} tag={}, \
+             unresolved stock rows={unresolved_stock}/{count}",
             u16::from_le_bytes([template[8], template[9]]),
         ));
         return Outcome::Done;
@@ -468,7 +473,8 @@ fn install(lib: &Library, dry: bool) -> Outcome {
     }
     log(&format!(
         "[library] installed: data=0x{new_data_ptr:x} (0x{new_data_size:x}) \
-         table=0x{new_table_ptr:x} rows={new_count} template b=0x{:08x} tag={}",
+         table=0x{new_table_ptr:x} rows={new_count} template b=0x{:08x} tag={} \
+         unresolved stock rows={unresolved_stock}/{count}",
         u32::from_le_bytes([template[4], template[5], template[6], template[7]]),
         u16::from_le_bytes([template[8], template[9]]),
     ));

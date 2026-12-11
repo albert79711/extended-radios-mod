@@ -536,6 +536,19 @@ fn hex_at(address: usize, len: usize) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
 }
 
+/// Read a NUL-terminated ASCII string, capped at `max` bytes.
+fn text_at(address: usize, max: usize) -> String {
+    let mut bytes = vec![0u8; max];
+    if !mem::bytes(address, &mut bytes) {
+        return "<unreadable>".into();
+    }
+    let len = bytes.iter().position(|b| *b == 0).unwrap_or(max);
+    bytes[..len]
+        .iter()
+        .map(|b| if b.is_ascii_graphic() || *b == b' ' { *b as char } else { '.' })
+        .collect()
+}
+
 /// Resolve one wrapper handle and register it through the title's own
 /// `AddTrack`, exactly as the station-init loop does for stock entries.
 fn register_one(mgr: usize, station: usize, handle: u32) -> Option<usize> {
@@ -724,34 +737,57 @@ fn dump_category(kind: u32, index: usize, provider_ref: u32) {
             }
         }
     }
-    let names = mem::u64(cat + 0xA0).unwrap_or(0) as usize;
-    if names >= 0x1_0000 {
-        let limit = alt_count.max(rows).saturating_add(1024).min(1_000_000);
-        let mut values = vec![0u8; limit * 4];
-        if mem::bytes(names, &mut values) {
-            let at = |i: usize| u32::from_le_bytes(values[i * 4..i * 4 + 4].try_into().unwrap());
-            let mut found = 0;
-            for i in 0..limit {
-                if at(i) == 0x4252_BD13 {
+    // Name pool: count at +0xC0, u32 offsets at +0xC8, string base at +0xD0.
+    let name_count = mem::u32(cat + 0xC0).unwrap_or(0) as usize;
+    let name_offsets = mem::u64(cat + 0xC8).unwrap_or(0) as usize;
+    let name_pool = mem::u64(cat + 0xD0).unwrap_or(0) as usize;
+    log(&format!(
+        "[library] catdump   names count={name_count} offsets=0x{name_offsets:x} \
+         pool=0x{name_pool:x}"
+    ));
+    let mut used = vec![false; name_count];
+    let mut wave_count = 0usize;
+    for row in buf.chunks_exact(10) {
+        let dref = u32::from_le_bytes([row[4], row[5], row[6], row[7]]);
+        let tag = u16::from_le_bytes([row[8], row[9]]);
+        if tag != 1 || dref == u32::MAX || data < 0x1_0000 {
+            continue;
+        }
+        let address = data + dref as usize;
+        let mut head = [0u8; 2];
+        if !mem::bytes(address, &mut head) || head != [0x0c, 0x00] {
+            continue;
+        }
+        wave_count += 1;
+        if let Some(id) = mem::u32(address + 2) {
+            let id = id as usize;
+            if id < name_count {
+                used[id] = true;
+            }
+        }
+    }
+    let used_count = used.iter().filter(|u| **u).count();
+    let free: Vec<usize> = used
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| !**u)
+        .map(|(i, _)| i)
+        .take(24)
+        .collect();
+    log(&format!(
+        "[library] catdump   wave records={wave_count} used name ids={used_count}/{name_count} \
+         first free={free:?}"
+    ));
+    if name_offsets >= 0x1_0000 && name_pool >= 0x1_0000 && name_count > 0 {
+        for id in [0usize, 1, 2, 3, 4250, 4989] {
+            if id < name_count {
+                if let Some(off) = mem::u32(name_offsets + id * 4) {
                     log(&format!(
-                        "[library] catdump   name table wave-name 0x4252bd13 at [{i}]"
+                        "[library] catdump   name[{id}] off=0x{off:x} text={:?}",
+                        text_at(name_pool + off as usize, 64)
                     ));
-                    found += 1;
-                    if found >= 8 {
-                        break;
-                    }
                 }
             }
-            if found == 0 {
-                log("[library] catdump   wave-name 0x4252bd13 not found in name table");
-            }
-            for i in [0usize, 0x109a, 21_409, 103_694, 179_762, alt_count.saturating_sub(1), rows.saturating_sub(1)] {
-                if i < limit {
-                    log(&format!("[library] catdump   name[{i}]=0x{:08x}", at(i)));
-                }
-            }
-        } else {
-            log("[library] catdump   name table unreadable");
         }
     }
     for (label, found) in [("provider", provider_row), ("wave", wave_row)] {

@@ -9,5 +9,5 @@ reads aggregated per entry (family-86 is 11,030,779 bytes; family-166 is
 15,574,463) and scans memory for a contiguous decoded copy plus pointers to it.
 
 Send `extended-radios.log`. Look for `[config] read ... total=11030779`,
-`[config] family-86 candidate`, `[config] family-166 candidate`, and
-`[config] scan N done`.
+`[config] size ... size=11030779`, `[config] family-86 candidate`,
+`[config] family-166 candidate`, and `[config] scan N done`.

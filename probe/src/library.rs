@@ -35,6 +35,9 @@ const RVA_RESOLVE_REF: usize = 0x04DD_3330;
 const RVA_RESOLVE_RECORD: usize = 0x04DD_3390;
 const RVA_ADD_TRACK: usize = 0x014D_88E0;
 const RVA_STATION_MGR: usize = 0x0AB5_CDF8;
+/// `0x14764E3A0`: array of audio/config managers, indexed by the handle bits
+/// 20..23. `0x144DDB100` is a bare `array[index]` load with no bounds check.
+const RVA_MANAGERS: usize = 0x0764_E3A0;
 const MGR_STATIONS: usize = 0x40;
 const MGR_NUM_STATIONS: usize = 0x840;
 const STATION_META: usize = 0x360;
@@ -408,6 +411,17 @@ fn install(lib: &Library, dry: bool) -> Outcome {
         },
     };
     let template_ref = u32::from_le_bytes([template[4], template[5], template[6], template[7]]);
+    if let Some((kind, index, data, address)) = find_ref_base(template_ref) {
+        log(&format!(
+            "[library] template ref 0x{template_ref:08x} resolves in manager {kind} \
+             cat {index}: base=0x{data:x} record=0x{address:x} head={}",
+            hex_at(address, 16)
+        ));
+    } else {
+        log(&format!(
+            "[library] template ref 0x{template_ref:08x} does not resolve in any manager base"
+        ));
+    }
     let unresolved_stock = stock_table
         .chunks_exact(10)
         .filter(|row| u32::from_le_bytes([row[4], row[5], row[6], row[7]]) == u32::MAX)
@@ -544,6 +558,85 @@ fn register_one(mgr: usize, station: usize, handle: u32) -> Option<usize> {
     Some(record)
 }
 
+/// Read-only: list every non-null manager and its categories once. Manager 2
+/// is the family-86 table we patch; the family-166 provider/wave data is in a
+/// different manager/category, identified here before it is touched.
+fn dump_managers() {
+    let base = crate::base();
+    if base < 0x1_0000 {
+        return;
+    }
+    for kind in 0u32..10 {
+        let ptr = mem::u64(base + RVA_MANAGERS + kind as usize * 8).unwrap_or(0) as usize;
+        if ptr < 0x1_0000 {
+            continue;
+        }
+        let cats = mem::u64(ptr + 0x58).unwrap_or(0) as usize;
+        let count = mem::u16(ptr + 0x60).unwrap_or(0) as usize;
+        log(&format!(
+            "[library] manager {kind} ptr=0x{ptr:x} cats=0x{cats:x} count={count}"
+        ));
+        if cats < 0x1_0000 || count == 0 || count > 64 {
+            continue;
+        }
+        for i in 0..count.min(8) {
+            let cat = cats + i * CAT_STRIDE;
+            let valid = mem::u8(cat + CAT_VALID).unwrap_or(0);
+            let rows = mem::u32(cat + CAT_COUNT).unwrap_or(0);
+            let cap = mem::u32(cat + CAT_CAPACITY).unwrap_or(0);
+            let data = mem::u64(cat + CAT_DATA_BASE).unwrap_or(0) as usize;
+            let data_size = mem::u64(cat + CAT_DATA_SIZE).unwrap_or(0) & 0xffff_ffff;
+            let table = mem::u64(cat + CAT_TABLE).unwrap_or(0) as usize;
+            let f08 = mem::u64(cat + 0x08).unwrap_or(0) as usize;
+            let a0 = mem::u64(cat + 0xA0).unwrap_or(0) as usize;
+            log(&format!(
+                "[library]  mgr {kind} cat {i} valid={valid} rows={rows} cap={cap} \
+                 data=0x{data:x} size=0x{data_size:x} table=0x{table:x} \
+                 f08=0x{f08:x} a0=0x{a0:x}"
+            ));
+            if data >= 0x1_0000 {
+                log(&format!("[library]    data head={}", hex_at(data, 16)));
+            }
+        }
+    }
+}
+
+/// Find the manager/category whose data base + `data_ref` holds a family-166
+/// provider record. Diagnostic for locating the provider/wave table.
+fn find_ref_base(data_ref: u32) -> Option<(u32, usize, usize, usize)> {
+    let base = crate::base();
+    if base < 0x1_0000 {
+        return None;
+    }
+    for kind in 0u32..10 {
+        let mgr = mem::u64(base + RVA_MANAGERS + kind as usize * 8).unwrap_or(0) as usize;
+        if mgr < 0x1_0000 {
+            continue;
+        }
+        let cats = mem::u64(mgr + 0x58).unwrap_or(0) as usize;
+        let count = mem::u16(mgr + 0x60).unwrap_or(0) as usize;
+        if cats < 0x1_0000 || count == 0 || count > 64 {
+            continue;
+        }
+        for i in 0..count {
+            let cat = cats + i * CAT_STRIDE;
+            if mem::u8(cat + CAT_VALID) != Some(1) {
+                continue;
+            }
+            let data = mem::u64(cat + CAT_DATA_BASE).unwrap_or(0) as usize;
+            if data < 0x1_0000 {
+                continue;
+            }
+            let address = data + data_ref as usize;
+            let mut head = [0u8; 5];
+            if mem::bytes(address, &mut head) && head == [0x08, 0x0b, 0x00, 0x01, 0x02] {
+                return Some((kind, i, data, address));
+            }
+        }
+    }
+    None
+}
+
 /// Poll after startup. Station init can finish before the config row table is
 /// resolved, and the station is initialized only once, so this cannot hang off
 /// the init hook: wait for the rows, patch the category, then register the
@@ -554,7 +647,12 @@ pub(crate) fn start() {
         return;
     }
     std::thread::spawn(|| {
+        let mut logged = false;
         loop {
+            if !logged {
+                dump_managers();
+                logged = true;
+            }
             if !progress() {
                 return;
             }

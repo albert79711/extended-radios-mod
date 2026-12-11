@@ -1,7 +1,8 @@
 # Runtime custom-song library
 
-Status: **family-86 install works in the live title; family-166 target located
-in probe 0.15.0; custom audio and title still open.**
+Status: **family-86 install works in the live title; family-166 provider/wave
+install and synthetic stream names implemented in probe 0.15.0, pending live
+verification.**
 
 This is the no-donor route. Each custom song has its own family-86 bank, slot
 and wrapper record, appended to the live audio-config tables. No RPF is
@@ -171,6 +172,42 @@ maps `[stream+4]` through `category+0xA0`, and the manager's range table at
 that table (values at the wave's alternate index and normal-row index, plus
 every range), which decides whether names can be appended inside the existing
 range or need a range/array extension.
+
+### Name pool, and why we do not reuse free ids
+
+The later dump corrected the name layout:
+
+```
+category+0xC0  u32   name count (4990 for family-166)
+category+0xC8  u32*  string offsets
+category+0xD0        string-pool base
+wave+2               name id (template = 4250)
+name[4250]           "Core.RadioStation.vcrr_unlockables\cooties"
+```
+
+The manager range table is a **sequential count partition**, not a base table:
+each category's count is subtracted from the global id until the remainder
+selects that category. The stock pool uses 3639 of 4990 ids, leaving 1351 free.
+Reusing those would work for 100 songs, but it is finite and only safe if no
+non-wave record points at them; the wave scan cannot prove that.
+
+Cloning and appending the pool is also not simple: adding to category 0's count
+shifts every later category's global ids, and adding a new range entry at the
+end maps its relative index to the category's existing slots 0..N, not to the
+appended ones. A correct extension would need a new category or a new biased
+name array.
+
+The scalable route is a **name-lookup hook**: keep the stock pool untouched,
+give each custom wave a synthetic id (`0x40000000 + i`), and hook the public
+`0x48A40` `name_by_id` entry. For a synthetic id it returns a stable pointer to
+`Core.RadioStation.flash_fm\<songN>`; every stock id goes to the original
+`0x48D80`. This has no 4990-entry limit, no pool mutation, and cannot break a
+stock sound.
+
+The family-166 installer in probe 0.15.0 now uses that design: it appends the
+provider/wave records, normal rows and alt pairs, points the family-86 provider
+markers at the new providers, and serves the names through the hook. It is
+pending live verification.
 
 ## Family-166 is not installed yet
 

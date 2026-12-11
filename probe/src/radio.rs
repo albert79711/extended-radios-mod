@@ -2434,6 +2434,7 @@ unsafe extern "C" fn before_name_by_id(regs: *mut Regs) {
 }
 
 static NAME_BY_ID_ORIG: AtomicUsize = AtomicUsize::new(0);
+static NAME_SERVED: AtomicUsize = AtomicUsize::new(0);
 
 type NameByIdFn = unsafe extern "C" fn(u32) -> usize;
 
@@ -2441,6 +2442,9 @@ type NameByIdFn = unsafe extern "C" fn(u32) -> usize;
 /// map; every stock id goes to the real `0x48D80`.
 unsafe extern "C" fn name_by_id_detour(id: u32) -> usize {
     if let Some(name) = crate::library::custom_name(id) {
+        if NAME_SERVED.fetch_add(1, Ordering::Relaxed) == 0 {
+            log(&format!("[nameid] served custom id=0x{id:08x}"));
+        }
         return name as usize;
     }
     let orig = NAME_BY_ID_ORIG.load(Ordering::Relaxed);

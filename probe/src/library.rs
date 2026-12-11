@@ -69,6 +69,8 @@ static RETRIES: AtomicUsize = AtomicUsize::new(0);
 /// would freeze stock rows as unresolved.
 static LAST_SIG: AtomicUsize = AtomicUsize::new(0);
 static STABLE: AtomicUsize = AtomicUsize::new(0);
+/// 0 = not dumped, 1 = managers dumped, 2 = category detail dumped.
+static DUMPED: AtomicUsize = AtomicUsize::new(0);
 static LIBRARY: OnceLock<Option<Library>> = OnceLock::new();
 
 struct Song {
@@ -411,12 +413,18 @@ fn install(lib: &Library, dry: bool) -> Outcome {
         },
     };
     let template_ref = u32::from_le_bytes([template[4], template[5], template[6], template[7]]);
+    if DUMPED.swap(1, Ordering::AcqRel) == 0 {
+        dump_managers();
+    }
     if let Some((kind, index, data, address)) = find_ref_base(template_ref) {
         log(&format!(
             "[library] template ref 0x{template_ref:08x} resolves in manager {kind} \
              cat {index}: base=0x{data:x} record=0x{address:x} head={}",
             hex_at(address, 16)
         ));
+        if DUMPED.swap(2, Ordering::AcqRel) < 2 {
+            dump_category(kind, index, template_ref);
+        }
     } else {
         log(&format!(
             "[library] template ref 0x{template_ref:08x} does not resolve in any manager base"
@@ -558,6 +566,149 @@ fn register_one(mgr: usize, station: usize, handle: u32) -> Option<usize> {
     Some(record)
 }
 
+fn manager_cats(kind: u32) -> Option<(usize, usize)> {
+    let base = crate::base();
+    if base < 0x1_0000 {
+        return None;
+    }
+    let mgr = mem::u64(base + RVA_MANAGERS + kind as usize * 8)? as usize;
+    if mgr < 0x1_0000 {
+        return None;
+    }
+    let cats = mem::u64(mgr + 0x58)? as usize;
+    let count = mem::u16(mgr + 0x60)? as usize;
+    (cats >= 0x1_0000 && count > 0 && count <= 64).then_some((cats, count))
+}
+
+/// Read-only: dump one category's struct words, row table and the provider/wave
+/// records it holds. Used to learn the family-166 runtime layout.
+fn dump_category(kind: u32, index: usize, provider_ref: u32) {
+    let Some((cats, _)) = manager_cats(kind) else { return };
+    let cat = cats + index * CAT_STRIDE;
+    let rows = mem::u32(cat + CAT_COUNT).unwrap_or(0) as usize;
+    let cap = mem::u32(cat + CAT_CAPACITY).unwrap_or(0);
+    let data = mem::u64(cat + CAT_DATA_BASE).unwrap_or(0) as usize;
+    let size_q = mem::u64(cat + CAT_DATA_SIZE).unwrap_or(0);
+    let size = (size_q & 0xffff_ffff) as usize;
+    let alt_count = (size_q >> 32) as usize;
+    let table = mem::u64(cat + CAT_TABLE).unwrap_or(0) as usize;
+    let alt_table = mem::u64(cat + CAT_ALT_TABLE).unwrap_or(0) as usize;
+    log(&format!(
+        "[library] catdump mgr {kind} cat {index}: rows={rows} cap={cap} \
+         data=0x{data:x} size=0x{size:x} table=0x{table:x} alt={alt_count}@0x{alt_table:x}"
+    ));
+    for base in [0x00usize, 0x40, 0x80, 0xC0] {
+        let mut words = String::new();
+        for i in 0..8 {
+            let at = base + i * 8;
+            words.push_str(&format!(" +{at:02x}=0x{:016x}", mem::u64(cat + at).unwrap_or(0)));
+        }
+        log(&format!("[library] catdump   {words}"));
+    }
+    if table < 0x1_0000 || rows == 0 || rows > 4_000_000 {
+        return;
+    }
+    let head_rows = rows.min(6);
+    let mut head = vec![0u8; head_rows * 10];
+    if mem::bytes(table, &mut head) {
+        for (i, row) in head.chunks_exact(10).enumerate() {
+            log(&format!(
+                "[library] catdump   row[{i}]={}",
+                row.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
+            ));
+        }
+    }
+    // Full scan for the template provider and its wave; 10-byte {key, ref, tag}.
+    let mut buf = vec![0u8; rows * 10];
+    if !mem::bytes(table, &mut buf) {
+        return;
+    }
+    let mut provider_row = None;
+    let mut wave_row = None;
+    for (i, row) in buf.chunks_exact(10).enumerate() {
+        let key = u32::from_le_bytes([row[0], row[1], row[2], row[3]]);
+        if key == 0xA9EF_8616 {
+            provider_row = Some((i, row));
+        }
+        if key == 0xB8E3_A66D {
+            wave_row = Some((i, row));
+        }
+    }
+    // Alternate table: 8-byte index pairs, count at +0x1c, table at +0x28.
+    if alt_table >= 0x1_0000 && alt_count > 0 && alt_count < 4_000_000 {
+        let mut alt = vec![0u8; alt_count * 8];
+        if mem::bytes(alt_table, &mut alt) {
+            for i in 0..alt_count.min(4) {
+                let key = u32::from_le_bytes(alt[i * 8..i * 8 + 4].try_into().unwrap());
+                let off = u32::from_le_bytes(alt[i * 8 + 4..i * 8 + 8].try_into().unwrap());
+                log(&format!(
+                    "[library] catdump   alt[{i}] key=0x{key:08x} off=0x{off:08x}"
+                ));
+            }
+            for target in [0xA9EF_8616u32, 0xB8E3_A66Du32] {
+                let mut found = None;
+                for (i, entry) in alt.chunks_exact(8).enumerate() {
+                    if u32::from_le_bytes(entry[..4].try_into().unwrap()) == target {
+                        found = Some((i, entry));
+                        break;
+                    }
+                }
+                if let Some((i, entry)) = found {
+                    let key = u32::from_le_bytes(entry[..4].try_into().unwrap());
+                    let off = u32::from_le_bytes(entry[4..].try_into().unwrap());
+                    log(&format!(
+                        "[library] catdump   alt key 0x{key:08x} row[{i}] off=0x{off:08x}"
+                    ));
+                } else {
+                    log(&format!("[library] catdump   alt key 0x{target:08x} not found"));
+                }
+            }
+        }
+    }
+    // Normal rows around the stock template wave ordinal (offline value 179762).
+    for index in [179_759usize, 179_760, 179_761, 179_762, 179_763, 179_764] {
+        if index >= rows {
+            break;
+        }
+        let mut row = [0u8; 10];
+        if mem::bytes(table + index * 10, &mut row) {
+            let key = u32::from_le_bytes([row[0], row[1], row[2], row[3]]);
+            let dref = u32::from_le_bytes([row[4], row[5], row[6], row[7]]);
+            let tag = u16::from_le_bytes([row[8], row[9]]);
+            log(&format!(
+                "[library] catdump   wave-ordinal row[{index}] key=0x{key:08x} \
+                 ref=0x{dref:08x} tag={tag} bytes={}",
+                row.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
+            ));
+        }
+    }
+    for (label, found) in [("provider", provider_row), ("wave", wave_row)] {
+        if let Some((i, row)) = found {
+            let key = u32::from_le_bytes([row[0], row[1], row[2], row[3]]);
+            let dref = u32::from_le_bytes([row[4], row[5], row[6], row[7]]);
+            let tag = u16::from_le_bytes([row[8], row[9]]);
+            log(&format!(
+                "[library] catdump   {label} row[{i}] key=0x{key:08x} ref=0x{dref:08x} \
+                 tag={tag} bytes={}",
+                row.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
+            ));
+            if data >= 0x1_0000 {
+                log(&format!(
+                    "[library] catdump    {label} record({}B)={}",
+                    if label == "provider" { 25 } else { 21 },
+                    hex_at(data + dref as usize, if label == "provider" { 25 } else { 21 })
+                ));
+            }
+        }
+    }
+    if provider_ref != u32::MAX && data >= 0x1_0000 {
+        log(&format!(
+            "[library] catdump   raw provider 25B at base+0x{provider_ref:08x}={}",
+            hex_at(data + provider_ref as usize, 25)
+        ));
+    }
+}
+
 /// Read-only: list every non-null manager and its categories once. Manager 2
 /// is the family-86 table we patch; the family-166 provider/wave data is in a
 /// different manager/category, identified here before it is touched.
@@ -647,12 +798,7 @@ pub(crate) fn start() {
         return;
     }
     std::thread::spawn(|| {
-        let mut logged = false;
         loop {
-            if !logged {
-                dump_managers();
-                logged = true;
-            }
             if !progress() {
                 return;
             }

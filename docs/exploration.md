@@ -400,6 +400,13 @@ donor file is 181.6 s, so size and duration are not validated. The file-side con
 the channel id (and the marker stream id). This is the load boundary solved: a custom AWC only has
 to declare the id of the bank name it is served as.
 
+> **Correction from the runtime install (2026-12-11):** the *file-side* contract is still the
+> channel id, but the *requested leaf* is not taken from the family-86 bank name for a
+> runtime-installed slot. The live run selected `song1`'s slot while the streamer still asked for
+> the stock provider's file. The stream name id comes from the family-166 provider/wave record
+> (`[stream+4] -> 0x140048A40 -> 0x140048BA0`), so a custom AWC must match the wave name that the
+> custom provider points at. See `runtime-library.md`.
+
 The remaining problem is the byte source, not the format. LARP only loads DLL mods; it has no data
 overlay. The title itself uses a `platform:/` device for loose files (`platform:/data/ui/loose/...`
 appears in its strings), so probe 0.10.8 asked the title's own device layer to open a known file

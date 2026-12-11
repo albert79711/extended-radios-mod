@@ -27,16 +27,28 @@ station metadata (kind 16)
       +0x60 = count (1)
 ```
 
-The engine builds the AWC path from the stored bank name and derives the channel id from the
-lowercase name:
+The offline builder originally assumed the engine builds the AWC path from the stored bank name and
+derives the channel id from the lowercase name:
 
 ```
 path       audio:/sfx/Core.RadioStation.<folder>\<bank name lowercased>.awc
 channel id joaat(lowercase bank name) & 0x1fffffff
 ```
 
-The donor's provider record supplies the slot duration; the bank name supplies the file identity.
-They are separate on purpose.
+The live run disproved this for runtime-installed records. Flash FM selected the
+custom slot and played, but the game requested the stock provider's stream, not
+`song1.awc`. The path is built from the stream definition's name id, which comes
+from the family-166 provider/wave record:
+
+```
+0x1400FC1C3  ecx = [stream+4]           ; name id
+0x140048A40  name = name_by_id(id)      ; manager 1 lookup
+0x140048BA0  build path from name
+```
+
+The bank name is still useful for offline validation and identity, but it does
+not select the file. The provider's wave record supplies the stream name and
+channel id; the bank name does not. See `runtime-library.md`.
 
 ## Family-86 resource layout
 

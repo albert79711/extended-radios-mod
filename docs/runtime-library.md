@@ -1,6 +1,7 @@
 # Runtime custom-song library
 
-Status: **implemented in probe 0.14.0, dry run pending a live run.**
+Status: **family-86 install works in the live title; family-166 target located
+in probe 0.15.0; custom audio and title still open.**
 
 This is the no-donor route. Each custom song has its own family-86 bank, slot
 and wrapper record, appended to the live audio-config tables. No RPF is
@@ -95,15 +96,50 @@ slot    + 0x10 = 0x00200000 | bank_row
 The offline builder already appends `wrapper, bank, slot, provider` rows, so
 the row indices are `wrapper_row + {0,1,2,3}`.
 
+## Many sources, many stations
+
+The title can play one station from several sources at once (player car,
+NPC cars, buildings) and different stations simultaneously. This rules out any
+global "the current custom song" state:
+
+* A station's timeline is shared, so every source tuned to Flash FM hears the
+  same custom slot at the same moment. Keying duration/title by **station** is
+  correct.
+* Different stations can play different custom songs at the same time. A single
+  global song index is not enough.
+* The AWC request is driven by the provider/wave identity, which is per song,
+  so it stays correct with any number of stations and sources.
+* A duration or name hook must therefore key on the station/program or on the
+  stream's provider, never on a single global pointer.
+
+This is another reason to install the per-song family-166 provider/wave pair
+rather than redirect one shared stock stream by a global hook.
+
 ## Family-166 is not installed yet
 
 The custom provider row is kept as a marker (`tag=1`) with its own key. The
 installer copies the live bytes of the stock provider row named by
 `template_key` (default `0xA9EF8616`, the cooties layout donor) and keeps the
 custom key. The slot therefore resolves to a valid provider and playback is
-possible, but the logical duration is the donor provider's (~104.9 s). A
-duration hook on `0x04FC4550` or a runtime family-166 install is the next step;
-see [`research/identity-ui.md`](research/identity-ui.md).
+possible, but the logical duration is the donor provider's (~104.9 s).
+
+The first installed run also located the provider data base: the template ref
+`0x008960A8` resolves in **manager 1, category 0** (the sound records manager),
+at live base `0x10A6CA120`; the record at `base+0x8960A8` is the 25-byte
+cooties provider (`08 0b 00 01 02 ...`, duration at `+15`, wave ordinal at
+`+21`). It does not resolve in manager 2, so the family-166 data is a different
+category from the family-86 table.
+
+Probe 0.15.0 dumps that category's words, row table, provider row and the
+provider/wave record bytes once the rows settle. That determines whether the
+runtime layout is the same 10-byte `{key, ref, tag}` table as family-86 and
+whether the wave ordinal/location tables are reachable. Until then, duration
+and AWC name come from the donor provider.
+
+If the family-166 table proves awkward to extend, the fallback is a duration
+and AWC-name hook keyed by station/program or by the stream's provider, so it
+still works with several sources and stations. PCM/deck takeover is **not**
+planned: it would replace the source of a station many sources share.
 
 ## Splitting records from registration
 
@@ -219,16 +255,18 @@ bank name:
 So to get custom audio and duration, the family-166 provider/wave pair must be
 installed too. The provider table is not manager 2's category 0; the template
 row's ref `0x8960A8` is a family-166 data offset (the cooties provider record)
-and does not fit category 0's `0x6D0EF3` data size. `library` now dumps every
-manager/category and resolves that ref against each data base to identify the
-provider manager.
+and does not fit category 0's `0x6D0EF3` data size. The resolver found it in
+manager 1 category 0, and probe 0.15.0 dumps that category after the row table
+settles (`catdump` lines).
 
 ## Remaining work
 
-1. Install the family-166 provider/wave tail into the manager/category that
-   owns the provider data base, so `GetTrackDuration` and the AWC stream use
-   the manifest.
-2. Title/artist UI hook (`0x04C0BBD0` / `0x04C0BD00`, or wheel `+0xB8/+0xBC`
-   plus the `0x0375D280` label resolver).
-3. Optional stock-song removal.
-4. Generate AWCs for the full library and scale-test table growth/selection.
+1. From the 0.15.0 `catdump`, decide whether the family-166 category can be
+   extended the same way as family-86, or whether the hook fallbacks are
+   simpler.
+2. Install the custom provider/wave tail (or override duration + AWC name), so
+   `GetTrackDuration` and the AWC stream use the manifest and `songN.awc`.
+3. Title/artist: hook the proven text lookup `0x037580D0` and drive the label
+   id from the active deck title record or the wheel record.
+4. Optional stock-song removal.
+5. Generate AWCs for the full library and scale-test table growth/selection.

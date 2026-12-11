@@ -10,15 +10,19 @@ family-86 wrapper/slot/bank chain. family-86 contains bank names only
 (`FAME_IS_A_GUN`, `COOTIES`, `MIDNIGHT_SUN`); the GXT/localization source was
 not located. Data-only title/artist identity is therefore not proven.
 
-The practical design is a **UI hook**, the same one used by bbc-mods and the
-public custom-radio projects:
+The practical design is a **UI hook**, and there is now a shipping
+implementation to copy the *idea* from (not the code): ViceRadio hooks the
+text-source lookup `0x037580D0` and serves synthetic entries for its own label
+hashes. See [`custom-radio-reference.md`](custom-radio-reference.md).
 
-1. Write our label hashes into the radio-wheel record:
-   `WeaponWheelRoot+0xB8` = song title label hash, `+0xBC` = artist label hash.
-2. Serve the text for those hashes by hooking the label resolver
-   `0x0375D280(ctx, labelHash, flag) -> const char *`.
+1. Give the active deck a text id (ViceRadio writes `deck+0xC0`, id at `+4`)
+   while our custom slot plays, or write our label hashes into the radio-wheel
+   record (`WeaponWheelRoot+0xB8` title, `+0xBC` artist).
+2. Serve the text for those hashes by hooking the label lookup
+   `0x037580D0(ctx, labelHash, flag, extra)` and returning a synthetic entry.
 
 Duration is data-driven and should work from a custom family-166 provider.
+The hook path can also override duration if the provider install is skipped.
 
 ## Title/artist path
 
@@ -29,9 +33,30 @@ Duration is data-driven and should work from a custom family-166 provider.
 | `0x04C08790` | entity -> station hash (`void impl(u32 *station, const u64 entity[2])`) |
 | `0x05103000` | `GetActiveProgram(station)` |
 | `0x02462C30` | active program -> text id; reads the track's `{offsetMs, textId}` table at `+0xBC/+0xC0` |
-| `0x0375D280` | `GetText(ctx, labelHash, flag) -> text source`; then `source->vfunc[1]` |
-| `0x037580D0` | `FindTextSource(ctx, labelHash, ...)` |
+| `0x0375D280` | `GetText(ctx, labelHash, flag) -> text source`; calls `0x037580D0`, then `source->vfunc[1]` |
+| `0x037580D0` | `FindTextSource(ctx, labelHash, flag, extra) -> entry`; **verified** prologue `41 57 41 56 41 55 41 54 56 57 55 53 48 83 ec 78`; this is the function ViceRadio hooks |
 | `0x04FFE10` | `DictLookup(dictionary, labelHash) -> text object *` |
+
+### Proven text-hook shape
+
+ViceRadio (1.0.2.1) returns a two-word entry `{fake_text_object, string}` for
+each of its label hashes. The fake object is a page of allocated code whose
+first 8 bytes are a copy of the stock sample entry's vtable; only vtable slot 0
+is replaced with `mov rax, rcx; ret`, so the game's own formatter still runs.
+The hook calls the original lookup with a known sample hash first, so the
+returned entry has the shape the game expects.
+
+Its per-song labels are derived from a text id:
+
+```
+title  = joaat("<id>S")
+artist = joaat("<id>A")
+```
+
+The id is stored in the deck's title record, and two ids alternate so
+consecutive songs never reuse a label. For our native station the same hook can
+serve our strings; the remaining choice is where the id/hash comes from
+(deck title record vs. wheel record).
 
 The two native song/artist getters are the only path the wheel uses for the
 song line; `0x02462C30` has no other callers. A hook can call the game first
@@ -88,18 +113,30 @@ confirmed at runtime with the clean custom records.
 
 The smallest design that preserves the native station:
 
-1. Install the custom family-86/166 records (the current blocker).
-2. Let the custom provider supply `duration_ms`; verify `GetTrackDuration`
-   returns it.
-3. For display, either:
-   - add our label hashes to the wheel record at `+0xB8/+0xBC` and serve the
-     strings from a `0x0375D280` hook, or
-   - hook `0x04C0BBD0`/`0x04C0BD00` and answer only for the custom bank/slot,
-     as the public custom-radio mod does for its custom station.
+1. Install the custom family-86 records (done; the scheduler selects them).
+2. Supply duration. Preferred: install the custom family-166 provider, so the
+   native `GetTrackDuration` path is unchanged. Fallback: hook `0x04FC4550`
+   and return the manifest duration when the active program is ours.
+3. For display, use the proven text-lookup hook:
+   - serve `joaat("<id>S")` / `joaat("<id>A")` from `0x037580D0`, and drive the
+     id from the active deck title record (`deck+0xC0`, id at `+4`), or
+   - add our label hashes to the wheel record at `+0xB8/+0xBC` and serve those
+     hashes from the same hook.
 4. Keep stock songs' labels untouched: gate on the custom bank name, slot hash,
    or active program pointer.
 
+The text hook is keyed by label hash, so it is safe when several stations and
+sources play at once. Any hook that answers from "the current song" is not: the
+title can play different stations from the player car, NPC cars and buildings
+simultaneously. Drive labels from the active program/slot (per station) or from
+the wheel record, not from one global pointer.
+
 Do not expect family-86 to provide a title/artist string. It does not.
+
+The alternative audio route (ViceRadio) is a deck sound takeover with a PCM
+ring buffer. It is reference only and **not** our fallback: it replaces the
+deck's source, which is invasive when many sources share a native station. See
+[`custom-radio-reference.md`](custom-radio-reference.md).
 
 ## Open questions
 

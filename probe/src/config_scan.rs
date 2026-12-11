@@ -266,10 +266,10 @@ unsafe fn find_refs(target: usize, label: &str, limit: usize) {
                     let va = base + off + i;
                     log(&format!(
                         "[config] {label} ptrref hit={hits} at=0x{va:X} region=0x{base:X}+0x{size:X} \
-                         protect=0x{:X} type=0x{:X} context={}",
+                         protect=0x{:X} type=0x{:X} qwords={}",
                         info.Protect,
                         info.Type,
-                        context(va.saturating_sub(24), 64)
+                        context(va.saturating_sub(24), 64, target)
                     ));
                     if hits >= limit {
                         break;
@@ -289,15 +289,23 @@ unsafe fn find_refs(target: usize, label: &str, limit: usize) {
     ));
 }
 
-fn context(address: usize, len: usize) -> String {
+/// Print the pointer-sized words around a hit. The matching word is marked
+/// with `*`, so a `{buffer, length}` pair is easy to spot.
+fn context(address: usize, len: usize, target: usize) -> String {
     let mut buf = vec![0u8; len];
     if !mem::bytes(address, &mut buf) {
         return "?".into();
     }
-    buf.iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<Vec<_>>()
-        .join("")
+    let mut words = Vec::new();
+    for chunk in buf.chunks_exact(8) {
+        let value = u64::from_le_bytes(chunk.try_into().unwrap());
+        words.push(if value == target as u64 {
+            format!("*{value:016x}")
+        } else {
+            format!(" {value:016x}")
+        });
+    }
+    words.join(" ")
 }
 
 /// Validate a family-86 candidate using the footer and index that must follow

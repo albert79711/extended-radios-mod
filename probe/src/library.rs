@@ -745,7 +745,7 @@ fn dump_category(kind: u32, index: usize, provider_ref: u32) {
             if found == 0 {
                 log("[library] catdump   wave-name 0x4252bd13 not found in name table");
             }
-            for i in [0usize, 21_409, 103_694, 179_762, alt_count.saturating_sub(1), rows.saturating_sub(1)] {
+            for i in [0usize, 0x109a, 21_409, 103_694, 179_762, alt_count.saturating_sub(1), rows.saturating_sub(1)] {
                 if i < limit {
                     log(&format!("[library] catdump   name[{i}]=0x{:08x}", at(i)));
                 }

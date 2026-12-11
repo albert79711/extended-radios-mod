@@ -599,7 +599,8 @@ fn dump_category(kind: u32, index: usize, provider_ref: u32) {
     ));
     for base in [0x00usize, 0x40, 0x80, 0xC0] {
         let mut words = String::new();
-        for i in 0..8 {
+        let count = if base == 0xC0 { 7 } else { 8 };
+        for i in 0..count {
             let at = base + i * 8;
             words.push_str(&format!(" +{at:02x}=0x{:016x}", mem::u64(cat + at).unwrap_or(0)));
         }
@@ -730,7 +731,7 @@ fn dump_managers() {
         if cats < 0x1_0000 || count == 0 || count > 64 {
             continue;
         }
-        for i in 0..count.min(8) {
+        for i in 0..count.min(16) {
             let cat = cats + i * CAT_STRIDE;
             let valid = mem::u8(cat + CAT_VALID).unwrap_or(0);
             let rows = mem::u32(cat + CAT_COUNT).unwrap_or(0);

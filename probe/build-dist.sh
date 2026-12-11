@@ -21,7 +21,12 @@ target="x86_64-pc-windows-msvc"
 built="$here/target/$target/release/extended_radios_probe.dll"
 
 dist_only=0
-if [[ "${1:-}" == "--dist" || "${DIST_ONLY:-0}" == "1" ]]; then
+config_only=0
+case "${1:-}" in
+    --dist) dist_only=1 ;;
+    --config) dist_only=1; config_only=1; dist="$here/dist-config" ;;
+esac
+if [[ "${DIST_ONLY:-0}" == "1" ]]; then
     dist_only=1
 fi
 
@@ -39,8 +44,31 @@ if [[ ! -f "$built" ]]; then
     exit 1
 fi
 
-mkdir -p "$dist/extended-radios/flash_fm"
+mkdir -p "$dist"
 cp "$built" "$dist/extended-radios-probe.dll"
+
+if [[ "$config_only" == "1" ]]; then
+    cp "$here/config-probe.ini" "$dist/extended-radios.ini"
+    cat >"$dist/README.txt" <<'EOF'
+Config-load probe. Copy these two files into the game's `mods` folder:
+
+  extended-radios-probe.dll
+  extended-radios.ini
+
+Start the title, load a save, and let it sit for about two minutes. The probe
+does not change the radio, donors, metadata, or any AWC. It only scans this
+process's memory for the decoded family-86/166 audio-config buffers.
+
+Send `extended-radios.log`. Look for `[config] family-86 candidate`,
+`[config] family-166 candidate`, and `[config] scan N done`.
+EOF
+    echo
+    echo "config probe refreshed: $dist"
+    ( cd "$dist" && sha256sum extended-radios-probe.dll extended-radios.ini )
+    exit 0
+fi
+
+mkdir -p "$dist/extended-radios/flash_fm"
 cp "$here/extended-radios.ini" "$dist/extended-radios.ini"
 
 # The synthetic playlist is generated, not tracked. Build it on demand.

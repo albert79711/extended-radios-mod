@@ -9,6 +9,7 @@
 
 #![allow(non_snake_case, static_mut_refs, dead_code, clippy::missing_safety_doc)]
 
+mod config_scan;
 mod hook;
 mod mem;
 mod radio;
@@ -28,7 +29,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.12.3";
+const VERSION: &str = "0.13.0";
 
 /// Donor handles are loaded from `donors.txt` beside the test playlist.
 ///
@@ -62,6 +63,9 @@ pub enum Preset {
     /// Append the configured foreign donor to the target station and serve the
     /// station's playlist files in place of that donor's AWC.
     Custom,
+    /// Read-only: locate the decoded family-86/166 audio-config buffers in
+    /// memory. No station, metadata or AWC changes.
+    Config,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +141,10 @@ pub struct Config {
     pub serve_playlist_exclude: String,
     pub serve_playlist_station: u32,
     pub serve_playlist_folder: String,
+    /// Read-only memory scan for the decoded family-86/166 config buffers.
+    pub scan_configs: bool,
+    /// Seconds after hook install at which to run each scan.
+    pub scan_configs_at: Vec<u64>,
     /// Donor pool entry appended in `Custom` mode (Emotion 98.3 entry[1]).
     pub custom_donor: u32,
     /// One-shot diagnostic: after the first player poll, dump the station's
@@ -192,6 +200,8 @@ impl Default for Config {
             serve_playlist_exclude: String::new(),
             serve_playlist_station: 0x8929_0E4E,
             serve_playlist_folder: "flash_fm".into(),
+            scan_configs: false,
+            scan_configs_at: vec![5, 20, 60],
             custom_donor: 0x0020_28C6,
             dump_post_init: false,
             trace_source_station: String::new(),
@@ -328,6 +338,27 @@ fn apply_preset(c: &mut Config) {
             c.trace_awc = true;
             c.trace_awc_paths = false;
         }
+        // Read-only config probe: no station changes, just find the decoded
+        // family-86/166 buffers and report their addresses and ownership.
+        Preset::Config => {
+            c.experiment_meta = MetaExperiment::Off;
+            c.serve_playlist = false;
+            c.serve_awc = false;
+            c.redirect_awc = false;
+            c.patch_awc_id = false;
+            c.dump_on_start = false;
+            c.trace_add_track = false;
+            c.trace_update = false;
+            c.trace_update_all = false;
+            c.trace_track_lookup = false;
+            c.trace_lookups = false;
+            c.trace_submixes = false;
+            c.trace_audio_chain = false;
+            c.trace_awc = false;
+            c.trace_awc_paths = false;
+            c.trace_awc_all = false;
+            c.scan_configs = true;
+        }
         // Production path: append foreign single-song donors to Flash FM and
         // serve the matching loose AWC whenever one is scheduled. No stock song
         // is replaced: the donor plays natively on its own station, and the
@@ -440,6 +471,7 @@ fn load_config() -> Config {
                 "serve" => Preset::Serve,
                 "map" => Preset::Map,
                 "custom" => Preset::Custom,
+                "config" | "configscan" => Preset::Config,
                 _ => Preset::Off,
             };
             apply_preset(&mut c);
@@ -523,6 +555,15 @@ fn load_config() -> Config {
             "serve_playlist_match" => c.serve_playlist_match = v.to_string(),
             "serve_playlist_exclude" => c.serve_playlist_exclude = v.to_string(),
             "serve_playlist_folder" => c.serve_playlist_folder = v.to_string(),
+            "scan_configs" if on => c.scan_configs = true,
+            "scan_configs" if off => c.scan_configs = false,
+            "scan_configs_at" => {
+                c.scan_configs_at = v
+                    .split(|ch: char| ch == ',' || ch.is_whitespace())
+                    .filter_map(|t| t.trim().parse::<u64>().ok())
+                    .take(16)
+                    .collect();
+            }
             "serve_playlist_station" => {
                 let t = v.trim_start_matches("0x").trim_start_matches("0X");
                 if let Ok(x) = u32::from_str_radix(t, 16) {
@@ -656,6 +697,12 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         config.donor_slots.len(),
         config.donor_leaves.len(),
     ));
+    if config.scan_configs {
+        log(&format!(
+            "[config] armed: read-only family-86/166 memory scan at {:?}s",
+            config.scan_configs_at
+        ));
+    }
     if config.serve_playlist {
         log(&format!(
             "playlist: dir=\"{}\" station=0x{:08x} leaf=\"{}\" match=\"{}\" exclude=\"{}\" files={} donors={} donors_file=\"{}\"",
@@ -752,6 +799,8 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         log("radio hooks still not installed after retries; probe stays idle");
         return 0;
     }
+
+    config_scan::start();
 
     if config.dump_on_start {
         radio::dump_manager_once(title);

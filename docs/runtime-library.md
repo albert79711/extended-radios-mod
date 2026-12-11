@@ -266,7 +266,8 @@ settles (`catdump` lines).
    simpler.
 2. Install the custom provider/wave tail (or override duration + AWC name), so
    `GetTrackDuration` and the AWC stream use the manifest and `songN.awc`.
-3. Title/artist: hook the proven text lookup `0x037580D0` and drive the label
-   id from the active deck title record or the wheel record.
+3. Title/artist: hook the native song/artist getters `0x04C0BBD0` /
+   `0x04C0BD00` (per entity, via `0x04C08790`) and serve the labels from
+   `0x04FFE10`. See [`research/native-text-hooks.md`](research/native-text-hooks.md).
 4. Optional stock-song removal.
 5. Generate AWCs for the full library and scale-test table growth/selection.

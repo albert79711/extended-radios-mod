@@ -10,10 +10,13 @@ family-86 wrapper/slot/bank chain. family-86 contains bank names only
 (`FAME_IS_A_GUN`, `COOTIES`, `MIDNIGHT_SUN`); the GXT/localization source was
 not located. Data-only title/artist identity is therefore not proven.
 
-The practical design is a **UI hook**, and there is now a shipping
-implementation to copy the *idea* from (not the code): ViceRadio hooks the
-text-source lookup `0x037580D0` and serves synthetic entries for its own label
-hashes. See [`custom-radio-reference.md`](custom-radio-reference.md).
+The practical design is a **UI hook**, and two shipping mods on this build solve
+it: ViceRadio hooks the text-source lookup `0x037580D0`; GTA6 Custom Radio
+hooks the native song/artist getters `0x04C0BBD0`/`0x04C0BD00` plus the
+dictionary lookup `0x04FFE10`. The getter route is preferred because it is
+keyed by the entity, so cars, NPC cars and world radios playing different
+stations at once all resolve correctly. Details and verified prologues:
+[`native-text-hooks.md`](native-text-hooks.md).
 
 1. Give the active deck a text id (ViceRadio writes `deck+0xC0`, id at `+4`)
    while our custom slot plays, or write our label hashes into the radio-wheel
@@ -117,11 +120,16 @@ The smallest design that preserves the native station:
 2. Supply duration. Preferred: install the custom family-166 provider, so the
    native `GetTrackDuration` path is unchanged. Fallback: hook `0x04FC4550`
    and return the manifest duration when the active program is ours.
-3. For display, use the proven text-lookup hook:
-   - serve `joaat("<id>S")` / `joaat("<id>A")` from `0x037580D0`, and drive the
-     id from the active deck title record (`deck+0xC0`, id at `+4`), or
-   - add our label hashes to the wheel record at `+0xB8/+0xBC` and serve those
-     hashes from the same hook.
+3. For display, use the entity-keyed getter route:
+   - hook `0x04C0BBD0` (song) and `0x04C0BD00` (artist);
+   - get the entity's station with `0x04C08790`;
+   - return `joaat("<songN>S")` / `joaat("<songN>A")` for the station whose
+     active slot is ours, and leave every stock answer alone;
+   - serve those hashes by hooking the dictionary lookup `0x04FFE10` and
+     returning a fake `{vtable, text}` object.
+   The ViceRadio-style wheel-record / deck-title route is an alternative, but
+   the getter route is per entity and therefore handles many sources and
+   stations correctly.
 4. Keep stock songs' labels untouched: gate on the custom bank name, slot hash,
    or active program pointer.
 

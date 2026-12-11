@@ -1,12 +1,26 @@
-# Custom-radio reference: ViceRadio
+# Custom-radio references
 
-Reference read on 2026-12-11 from `EmberReD/viceradio` (Forgejo,
-`git.gtahub.st`), a ViceHook plugin for LarpCity / GTA VI 1.0.2.1. It is
-**AGPL-3.0-only**; this document records what it proves and the addresses it
-uses. No code is copied into this project.
+Reference read on 2026-12-11:
 
-Repository: <https://git.gtahub.st/EmberReD/viceradio> (main tree
-`904f989419775976141723fe8aa6182411dc507a`).
+* `EmberReD/viceradio` (Forgejo, `git.gtahub.st`), a ViceHook plugin for
+  LarpCity / GTA VI 1.0.2.1. **AGPL-3.0-only.**
+* `kunaiss/GTA-6-Custom-Radio-Station` (GitHub), a VISE plugin for the same
+  build; no license file in the repo, so treat it as reference only.
+
+Both add their own station and use PCM tricks for audio. We keep the native
+data/AWC route and borrow only their structural/UI findings. No code is copied
+into this project.
+
+Repositories:
+
+* <https://git.gtahub.st/EmberReD/viceradio> (main tree
+  `904f989419775976141723fe8aa6182411dc507a`)
+* <https://github.com/kunaiss/GTA-6-Custom-Radio-Station> (tree
+  `c9c9f6d65b09a7276653ce457077bca4d7448bcd`)
+
+Local reference trees:
+`/workshop/title_game_mods/references/viceradio` and
+`/workshop/title_game_mods/references/kunaiss-custom-radio`.
 
 ## What it actually does
 
@@ -66,7 +80,24 @@ provider/wave stream.
 
 ## Title and artist (proven text hook)
 
-This is the concrete answer to our open UI question.
+This is the concrete answer to our open UI question. Two routes are proven;
+the entity-keyed getter route is preferred for native stations. Full details
+and prologues are in [`native-text-hooks.md`](native-text-hooks.md).
+
+Kunaiss hooks the native getters and a dictionary lookup:
+
+```
+0x04C0BBD0  song text   (entity -> label hash)
+0x04C0BD00  artist text (entity -> label hash)
+0x04C08790  entity -> station hash
+0x04FFE10   dictionary lookup -> text object {vtable, text}
+```
+
+The label hashes are `joaat("<id>S")` / `joaat("<id>A")`. Because the answer is
+keyed by the entity, several stations/sources can play at once without a global
+song pointer.
+
+ViceRadio instead hooks the text-source lookup:
 
 The game's text-source lookup is:
 
@@ -112,20 +143,15 @@ fill function.
 ## What this changes for us
 
 * Our manager/station offsets are confirmed independently.
-* The title/artist problem has a proven, minimal implementation: hook the
-  text-source lookup, not the two native song getters.
-* There is a proven PCM/deck-takeover audio path. **We are not adopting it.**
-  It replaces the deck's source with a ring buffer, which is invasive on a
-  native station that many sources share, and it is the kind of PCM hacking we
-  want to avoid. Keep it only as evidence that the audio engine can be driven;
-  the data/AWC route stays primary.
-* It does **not** show how to extend family-166, so the AWC route still needs
-  the provider/wave install.
-* Its deck takeover assumes one station and effectively one deck
-  (`decks.first()`), with the station playing one endless track. Native
-  stations are shared by many sources and several stations can play at once,
-  so the PCM route would need per-deck/per-station state and careful hand-back
-  anyway.
+* Title/artist has a proven, minimal implementation. Prefer the entity-keyed
+  getters `0x04C0BBD0`/`0x04C0BD00` plus the dictionary lookup `0x04FFE10`
+  (Kunaiss), not a global "current song" hook; see
+  [`native-text-hooks.md`](native-text-hooks.md).
+* The PCM audio paths are reference only. We are **not** adopting them: they
+  replace or overwrite decoded audio, which is invasive on native stations that
+  many sources share, and PCM hacking is explicitly out of scope.
+* Neither mod shows how to extend family-166, so the AWC route still needs the
+  provider/wave install.
 
 ## Route comparison
 

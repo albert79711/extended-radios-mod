@@ -606,6 +606,17 @@ fn dump_category(kind: u32, index: usize, provider_ref: u32) {
         }
         log(&format!("[library] catdump   {words}"));
     }
+    // Follow every pointer-looking word in the first 0xD0 bytes once, so a
+    // separate auxiliary array (and its count) shows up in the same run.
+    for at in (0x00usize..0xD0).step_by(8) {
+        let p = mem::u64(cat + at).unwrap_or(0) as usize;
+        if (0x1_0000..0x0000_7fff_ffff_ffff).contains(&p) {
+            let head = hex_at(p, 16);
+            if head != "<unreadable>" {
+                log(&format!("[library] catdump   probe +{at:02x} -> 0x{p:x} {head}"));
+            }
+        }
+    }
     if table < 0x1_0000 || rows == 0 || rows > 4_000_000 {
         return;
     }

@@ -60,15 +60,22 @@ Proven in the title:
   metadata `+0x18` -> kind-`0x1E` music map -> kind-`0x1F` program -> kind-`0x1C` group ->
   wrapper pool. Appended entries can only join an already-reachable group; adding a new group
   requires cloning the `0x1E`/`0x1F` graph as well.
-- Current test set is four type-`0x00`/`0x04` programs (7 leaves) in group `0xB2`, which Flash
-  already selects: Emotion `DRIVE`/`KISS_YOU_ALL_OVER`, a 3-song program, `I_GUESS...`, and
-  `DR_FEELGOOD`. `docs/disasm-trackmap.md` and `docs/disasm-scheduler.md` record the evidence.
 - **Confirmed in the title (2026-12-11):** the type-`0x00` 3-song program `0x002029ec` was
   selected on Flash; `cooties` became the current slot (`0xd0263f80`, 104.94 s), the loose AWC
   was served from `vcrr_unlockables\cooties`, and the tail transitioned cleanly into a Flash
   ident. The `[donor] ACTIVE` line and the clean slot-boundary exit confirm the type rule.
+- The small four-program set is rare in practice, so the test set is now every appendable
+  type-`0x00`/`0x04` program in group `0xB2`: **26 programs / 247 unique leaves / 521 slot
+  rows**. Every leaf gets a full-length synthetic AWC at 24 kbps; the runtime appends each
+  distinct program handle once. This raises the donor candidate count from 4 to 26 without
+  removing any native song.
 - Duplicate entries do not raise selection share: a 595-entry run (9 donors x 64 copies) still
   scheduled only native tracks. Only distinct program handles matter.
+- **Clean custom-record build proven offline:** `tools/build_custom_resource.py` appends a new
+  bank -> slot -> wrapper in group `0xB2` and a new family-166 provider/wave with its own
+  duration and channel id. gta6x follows the new station path to `song1` and reads the 215.5 s
+  provider. This removes the donor-length limitation at the record level; runtime installation
+  of the patched buffers is the remaining step.
 
 Still unmeasured or unresolved:
 

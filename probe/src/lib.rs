@@ -28,7 +28,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.11.3";
+const VERSION: &str = "0.12.0";
 
 /// Donor handles are loaded from `donors.txt` beside the test playlist.
 ///
@@ -149,6 +149,9 @@ pub struct Config {
     /// `donor_slots.txt` rows: `<slot_hash> <bank_leaf>`. Used to recognize a
     /// donor when it becomes the player's current slot.
     pub donor_slots: Vec<(u32, String)>,
+    /// `leaves.txt`: every bank leaf covered by a synthetic donor file. Used to
+    /// mark `[playlist]` serve lines accurately when leaves overlap native songs.
+    pub donor_leaves: Vec<String>,
 }
 
 impl Default for Config {
@@ -193,6 +196,7 @@ impl Default for Config {
             dump_post_init: false,
             trace_source_station: String::new(),
             donor_slots: Vec::new(),
+            donor_leaves: Vec::new(),
         }
     }
 }
@@ -392,6 +396,18 @@ fn read_slot_file(path: &Path) -> Vec<(u32, String)> {
         .collect()
 }
 
+fn read_leaf_file(path: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    text.lines()
+        .map(|line| line.split('#').next().unwrap_or("").trim())
+        .filter(|line| !line.is_empty())
+        .map(|line| line.to_ascii_lowercase())
+        .take(4096)
+        .collect()
+}
+
 fn load_config() -> Config {
     let mut c = Config::default();
     let Some(path) = SELF_PATH.get() else {
@@ -554,6 +570,8 @@ fn load_config() -> Config {
             c.experiment_entries = read_entry_file(&file);
         }
         c.donor_slots = read_slot_file(&Path::new(&c.serve_playlist_dir).join("donor_slots.txt"));
+        c.donor_leaves =
+            read_leaf_file(&Path::new(&c.serve_playlist_dir).join("leaves.txt"));
         if c.preset == Preset::Custom && c.experiment_entries.is_empty() {
             // An empty/missing donor file must not fall back to appending
             // copies of a stock entry.
@@ -603,7 +621,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             .open(&file);
     }
     log(&format!(
-        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} lookups={} submixes={} audio_chain={} awc={} awc_paths={} awc_all={} patch_id={} host_probe={} serve={} poll={}ms heartbeat={}s redump={}s post_init={} source_filter=\"{}\" donor_slots={}",
+        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} lookups={} submixes={} audio_chain={} awc={} awc_paths={} awc_all={} patch_id={} host_probe={} serve={} poll={}ms heartbeat={}s redump={}s post_init={} source_filter=\"{}\" donor_slots={} donor_leaves={}",
         unsafe { GetCurrentProcessId() },
         SELF_PATH
             .get()
@@ -636,6 +654,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         config.dump_post_init,
         config.trace_source_station,
         config.donor_slots.len(),
+        config.donor_leaves.len(),
     ));
     if config.serve_playlist {
         log(&format!(

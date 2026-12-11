@@ -62,7 +62,7 @@ normally.
 | `custom` | production path: appends the selectable type-0x00/0x04 program handles in `donors.txt` to Flash FM, then serves `extended-radios\flash_fm\<leaf>.awc` when Flash schedules one of their leaves; each file is full-length for the leaf slot. Station-gated; Flash's own stock folder is excluded, so the donor stations and Flash's own songs are untouched |
 
 The shipped INI uses `preset=custom`: copy `probe/dist/` into `mods`, tune to Flash FM, and the log
-should show `playlist: ... files=7 donors=4`, `[experiment] Append ... count 19 -> 23`, and
+should show `playlist: ... files=247 donors=26`, `[experiment] Append ... count 19 -> 45`, and
 `[playlist] station=0x89290e4e "core.radiostation.<folder>\<leaf>" -> "...\<leaf>.awc"`. Emotion
 98.3 still plays its own donor song normally. Donors are single-slot wrappers: station pool entries
 can be multi-song program blocks, which would play a whole foreign block instead of one test tone.
@@ -103,7 +103,7 @@ can be multi-song program blocks, which would play a whole foreign block instead
 [player] track change station=0x... (Name) program=0x... track=0x...
 [update] station=0x... (Name) slot=0x... key=... slot_hash=0x... offset=0x...
 [tick] ... pos=...s dur=...s remain=...s slot8=0x...
-[experiment] appended 4 copies ... count 19 -> 23
+[experiment] appended 26 donors ... count 19 -> 45
 ```
 
 - `[tick]` is the liveness heartbeat (every 5 s). It proves the worker and the hooks are still

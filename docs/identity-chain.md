@@ -180,6 +180,63 @@ python3 tools/make_test_awc.py --out extended_test_song.awc \
 
 The engine expects channel id `joaat("extended_test_song") & 0x1fffffff = 0x15c9bc2b`.
 
+## Clean custom-record proof (offline)
+
+`tools/build_custom_resource.py` builds both resources independently of the donor
+carrier:
+
+```
+family-86: new bank (song1) -> new slot -> new wrapper in group 0xB2
+family-166: new provider (duration 215.5 s) -> new wave (channel joaat("song1"))
+```
+
+It appends one metadata entry to Flash FM and leaves every stock record intact.
+The wrapper uses the existing reachable music group, so no `0x1E`/`0x1F` graph
+clone is required for a custom song.
+
+Run against the decoded resources:
+
+```sh
+python3 tools/build_custom_resource.py \
+  --family86 family86.bin --family166 family166.bin \
+  --station 0x89290e4e --name song1 --seconds 215.5 \
+  --out-dir /tmp/song1 --gta6x ../base_game_binaries/explorer
+```
+
+Observed result:
+
+```
+name: song1
+duration_ms: 215500
+channel_id: 0x1527595e
+family86:
+  handle: 0x00217fa4
+  wrapper_row: 98212
+  group_key: 0x2be42a81
+  bank_key: 0x0a44d226
+  slot_key: 0xd784b1f8
+  wrapper_key: 0xbf264e2f
+family166:
+  provider_key: 0xe91c4a62
+  provider_offset: 9580143
+  wave_key: 0x9b40df5c
+  wave_offset: 9580168
+  wave_row: 198193
+  duration_ms: 215500
+  channel_hash: 0x5527595e
+family166 records: 242001; station paths: 20; custom path: yes
+```
+
+`gta6x` follows the new station entry through wrapper -> slot -> bank and reports
+the custom path, and `parse_provider_index` returns the new provider duration and
+wave channel. This settles the "donor duration" blocker at the record level: the
+custom song has its own provider and wave, so its length is not tied to a donor.
+
+The remaining work is installation: feed the loaded title the patched family-86
+and family-166 buffers (resource-load hook or in-memory base patch). The current
+runtime still appends donor wrappers; the clean builder is the offline half of the
+replacement path.
+
 ## What still blocks runtime use
 
 The offline resource is consistent, but the game currently loads the stock family-86 resource from
@@ -218,8 +275,10 @@ needed either way.
 
 ## Remaining identity work
 
-- Clone the family-166 provider/wave record so the slot duration is ours, not the donor's.
+- Install the generated family-86/166 buffers at runtime (resource-load hook or
+  in-memory base patch). The offline record build and validation are done.
 - Find the title/artist source (credit or config record) and return `.meta` values.
 - Confirm the in-game handle construction from the 19-bit station entry.
 - Test on a second station and with a second clone in the same resource.
-- Add a compact JSON manifest so the DLL can install a generated resource when the load hook exists.
+- Extend the manifest with the AWC file and per-song user metadata; the current
+  `manifest.json` carries the handles, record offsets, duration and channel id.

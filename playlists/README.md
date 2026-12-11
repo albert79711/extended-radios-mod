@@ -15,14 +15,16 @@ line in `donors.txt` is a program handle plus one of its bank leaves:
 
 A program can span several leaves, so a handle may repeat; the runtime appends
 each distinct handle once, and the playlist generator creates one synthetic AWC
-per leaf. The shipped test set is **4 programs / 7 leaves**:
+per **unique** leaf. The shipped test set is **26 programs / 247 unique leaves /
+521 slot rows**: every appendable type-`0x00`/`0x04` program in group `0xB2`
+(Flash's reachable music group). This replaces the earlier four-program set so
+donor playback is frequent enough to test without waiting for a rare hit.
+Every native Flash song remains in the station.
 
-```
-0x002028cf  Emotion 98.3    DRIVE, KISS_YOU_ALL_OVER
-0x002029ec  3-song program  BULLETPROOF_SKI_MASK, COOTIES, VIBIN_WITH_THE_DIMEZ
-0x002028c6  Emotion 98.3    I_GUESS...
-0x0020284b  V-Rock          DR_FEELGOOD
-```
+The set deliberately includes large multi-slot programs. When the selector
+chooses one, it plays one of its slots; each slot's leaf has its own synthetic
+file, so no native donor audio leaks through. The generated files use 24 kbps
+Opus and full slot durations; the `.awc` files are generated and not tracked.
 
 The selector rule comes from disassembly (`docs/disasm-trackmap.md`): the
 next-track builder skips every wrapper whose `byte[wrapper+1] & 3 == 1`. Type
@@ -80,8 +82,8 @@ it is missing). `donors.txt` lists the covered handles and leaves.
 ## Expected log
 
 ```
-playlist: dir="...\mods\extended-radios\flash_fm" ... files=7 donors=4 donors_file="donors.txt"
-[experiment] Append meta ... count 19 -> 23 ...
+playlist: dir="...\mods\extended-radios\flash_fm" ... files=247 donors=26 donors_file="donors.txt"
+[experiment] Append meta ... count 19 -> 45 ...
 [add] ... (4 extra adds from other stations)
 [playlist] source="emotion" donor=yes station=0x89290e4e "core.radiostation.emotion\drive" -> "...\drive.awc" ...
 ```

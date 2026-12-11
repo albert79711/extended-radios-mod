@@ -1435,10 +1435,7 @@ unsafe extern "C" fn before_build_awc_name(regs: *mut Regs) {
     let station = player_hash();
     let source = source_folder(&name).unwrap_or_else(|| "?".into());
     let leaf = leaf_name(&name);
-    let donor = config
-        .donor_slots
-        .iter()
-        .any(|(_, known)| known.eq_ignore_ascii_case(leaf));
+    let donor = is_donor_leaf(config, leaf);
     log(&format!(
         "[awc] bank=\"{name}\" source=\"{source}\" donor={} station=0x{station:08x} slot=0x{slot:08x} caller=RVA 0x{caller:x}",
         if donor { "yes" } else { "no" }
@@ -1855,6 +1852,21 @@ fn donor_leaf_for_slot(slot: u32) -> Option<String> {
         .map(|(_, leaf)| leaf.clone())
 }
 
+/// True when `leaf` is covered by a synthetic donor file. `leaves.txt` is the
+/// authoritative list; older bundles without it fall back to the slot map.
+fn is_donor_leaf(config: &crate::Config, leaf: &str) -> bool {
+    if !config.donor_leaves.is_empty() {
+        return config
+            .donor_leaves
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(leaf));
+    }
+    config
+        .donor_slots
+        .iter()
+        .any(|(_, known)| known.eq_ignore_ascii_case(leaf))
+}
+
 /// Prefer a file generated specifically for this donor leaf
 /// (`<playlist_dir>\<leaf>.awc`), so its AWC already declares the right id.
 fn playlist_leaf_file(dir: &str, leaf: &str) -> Option<String> {
@@ -1931,10 +1943,7 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
             let leaf = leaf_name(&key);
             let source = source_folder(&key).unwrap_or_else(|| "?".into());
             let log_source = source_allowed(config, &key);
-            let donor = config
-                .donor_slots
-                .iter()
-                .any(|(_, known)| known.eq_ignore_ascii_case(leaf));
+            let donor = is_donor_leaf(config, leaf);
             if let Some(file) = playlist_leaf_file(&config.serve_playlist_dir, leaf) {
                 let Ok(serve) = CString::new(file.clone()) else {
                     r.rax = 0;

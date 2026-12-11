@@ -17,10 +17,13 @@ than the engine expects.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import csv
 import json
+import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -67,6 +70,18 @@ def main() -> int:
     ap.add_argument("--force", action="store_true", help="overwrite existing files")
     ap.add_argument("--keep-extra", action="store_true", help="keep .awc files not in donors.txt")
     ap.add_argument("--seconds", type=float, default=None, help="override every duration")
+    ap.add_argument(
+        "--transpose-cycle",
+        type=int,
+        default=24,
+        help="cycle the semitone offset over this many tracks (default 24)",
+    )
+    ap.add_argument(
+        "--jobs",
+        type=int,
+        default=min(16, os.cpu_count() or 4),
+        help="parallel synthetic encodes (default: min(16, CPUs))",
+    )
     args = ap.parse_args()
 
     out = Path(args.out_dir)
@@ -95,13 +110,26 @@ def main() -> int:
             if path.name not in keep:
                 path.unlink()
 
-    made = skipped = 0
-    for index, leaf in enumerate(leaves):
+    unique_leaves = list(dict.fromkeys(leaves))
+    (out / "leaves.txt").write_text("\n".join(unique_leaves) + "\n")
+    cycle = max(1, args.transpose_cycle)
+    tasks = []
+    skipped = 0
+    for index, leaf in enumerate(unique_leaves):
         target = out / f"{leaf}.awc"
         if target.exists() and not args.force:
             skipped += 1
             continue
         seconds = args.seconds or known.get(leaf.lower() + ".awc", 180.0)
+        tasks.append((index, leaf, target, seconds))
+
+    made = 0
+    lock = threading.Lock()
+    jobs = max(1, args.jobs)
+
+    def run(task: tuple[int, str, Path, float]) -> None:
+        nonlocal made
+        index, leaf, target, seconds = task
         cmd = [
             sys.executable,
             str(TOOL),
@@ -112,19 +140,32 @@ def main() -> int:
             "--seconds",
             f"{seconds:.2f}",
             "--transpose",
-            str(-12 + index),
+            str(-12 + (index % cycle)),
             "--bitrate",
             str(args.bitrate),
         ]
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
-        made += 1
-        print(f"[{index + 1:02d}/{len(leaves)}] {leaf} {seconds:.2f}s", flush=True)
+        with lock:
+            made += 1
+            print(
+                f"[{made:03d}/{len(tasks)}] {leaf} {seconds:.2f}s",
+                flush=True,
+            )
+
+    if tasks:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+            futures = [pool.submit(run, task) for task in tasks]
+            for future in concurrent.futures.as_completed(futures):
+                future.result()
     keys = slot_keys()
     slot_lines = [
-        f"{keys[leaf.lower()]} {leaf}" for leaf in leaves if leaf.lower() in keys
+        f"{keys[leaf.lower()]} {leaf}" for leaf in unique_leaves if leaf.lower() in keys
     ]
     (out / "donor_slots.txt").write_text("\n".join(slot_lines) + "\n")
-    print(f"wrote {out / 'donor_slots.txt'} ({len(slot_lines)} rows)")
+    print(
+        f"wrote {out / 'leaves.txt'} ({len(unique_leaves)} leaves) and "
+        f"{out / 'donor_slots.txt'} ({len(slot_lines)} slots)"
+    )
     print(f"generated {made}, skipped {skipped}, bitrate {args.bitrate} -> {out}")
     return 0
 

@@ -132,6 +132,11 @@ def main() -> int:
         action="store_true",
         help="keep programs that contain a leaf owned by the target station",
     )
+    ap.add_argument(
+        "--group",
+        help="emit every type-0x00/0x04 wrapper in this kind-1C group key "
+        "(e.g. 0x2be42a81 for group 0xB2); ignores --max-songs and the owner filter",
+    )
     ap.add_argument("--check", action="store_true", help="verify an existing donors file")
     args = ap.parse_args()
 
@@ -157,6 +162,7 @@ def main() -> int:
     found: dict[int, list[str]] = {}
     subtypes: dict[int, int] = {}
     by_key = resource.rows_by_key()
+    group_key = int(args.group, 0) if args.group else None
     for key, offset, length in resource.kind_records(17):
         if length < 80:
             continue
@@ -169,14 +175,20 @@ def main() -> int:
         if row is None:
             continue
         handle = 0x00200000 | row
-        if handle in target_handles:
+        if group_key is not None:
+            group_row = u32(resource.data, offset + 8)
+            if group_row >= len(resource.rows):
+                continue
+            if resource.rows[group_row][0] != group_key:
+                continue
+        elif handle in target_handles:
             continue
         leaves = program_leaves(resource, offset)
         if not leaves:
             continue
-        if args.max_songs > 0 and len(set(leaves)) > args.max_songs:
+        if group_key is None and args.max_songs > 0 and len(set(leaves)) > args.max_songs:
             continue
-        if not args.allow_flash_leaves and any(
+        if group_key is None and not args.allow_flash_leaves and any(
             owners.get(leaf) == target_name for leaf in leaves
         ):
             continue

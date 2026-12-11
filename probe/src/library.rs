@@ -694,6 +694,66 @@ fn dump_category(kind: u32, index: usize, provider_ref: u32) {
             ));
         }
     }
+    // Name table: manager+0x68 ranges and category+0xA0 values. `name_by_id`
+    // maps a stream id through these; the wave key's alternate index and the
+    // normal row index are the two candidates.
+    if let Some(mgr) = crate::base()
+        .checked_add(RVA_MANAGERS + kind as usize * 8)
+        .and_then(mem::u64)
+        .map(|p| p as usize)
+        .filter(|p| *p >= 0x1_0000)
+    {
+        let mut words = String::new();
+        for at in (0x40usize..0x100).step_by(8) {
+            words.push_str(&format!(" +{at:02x}=0x{:016x}", mem::u64(mgr + at).unwrap_or(0)));
+        }
+        log(&format!("[library] catdump   mgr {kind} fields{words}"));
+        let ranges = mem::u64(mgr + 0x68).unwrap_or(0) as usize;
+        let range_count = mem::u16(mgr + 0x70).unwrap_or(0) as usize;
+        log(&format!(
+            "[library] catdump   name ranges=0x{ranges:x} count={range_count}"
+        ));
+        if ranges >= 0x1_0000 && range_count > 0 && range_count < 256 {
+            for i in 0..range_count {
+                let entry = ranges + i * 8;
+                let category = mem::u32(entry).unwrap_or(0);
+                let base = mem::u32(entry + 4).unwrap_or(0);
+                log(&format!(
+                    "[library] catdump    range[{i}] cat={category} base=0x{base:x} ({base})"
+                ));
+            }
+        }
+    }
+    let names = mem::u64(cat + 0xA0).unwrap_or(0) as usize;
+    if names >= 0x1_0000 {
+        let limit = alt_count.max(rows).saturating_add(1024).min(1_000_000);
+        let mut values = vec![0u8; limit * 4];
+        if mem::bytes(names, &mut values) {
+            let at = |i: usize| u32::from_le_bytes(values[i * 4..i * 4 + 4].try_into().unwrap());
+            let mut found = 0;
+            for i in 0..limit {
+                if at(i) == 0x4252_BD13 {
+                    log(&format!(
+                        "[library] catdump   name table wave-name 0x4252bd13 at [{i}]"
+                    ));
+                    found += 1;
+                    if found >= 8 {
+                        break;
+                    }
+                }
+            }
+            if found == 0 {
+                log("[library] catdump   wave-name 0x4252bd13 not found in name table");
+            }
+            for i in [0usize, 21_409, 103_694, 179_762, alt_count.saturating_sub(1), rows.saturating_sub(1)] {
+                if i < limit {
+                    log(&format!("[library] catdump   name[{i}]=0x{:08x}", at(i)));
+                }
+            }
+        } else {
+            log("[library] catdump   name table unreadable");
+        }
+    }
     for (label, found) in [("provider", provider_row), ("wave", wave_row)] {
         if let Some((i, row)) = found {
             let key = u32::from_le_bytes([row[0], row[1], row[2], row[3]]);

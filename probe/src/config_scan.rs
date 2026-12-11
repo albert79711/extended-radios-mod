@@ -35,7 +35,12 @@ const FAMILY86_MAX: u32 = 64 * 1024 * 1024;
 const FAMILY166_MAX: u32 = 96 * 1024 * 1024;
 const CHUNK: usize = 1024 * 1024;
 const MAX_SCAN_BYTES: u64 = 8 * 1024 * 1024 * 1024;
-const FOOTER: [u8; 8] = [0x04, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00];
+/// Family-86 index footer: 16 bytes `{4, 0, 4, 0}` as four u32 words, i.e.
+/// `04 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00`.
+const FOOTER: [u8; 16] = [
+    0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00,
+];
 
 /// Buffers whose pointer references have already been searched. Avoids a
 /// second full memory walk for every later scan.
@@ -313,7 +318,7 @@ fn context(address: usize, len: usize, target: usize) -> String {
 /// pairs when the footer matches.
 fn family86_index(base: usize, data_size: u32) -> Option<(usize, usize)> {
     let index_at = base.checked_add(8)?.checked_add(data_size as usize)?;
-    let mut footer = [0u8; 8];
+    let mut footer = [0u8; 16];
     if !mem::bytes(index_at, &mut footer) || footer != FOOTER {
         return None;
     }

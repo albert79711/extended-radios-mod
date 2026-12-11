@@ -9,6 +9,7 @@
 
 #![allow(non_snake_case, static_mut_refs, dead_code, clippy::missing_safety_doc)]
 
+mod config_probe;
 mod config_scan;
 mod hook;
 mod mem;
@@ -145,6 +146,9 @@ pub struct Config {
     pub scan_configs: bool,
     /// Seconds after hook install at which to run each scan.
     pub scan_configs_at: Vec<u64>,
+    /// Log decoded RPF reads, aggregated per entry object. Identifies the
+    /// family-86/166 members by their cumulative byte count.
+    pub trace_config_reads: bool,
     /// Donor pool entry appended in `Custom` mode (Emotion 98.3 entry[1]).
     pub custom_donor: u32,
     /// One-shot diagnostic: after the first player poll, dump the station's
@@ -202,6 +206,7 @@ impl Default for Config {
             serve_playlist_folder: "flash_fm".into(),
             scan_configs: false,
             scan_configs_at: vec![5, 20, 60],
+            trace_config_reads: false,
             custom_donor: 0x0020_28C6,
             dump_post_init: false,
             trace_source_station: String::new(),
@@ -358,6 +363,7 @@ fn apply_preset(c: &mut Config) {
             c.trace_awc_paths = false;
             c.trace_awc_all = false;
             c.scan_configs = true;
+            c.trace_config_reads = true;
         }
         // Production path: append foreign single-song donors to Flash FM and
         // serve the matching loose AWC whenever one is scheduled. No stock song
@@ -557,6 +563,8 @@ fn load_config() -> Config {
             "serve_playlist_folder" => c.serve_playlist_folder = v.to_string(),
             "scan_configs" if on => c.scan_configs = true,
             "scan_configs" if off => c.scan_configs = false,
+            "trace_config_reads" if on => c.trace_config_reads = true,
+            "trace_config_reads" if off => c.trace_config_reads = false,
             "scan_configs_at" => {
                 c.scan_configs_at = v
                     .split(|ch: char| ch == ',' || ch.is_whitespace())

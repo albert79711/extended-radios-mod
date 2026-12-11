@@ -2606,6 +2606,10 @@ pub fn install(base: usize) -> Result<String, String> {
         );
     }
 
+    let (mut config_patches, mut config_notes) = crate::config_probe::patches(base);
+    patches.append(&mut config_patches);
+    notes.append(&mut config_notes);
+
     if let Err(e) = write_live(&patches) {
         return Err(format!(
             "write_live: {e}; hook notes: {}",

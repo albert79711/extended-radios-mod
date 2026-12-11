@@ -4,18 +4,32 @@ The offline builder now produces a valid family-86/166 pair with `song1..song100
 (see [`identity-chain.md`](identity-chain.md)). The remaining piece is installing
 those buffers at runtime without an RPF.
 
-## Why a memory scan first
+## What the loader research found
 
-The cleanest install is a hook on the resource read/decompression that returns our
-patched buffer. Before writing that hook we need three facts:
+The RPF layer is a **streaming reader**. It does not allocate one 11 MB decoded
+buffer: `0x140314330` decodes into a caller-supplied destination in chunks, and
+the only internal allocations are a 4 KiB stream buffer and small entry objects.
+A memory scan may therefore find nothing even though the resource is loaded.
 
-1. Does the title keep one contiguous decoded family-86/166 buffer?
-2. Where is it, how large is the containing region, and is it writable?
-3. Which object holds the base pointer (the thing a swap must update)?
+The verified dispatch is:
 
-The read-only `preset=config` probe answers all three.
+```
+0x1451D2260(stream, dest, count)          buffered reader
+  -> [stream] entry vtable +0x50 = 0x140314330
+       int 0x140314330(entry, state, dest, count)
+       rcx=entry, rdx=state, r8=dest, r9d=count
+       state+0x10008 = member index
+       state+0x10010 = stream position
+```
 
-## Running it
+The declared decoded size comes from the entry vtable `+0xa0` →
+`0x141331670(entry, index)`. There is **no explicit stock-size check** in the
+image; the risk is a stale declared size causing the consumer to allocate less
+than the patched resource needs.
+
+The full call graph is in [`research/config-loader.md`](research/config-loader.md).
+
+## Running the probe
 
 Copy these two files from `probe/dist-config/` into the game's `mods` folder:
 
@@ -24,63 +38,68 @@ extended-radios-probe.dll
 extended-radios.ini
 ```
 
-Start the title, load a save, and leave it for about two minutes. The probe does
-not change the station, metadata, donors, or any AWC. It scans five times
-(`scan_configs_at=3,10,30,60,120`) and stops.
+Start the title, load a save, and leave it for about two minutes. The probe is
+read-only: it does not change the station, metadata, donors, or any AWC.
+
+It does two things:
+
+1. Hooks `0x140314330` and aggregates decoded reads per entry object. Entries
+   that pass 1 MB are logged with member index, stream position, requested count,
+   call count and cumulative bytes.
+2. Scans committed memory five times for a contiguous family-86/166 buffer and
+   for pointers to that base.
 
 Send `extended-radios.log`.
 
 ## Reading the log
 
-A good run contains:
+The read hook is the primary signal:
 
 ```
-[config] scan 1 at 3s: searching for family-86/166 buffers
-[config] family-86 candidate base=0x... region=0x...+0x... protect=0x04 type=0x20000
-        data_size=7147251 rows=86715 index_end=0x... writable=yes
-[config] family-166 candidate base=0x... data_size=15574463 ...
-[config] searching pointer references to family-86 base=0x...
-[config] family-86 ptrref hit=1 at=0x... context=...
-[config] scan 1 done: regions=... bytes=... elapsed=...ms family86=1 family166=1
+[config] read entry=0x... vt=0x... state=0x... idx=0x... pos=0x...
+         count=4096 calls=... total=11030779 ...
 ```
 
-`stock_delta`/`data_size` on a family-166 line identifies the stock resource; a
-patched resource is a few hundred bytes larger. For family-86, `rows=86715` is
-stock; our one-song clone has four extra reference rows, and the 100-song library
-has 400 extra.
+A target entry will approach **11,030,779** bytes (family-86) or **15,574,463**
+bytes (family-166). The same entry pointer should recur across many chunk reads.
 
-`ptrref` lines are the important ones: they name words whose value is the buffer
-base, i.e. the owner object candidates. The 64-byte `context` window shows the
-fields around the pointer (length, flags, allocator metadata).
+The scan is the secondary signal:
 
-### If family-86 is not found
+```
+[config] family-86 candidate base=0x... data_size=7147251 rows=86715 ...
+[config] family-166 candidate base=0x... data_size=9580143 ...
+[config] family-86 ptrref hit=1 at=0x... qwords=...
+```
 
-Then the title does not retain the raw decoded buffer. The next step is a
-decompressor/allocation hook, not a buffer swap. The config bootstrap leads are:
+If both appear, we have a contiguous copy and its owner. If only the read hook
+appears, the read-level substitution is the correct design.
 
-- `0x25A4E10` — `audioconfig.dat` init, builds a descriptor and calls `0x1458BC380`.
-- `0xFC21C0` / `0xFC2240` — RPF9 open/directory parse.
-- `0x145171CA0` — lazy config-manager initializer.
-- `0x144E6290` — packed-handle resolver (manager 2 is audio config).
+## Install design
 
-### If family-86 is found
+Preferred: hook `0x140314330` and serve bytes from our patched buffer.
 
-Record the base, region size, writability, and every `ptrref` context. Then:
+- Identify the target entry by cumulative size (11,030,779 / 15,574,463) and,
+  if needed, by the first eight bytes.
+- Maintain a shadow position; the stock `state+0x10010` is the natural cursor,
+  but a private cursor avoids interfering with other consumers of the same
+  entry.
+- Return short reads at the end of the patched buffer, then 0.
+- Override `0x141331670` for that entry so any consumer that allocates from the
+  declared size allocates the patched length.
 
-- If the base pointer lives in a small object with a matching length field, patch
-  that object to point at our buffer and set its length.
-- If the buffer is a plain allocation with no visible owner, hook the function that
-  returns/consumes it (the loader disassembly gives the exact RVA).
-- If the allocation is exactly the stock decoded size, hook the allocation or
-  decompression boundary, reserve `stock + appended` bytes, decode the stock
-  prefix, then append our tail and patch the resource header's `data_size`.
-
-Do not write past the stock buffer inside a shared heap region. The scan reports
-the containing region, not the allocation size; a region is not permission to
-extend the buffer.
+No RPF write, no in-place extension of a shared heap region, and no pointer
+remapping of records: the config manager still builds its own handle table from
+the patched rows.
 
 ## Safety
 
-The config probe is read-only. It installs the normal radio hooks (so it can find
-the title image) but disables metadata append, donor serving, AWC redirects and
-all write paths. The scan uses `VirtualQuery` and `ReadProcessMemory` only.
+The probe is read-only. It installs the normal radio hooks (so it can find the
+title image) but disables metadata append, donor serving, AWC redirects and all
+write paths. The read hook uses registers plus `ReadProcessMemory`; the scan uses
+`VirtualQuery` and `ReadProcessMemory` only.
+
+## Known correction
+
+The family-86 index footer is the 16-byte `{4,0,4,0}` word sequence
+`04 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00`, not the 8-byte form. The
+scan was corrected; family-166 does not share this footer.

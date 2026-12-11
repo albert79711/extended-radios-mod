@@ -123,6 +123,17 @@ def packet_frames(packet: bytes) -> int:
     return frame * count
 
 
+def max_subblocks(chunk_bytes: int) -> int:
+    """Largest subblock count whose header plus 2 KiB subblocks fit a block."""
+    count = chunk_bytes // BLOCK
+    while count > 0:
+        header = ((24 + 4 * count + BLOCK - 1) // BLOCK) * BLOCK
+        if header + count * BLOCK <= chunk_bytes:
+            return count
+        count -= 1
+    raise ValueError(f"chunk_bytes {chunk_bytes:#x} cannot hold one subblock")
+
+
 def pack_subblocks(packets: list[bytes]) -> list[bytes]:
     """Pack `[u16 length][packet]` records into zero-padded 2 KiB subblocks."""
     subs: list[bytes] = []
@@ -166,10 +177,14 @@ def build_music_awc(
         raise ValueError("music channel count must be 1 or 2")
     if chunk_bytes % BLOCK:
         raise ValueError("chunk_bytes must be a whole number of 2 KiB subblocks")
+    # Keep the stock-sized block at the tested 254 subblocks; a larger chunk may
+    # carry the geometric maximum (the engine has no static 254 check, but this
+    # is the value stock files use).
+    max_sub = MAX_SUB if chunk_bytes == CHUNK else max_subblocks(chunk_bytes)
     subs = pack_subblocks(packets)
     if not subs:
         raise ValueError("at least one Opus packet is required")
-    groups = [subs[i : i + MAX_SUB] for i in range(0, len(subs), MAX_SUB)]
+    groups = [subs[i : i + max_sub] for i in range(0, len(subs), max_sub)]
     channel_id = joaat(name) & 0x1FFFFFFF
     total_frames = sum(packet_frames(p) for p in packets)
     if samples is None:

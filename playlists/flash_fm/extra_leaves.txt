@@ -1,0 +1,13 @@
+# Extra synthetic leaves for slots reached by appended programs whose bank
+# record is not in the family-86 resource. They have no donor handle in
+# donors.txt; build_test_playlist.py generates one AWC per leaf and adds it to
+# leaves.txt so `[playlist] donor=yes` is accurate.
+here_we_go_again
+floral
+illegal
+emerge
+countess_bathory
+stranger
+shattered_dreams
+wild_dog
+robocop

@@ -77,6 +77,16 @@ Proven in the title:
   The previous run's base `0x7FFD6F940000` had the real decrypted image. `find_title` now also
   validates `0x0242ECB0` (`audRadioStation::Init`) against the real prologue, and hook
   installation retries for up to two minutes if the code pages are not ready yet.
+- **Unresolved donor slots covered:** some appended programs contain slots whose bank record
+  lives in another config resource, so they are absent from family-86 `program_leaves`. The
+  observed leak was `club_joh_tracks\robocop` (aggressive rap, no name); `robocop`, `stranger`,
+  `shattered_dreams`, `wild_dog`, `floral`, `illegal`, `emerge`, `countess_bathory` and
+  `here_we_go_again` are now generated as extra leaves. They serve a synth on the Flash-gated
+  hook without adding donor handles.
+- **DJ/mute diagnosis open:** `joha` (149 s) and `rckstrliving` (184.6 s) kept advancing their
+  program clocks but the audio reportedly muted after the opening DJ speech. This is not the
+  old 30 s block cut. `trace_submixes=on` is enabled in the 0.12.1 test INI to log the
+  RadioDjSc/DSP/M/S volume changes around the next occurrence.
 - The small four-program set is rare in practice, so the test set is now every appendable
   type-`0x00`/`0x04` program in group `0xB2` that does not contain a Flash-owned leaf:
   **20 programs / 208 unique leaves / 449 slot rows**. Every leaf gets a full-length synthetic

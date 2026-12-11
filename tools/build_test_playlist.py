@@ -101,6 +101,18 @@ def main() -> int:
         leaves = [line.strip() for line in leaves_file.read_text().splitlines() if line.strip()]
     else:
         raise SystemExit(f"missing {donors_file} or {leaves_file}")
+    # Leaves reached by an appended program's unresolved slots (for example a
+    # bank that lives in another config resource). They have no program handle
+    # in donors.txt, but still need a synthetic file so the native donor audio
+    # cannot leak through when the slot is selected.
+    extra_file = out / "extra_leaves.txt"
+    if extra_file.exists():
+        extras = [
+            line.split("#", 1)[0].strip().lower()
+            for line in extra_file.read_text().splitlines()
+            if line.split("#", 1)[0].strip()
+        ]
+        leaves = list(dict.fromkeys(leaves + extras))
     known = durations()
     out.mkdir(parents=True, exist_ok=True)
 

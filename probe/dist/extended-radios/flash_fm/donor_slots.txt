@@ -206,3 +206,11 @@
 0x81fbb3e8 tgif
 0x744aa7a1 up
 0xedb586a0 skeeyee
+0x1c4fd3cc here_we_go_again
+0x230e1dec floral
+0xcdc7d69f illegal
+0x3b0298ea emerge
+0xa6045d3e countess_bathory
+0x21e77ca1 stranger
+0xf6f5dfab shattered_dreams
+0x8afce074 wild_dog

@@ -28,6 +28,13 @@ chooses one, it plays one of its slots; each slot's leaf has its own synthetic
 file, so no native donor audio leaks through. The generated files use **24 kbps**
 Opus and full slot durations; the `.awc` files are generated and not tracked.
 
+Some appended programs also contain slots whose bank record is in a different
+config resource, so `donors.txt` alone cannot enumerate them. `extra_leaves.txt`
+lists the music leaves observed from those unresolved slots (`robocop`,
+`stranger`, `shattered_dreams`, `wild_dog`, ...). The build generates one AWC
+per extra leaf and adds it to `leaves.txt`, so those slots serve a synth instead
+of the native donor audio. They do not add donor handles.
+
 The 24 kbps choice is deliberate. A 227 s / 128 kbps file (8 × `0x80000` data
 blocks, 3.99 MB) crackled and stopped at the first block boundary in the title,
 while a 105 s / 4-block file played completely. The small files keep every leaf

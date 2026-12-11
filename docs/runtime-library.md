@@ -115,6 +115,63 @@ global "the current custom song" state:
 This is another reason to install the per-song family-166 provider/wave pair
 rather than redirect one shared stock stream by a global hook.
 
+## Family-166 runtime layout (live, 1.0.2.1)
+
+The manager dump and `catdump` from the 0.15.0 run resolved most of the
+layout. Manager 1 (the sound-records manager) category 0 is family-166:
+
+```
+rows=198193  cap=198193
+data=0x10a6c3730  size=0x922e6f
+table=0x10b5cc3f0 (10-byte normal rows)
+alt=241999 @0x10b1df2f0 (8-byte index pairs)
+```
+
+The normal row table is the serialized reference-row table, in ordinal order:
+
+```
+row[179762] = key 0xb8e3a66d  ref 0x008960c1  tag 1   (the template wave)
+row[5]      = key 0xc4ed3e7f  ref 0xffffffff  tag 0x0402 (unresolved)
+```
+
+The alternate table is the key index, sorted by key:
+
+```
+alt[21409]  key 0xa9ef8616  off 0x008960a8   (cooties provider)
+alt[103694] key 0xb8e3a66d  off 0x008960c1   (cooties wave)
+```
+
+The loader has already **converted** the serialized wave ordinals to normal-row
+handles by OR-ing in manager kind 1:
+
+```
+provider+21  live 0x0012be32 = 0x00100000 | 179762
+wave+13      live 0x0012b423 = 0x00100000 | 177187
+wave+17      live 0x0012b424 = 0x00100000 | 177188
+```
+
+It also resolved the wave's size-table key at `+2` to `0x109a`; the wave name
+hash at `+6` is `0x4252bd13`.
+
+This means the locations table is **not needed at runtime**: a new provider
+and wave can be written with already-converted handles. The install shape is
+then:
+
+1. append 25-byte provider + 21-byte wave per song to the data region;
+2. append one 10-byte normal row per wave (`{wave_key, wave_offset, tag=1}`)
+   and point `provider+21` at its row index with `0x00100000 | row`;
+3. add the provider and wave keys to the alternate table (append, or insert if
+   the lookup needs order);
+4. patch the category data base/size, normal table/count/cap and alt count;
+5. patch the custom family-86 provider row's ref to the new provider offset.
+
+The remaining unknown is the **name-id table**: `name_by_id` (`0x140048A40`)
+maps `[stream+4]` through `category+0xA0`, and the manager's range table at
+`+0x68`/`+0x70` says which ids belong to the category. The 0.15.0 build dumps
+that table (values at the wave's alternate index and normal-row index, plus
+every range), which decides whether names can be appended inside the existing
+range or need a range/array extension.
+
 ## Family-166 is not installed yet
 
 The custom provider row is kept as a marker (`tag=1`) with its own key. The
@@ -258,6 +315,14 @@ row's ref `0x8960A8` is a family-166 data offset (the cooties provider record)
 and does not fit category 0's `0x6D0EF3` data size. The resolver found it in
 manager 1 category 0, and probe 0.15.0 dumps that category after the row table
 settles (`catdump` lines).
+
+## ViceHook is not a shortcut
+
+The ViceHook SDK is a script hook and native caller, not an audio API. It has
+no memory/hook export and its AUDIO natives cannot add a station, track,
+provider or stream. See [`research/vicehook-api.md`](research/vicehook-api.md).
+Adopting it would only move our poll onto the game's script thread; the direct
+hooks and the family-166 install remain.
 
 ## Remaining work
 

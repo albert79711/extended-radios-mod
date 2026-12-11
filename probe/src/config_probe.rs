@@ -19,6 +19,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+use std::time::Duration;
+
 use crate::hook::{hook_entry, tail_call_chain, Patch, Regs};
 use crate::{log, mem, CONFIG};
 
@@ -41,7 +43,10 @@ struct ReadStats {
     last_count: u32,
 }
 
-static READS: Mutex<Option<HashMap<usize, ReadStats>>> = Mutex::new(None);
+/// Keyed by `(entry object, member index)`, not by entry alone: one archive
+/// object serves many members, and the first version's per-entry cap hid the
+/// config resources after enough other members had used the same object.
+static READS: Mutex<Option<HashMap<(usize, u64), ReadStats>>> = Mutex::new(None);
 
 /// Direct calls to the size accessor, found in the RPF helpers:
 /// `0x1428CD3F0`, `0x1428CD7F3`, `0x1428CF970`.
@@ -84,6 +89,73 @@ macro_rules! size_wrapper {
 size_wrapper!(log_size0, 0);
 size_wrapper!(log_size1, 1);
 size_wrapper!(log_size2, 2);
+
+/// Dump the audio-config manager's category tables after startup. The config
+/// resource is loaded before the DLL, so these runtime tables are the part we
+/// can actually reach. Read-only.
+pub fn start_tables() {
+    if !CONFIG.get().is_some_and(|c| c.trace_config_tables) {
+        return;
+    }
+    std::thread::spawn(|| {
+        for (i, seconds) in [5u64, 30, 90].iter().enumerate() {
+            std::thread::sleep(Duration::from_secs(*seconds));
+            log(&format!("[ctable] dump {} after {}s", i + 1, seconds));
+            unsafe { dump_tables() };
+        }
+    });
+}
+
+unsafe fn dump_tables() {
+    let base = crate::base();
+    if base < 0x1_0000 {
+        return;
+    }
+    type GetManagerFn = unsafe extern "C" fn(u32) -> usize;
+    let get: GetManagerFn = unsafe { std::mem::transmute(base + 0x04DD_B100) };
+    let mgr = unsafe { get(2) };
+    if mgr < 0x1_0000 {
+        log(&format!("[ctable] manager 2 invalid: 0x{mgr:X}"));
+        return;
+    }
+    let cats = mem::u64(mgr + 0x58).unwrap_or(0) as usize;
+    let cat_count = mem::u16(mgr + 0x60).unwrap_or(0) as usize;
+    log(&format!(
+        "[ctable] mgr=0x{mgr:X} cats=0x{cats:X} cat_count={cat_count}"
+    ));
+    if cats < 0x1_0000 || cat_count == 0 || cat_count > 64 {
+        return;
+    }
+    for i in 0..cat_count {
+        let cat = cats + i * 0xF8;
+        let valid = mem::u8(cat + 0xF1).unwrap_or(0);
+        let count = mem::u32(cat + 0x94).unwrap_or(0);
+        let table = mem::u64(cat + 0x98).unwrap_or(0) as usize;
+        let alt_count = mem::u32(cat + 0x1C).unwrap_or(0);
+        let alt_table = mem::u64(cat + 0x28).unwrap_or(0) as usize;
+        log(&format!(
+            "[ctable] cat={i} valid={valid} count={count} table=0x{table:X} \
+             alt_count={alt_count} alt_table=0x{alt_table:X} \
+             f80=0x{:X} f88=0x{:X} f90=0x{:X} fa0=0x{:X}",
+            mem::u64(cat + 0x80).unwrap_or(0),
+            mem::u64(cat + 0x88).unwrap_or(0),
+            mem::u64(cat + 0x90).unwrap_or(0),
+            mem::u64(cat + 0xA0).unwrap_or(0)
+        ));
+        if valid == 1 && table >= 0x1_0000 && count > 0 {
+            let take = (count as usize).min(4);
+            for j in 0..take {
+                let at = table + j * 10;
+                let a = mem::u32(at).unwrap_or(0);
+                let b = mem::u32(at + 4).unwrap_or(0);
+                let c = mem::u16(at + 8).unwrap_or(0) as u32;
+                log(&format!(
+                    "[ctable] cat={i} row={j} a=0x{a:08x} b=0x{b:08x} c=0x{c:04x}"
+                ));
+            }
+        }
+    }
+}
 
 pub fn patches(base: usize) -> (Vec<Patch>, Vec<String>) {
     let mut patches = Vec::new();
@@ -137,7 +209,7 @@ unsafe extern "C" fn before_config_read(regs: *mut Regs) {
 
     let mut guard = READS.lock().unwrap_or_else(|e| e.into_inner());
     let map = guard.get_or_insert_with(HashMap::new);
-    let stats = map.entry(entry).or_insert_with(|| ReadStats {
+    let stats = map.entry((entry, index)).or_insert_with(|| ReadStats {
         first_index: index,
         ..ReadStats::default()
     });
@@ -152,7 +224,7 @@ unsafe extern "C" fn before_config_read(regs: *mut Regs) {
     let big = stats.bytes >= 1_000_000;
     let crossed = stats.bytes >= stats.next_log;
     let periodic = stats.calls % 1024 == 0;
-    if big && stats.logs < 24 && (stats.logs == 0 || crossed || periodic) {
+    if big && stats.logs < 64 && (stats.logs == 0 || crossed || periodic) {
         while stats.next_log <= stats.bytes {
             stats.next_log = stats.next_log.saturating_add(1_000_000);
         }

@@ -41,15 +41,21 @@ extended-radios.ini
 Start the title, load a save, and leave it for about two minutes. The probe is
 read-only: it does not change the station, metadata, donors, or any AWC.
 
-It does two things:
+It does three things:
 
-1. Hooks `0x140314330` and aggregates decoded reads per entry object. Entries
-   that pass 1 MB are logged with member index, stream position, requested count,
-   call count and cumulative bytes.
+1. Hooks `0x140314330` and aggregates decoded reads per `(entry, member)`.
+   Members that pass 1 MB are logged with member index, stream position,
+   requested count, call count and cumulative bytes. The first version keyed
+   only by entry object; one archive object serves many members, so its per-entry
+   log cap hid the config resources.
 2. Scans committed memory at 3/30/90 seconds for a contiguous family-86/166
    buffer and for pointers to that base. Candidates must carry the
    `0x045A88EA` config stamp; the first scan-only build accepted thousands of
    random family-166 words without this check.
+3. Dumps the live audio-config manager's category tables at 5/30/90 seconds.
+   The config is loaded before the DLL, so these tables are the reachable copy:
+   category validity, row counts, 10-byte table pointers, alternative 8-byte
+   reference tables, and the first rows.
 
 Send `extended-radios.log`.
 

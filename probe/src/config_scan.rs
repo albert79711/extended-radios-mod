@@ -28,7 +28,9 @@ use crate::{log, mem, CONFIG};
 /// Stock decoded sizes in 1.0.2.1. Anything near these is a candidate; the
 /// patched resources are slightly larger.
 const FAMILY86_STOCK: u32 = 11_030_779;
-const FAMILY166_STOCK: u32 = 15_574_463;
+/// Stock family-166 `data_size` field (the full member is 15,574,463 bytes;
+/// the index and auxiliary sections follow the data region).
+const FAMILY166_DATA_STOCK: u32 = 9_580_143;
 const FAMILY86_MAX: u32 = 64 * 1024 * 1024;
 const FAMILY166_MAX: u32 = 96 * 1024 * 1024;
 const CHUNK: usize = 1024 * 1024;
@@ -159,11 +161,11 @@ unsafe fn scan_once(number: usize) {
                     }
                     log(&format!(
                         "[config] family-166 candidate base=0x{va:X} region=0x{base:X}+0x{size:X} \
-                         protect=0x{:X} type=0x{:X} data_size={data_size} stock_delta={} \
+                         protect=0x{:X} type=0x{:X} data_size={data_size} stock_data_delta={} \
                          writable={} head={}",
                         info.Protect,
                         info.Type,
-                        data_size as i64 - FAMILY166_STOCK as i64,
+                        data_size as i64 - FAMILY166_DATA_STOCK as i64,
                         mem::writable(va),
                         hex(va, 16)
                     ));

@@ -104,7 +104,13 @@ can be multi-song program blocks, which would play a whole foreign block instead
 [update] station=0x... (Name) slot=0x... key=... slot_hash=0x... offset=0x...
 [tick] ... pos=...s dur=...s remain=...s slot8=0x...
 [experiment] appended 20 donors ... count 19 -> 39
+[install] attempt 0: 9 radio hooks installed
 ```
+
+If the log starts with `0 radio hooks installed` and every `[tick]` counter stays at zero,
+the worker found a PE image with the right 1.0.2.1 header but not the live decrypted code.
+0.12.0+ additionally validates `audRadioStation::Init` at `0x0242ECB0` and retries the
+installation for two minutes. Send the `[install]` lines if it still ends with zero hooks.
 
 - `[tick]` is the liveness heartbeat (every 5 s). It proves the worker and the hooks are still
   alive, and shows the player's current station even when nothing changes.

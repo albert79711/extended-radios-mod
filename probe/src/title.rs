@@ -13,6 +13,13 @@ use windows_sys::Win32::System::Threading::GetCurrentProcess;
 pub const TITLE_MACHINE: u16 = 0x8664;
 pub const TITLE_TIMESTAMP: u32 = 0x6AF7_83D4;
 pub const TITLE_SIZE_OF_IMAGE: u32 = 0x0B06_D000;
+/// `audRadioStation::Init` entry. The title may be mapped more than once (a
+/// packed/file-backed copy also carries the same PE timestamp and image size);
+/// only the live, decrypted image has this code at the hook RVA.
+pub const TITLE_CODE_RVA: usize = 0x0242_ECB0;
+const TITLE_CODE_PREFIX: [u8; 16] = [
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00,
+];
 
 pub fn module_path(module: HMODULE) -> std::path::PathBuf {
     use windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW;
@@ -79,7 +86,25 @@ unsafe fn is_title_header(process: *mut c_void, base: usize) -> bool {
     }
     let u16_at = |o: usize| u16::from_le_bytes([h[o], h[o + 1]]);
     let u32_at = |o: usize| u32::from_le_bytes([h[o], h[o + 1], h[o + 2], h[o + 3]]);
-    u16_at(pe + 4) == TITLE_MACHINE
-        && u32_at(pe + 8) == TITLE_TIMESTAMP
-        && u32_at(pe + 24 + 56) == TITLE_SIZE_OF_IMAGE
+    if u16_at(pe + 4) != TITLE_MACHINE
+        || u32_at(pe + 8) != TITLE_TIMESTAMP
+        || u32_at(pe + 24 + 56) != TITLE_SIZE_OF_IMAGE
+    {
+        return false;
+    }
+    let mut code = [0u8; TITLE_CODE_PREFIX.len()];
+    let mut code_read = 0usize;
+    if ReadProcessMemory(
+        process,
+        (base + TITLE_CODE_RVA) as *const c_void,
+        code.as_mut_ptr().cast(),
+        code.len(),
+        &mut code_read,
+    ) == 0
+        || code_read != code.len()
+        || code != TITLE_CODE_PREFIX
+    {
+        return false;
+    }
+    true
 }

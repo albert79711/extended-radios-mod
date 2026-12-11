@@ -64,6 +64,19 @@ Proven in the title:
   selected on Flash; `cooties` became the current slot (`0xd0263f80`, 104.94 s), the loose AWC
   was served from `vcrr_unlockables\cooties`, and the tail transitioned cleanly into a Flash
   ident. The `[donor] ACTIVE` line and the clean slot-boundary exit confirm the type rule.
+- **Loose-AWC size/block issue observed:** `bulletproof_ski_mask` (same program, 227.36 s,
+  128 kbps, **8** `0x80000` data blocks) started but crackled, muted at ~14 s, and the next
+  native song started at ~30 s — the first block boundary. `cooties` (104.94 s, **4** blocks)
+  played completely. The working files are all small; the failing one is 3.99 MB / 8 blocks.
+  The test bundle is therefore generated at **24 kbps**, which keeps every leaf at ≤4 blocks
+  and well under 2 MB. This is a test-bundle workaround until the exact streamer block/size
+  limit is identified.
+- **Title-image ambiguity fixed:** on the 0.12.0 restart the worker found a PE image with the
+  correct 1.0.2.1 timestamp/image size at `0x26582000000`, but its code bytes were an
+  encrypted/file-backed copy; all nine hook signatures failed (`0 radio hooks installed`).
+  The previous run's base `0x7FFD6F940000` had the real decrypted image. `find_title` now also
+  validates `0x0242ECB0` (`audRadioStation::Init`) against the real prologue, and hook
+  installation retries for up to two minutes if the code pages are not ready yet.
 - The small four-program set is rare in practice, so the test set is now every appendable
   type-`0x00`/`0x04` program in group `0xB2` that does not contain a Flash-owned leaf:
   **20 programs / 208 unique leaves / 449 slot rows**. Every leaf gets a full-length synthetic

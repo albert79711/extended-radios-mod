@@ -28,7 +28,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.12.0";
+const VERSION: &str = "0.12.1";
 
 /// Donor handles are loaded from `donors.txt` beside the test playlist.
 ///
@@ -716,9 +716,41 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         title::TITLE_TIMESTAMP, title::TITLE_SIZE_OF_IMAGE
     ));
 
-    match radio::install(title) {
-        Ok(line) => log(&line),
-        Err(e) => log(&format!("radio hooks NOT installed: {e}")),
+    // The title can be mapped before its code pages are decrypted/ready, and a
+    // packed copy may carry the same PE header. Retry until the validated image
+    // yields at least one hook; a partial install is accepted as-is.
+    let mut installed = 0usize;
+    let mut last_line = String::new();
+    for attempt in 0..60usize {
+        let line = match radio::install(title) {
+            Ok(line) => line,
+            Err(e) => format!("error: {e}"),
+        };
+        let count = line
+            .split_whitespace()
+            .next()
+            .and_then(|word| word.parse::<usize>().ok())
+            .unwrap_or(0);
+        if attempt == 0 || line != last_line {
+            log(&format!("[install] attempt {attempt}: {line}"));
+        }
+        last_line = line;
+        if count > 0 {
+            installed = count;
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+        if let Some(base) = unsafe { title::find_title() } {
+            if base != title {
+                title = base;
+                BASE.store(title, Relaxed);
+                log(&format!("[install] title image moved to 0x{title:X}"));
+            }
+        }
+    }
+    if installed == 0 {
+        log("radio hooks still not installed after retries; probe stays idle");
+        return 0;
     }
 
     if config.dump_on_start {

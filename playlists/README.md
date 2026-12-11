@@ -25,8 +25,14 @@ station.
 
 The set deliberately includes large multi-slot programs. When the selector
 chooses one, it plays one of its slots; each slot's leaf has its own synthetic
-file, so no native donor audio leaks through. The generated files use 24 kbps
+file, so no native donor audio leaks through. The generated files use **24 kbps**
 Opus and full slot durations; the `.awc` files are generated and not tracked.
+
+The 24 kbps choice is deliberate. A 227 s / 128 kbps file (8 × `0x80000` data
+blocks, 3.99 MB) crackled and stopped at the first block boundary in the title,
+while a 105 s / 4-block file played completely. The small files keep every leaf
+at ≤4 blocks and under 2 MB. If quality matters later, raise the bitrate only
+while keeping the block count ≤4 (roughly ≤64 kbps for a 227 s song).
 
 The selector rule comes from disassembly (`docs/disasm-trackmap.md`): the
 next-track builder skips every wrapper whose `byte[wrapper+1] & 3 == 1`. Type

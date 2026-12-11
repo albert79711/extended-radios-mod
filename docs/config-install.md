@@ -46,8 +46,10 @@ It does two things:
 1. Hooks `0x140314330` and aggregates decoded reads per entry object. Entries
    that pass 1 MB are logged with member index, stream position, requested count,
    call count and cumulative bytes.
-2. Scans committed memory at 0/3/10/30/60/120 seconds for a contiguous
-   family-86/166 buffer and for pointers to that base.
+2. Scans committed memory at 3/30/90 seconds for a contiguous family-86/166
+   buffer and for pointers to that base. Candidates must carry the
+   `0x045A88EA` config stamp; the first scan-only build accepted thousands of
+   random family-166 words without this check.
 
 Send `extended-radios.log`.
 

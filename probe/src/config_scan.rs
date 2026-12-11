@@ -31,6 +31,9 @@ const FAMILY86_STOCK: u32 = 11_030_779;
 /// Stock family-166 `data_size` field (the full member is 15,574,463 bytes;
 /// the index and auxiliary sections follow the data region).
 const FAMILY166_DATA_STOCK: u32 = 9_580_143;
+/// Every config resource begins its data region with this stamp. Random code
+/// or heap words that happen to contain 86/166 and a plausible size do not.
+const CONFIG_STAMP: u32 = 0x045A_88EA;
 const FAMILY86_MAX: u32 = 64 * 1024 * 1024;
 const FAMILY166_MAX: u32 = 96 * 1024 * 1024;
 const CHUNK: usize = 1024 * 1024;
@@ -158,7 +161,11 @@ unsafe fn scan_once(number: usize) {
                             mem::writable(va)
                         ));
                     }
-                } else if family == 166 && data_size > 1_000_000 && data_size < FAMILY166_MAX {
+                } else if family == 166
+                    && data_size > 1_000_000
+                    && data_size < FAMILY166_MAX
+                    && family166_plausible(base + off + i, data_size)
+                {
                     let va = base + off + i;
                     f166 += 1;
                     if f166_base == 0 {
@@ -317,6 +324,9 @@ fn context(address: usize, len: usize, target: usize) -> String {
 /// the data region. Returns the row count and the offset just past the index
 /// pairs when the footer matches.
 fn family86_index(base: usize, data_size: u32) -> Option<(usize, usize)> {
+    if mem::u32(base.checked_add(8)?)? != CONFIG_STAMP {
+        return None;
+    }
     let index_at = base.checked_add(8)?.checked_add(data_size as usize)?;
     let mut footer = [0u8; 16];
     if !mem::bytes(index_at, &mut footer) || footer != FOOTER {
@@ -329,6 +339,20 @@ fn family86_index(base: usize, data_size: u32) -> Option<(usize, usize)> {
         return None;
     }
     Some((count, index_at + 20 + count * 8))
+}
+
+/// Family-166 has the same stamp at `+8`, then a counted first section after
+/// the data region. The stamp alone removes the thousands of code/data false
+/// positives the first scan produced; the section count is a second check.
+fn family166_plausible(base: usize, data_size: u32) -> bool {
+    if mem::u32(base + 8) != Some(CONFIG_STAMP) {
+        return false;
+    }
+    let section = match base.checked_add(8).and_then(|v| v.checked_add(data_size as usize)) {
+        Some(v) => v,
+        None => return false,
+    };
+    mem::u32(section).is_some_and(|count| count > 0 && count < 1_000_000)
 }
 
 fn hex(address: usize, len: usize) -> String {

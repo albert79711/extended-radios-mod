@@ -15,11 +15,13 @@ line in `donors.txt` is a program handle plus one of its bank leaves:
 
 A program can span several leaves, so a handle may repeat; the runtime appends
 each distinct handle once, and the playlist generator creates one synthetic AWC
-per **unique** leaf. The shipped test set is **26 programs / 247 unique leaves /
-521 slot rows**: every appendable type-`0x00`/`0x04` program in group `0xB2`
-(Flash's reachable music group). This replaces the earlier four-program set so
-donor playback is frequent enough to test without waiting for a rare hit.
-Every native Flash song remains in the station.
+per **unique** leaf. The shipped test set is **20 programs / 208 unique leaves /
+449 slot rows**: every appendable type-`0x00`/`0x04` program in group `0xB2`
+that does not contain a Flash-owned leaf. This replaces the earlier four-program
+set so donor playback is frequent enough to test without waiting for a rare hit.
+The six all-Flash or mostly-Flash programs are deliberately excluded: they
+would simply replay native Flash songs. Every native Flash song remains in the
+station.
 
 The set deliberately includes large multi-slot programs. When the selector
 chooses one, it plays one of its slots; each slot's leaf has its own synthetic
@@ -82,8 +84,8 @@ it is missing). `donors.txt` lists the covered handles and leaves.
 ## Expected log
 
 ```
-playlist: dir="...\mods\extended-radios\flash_fm" ... files=247 donors=26 donors_file="donors.txt"
-[experiment] Append meta ... count 19 -> 45 ...
+playlist: dir="...\mods\extended-radios\flash_fm" ... files=208 donors=20 donors_file="donors.txt"
+[experiment] Append meta ... count 19 -> 39 ...
 [add] ... (4 extra adds from other stations)
 [playlist] source="emotion" donor=yes station=0x89290e4e "core.radiostation.emotion\drive" -> "...\drive.awc" ...
 ```

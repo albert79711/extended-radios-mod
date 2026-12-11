@@ -65,10 +65,11 @@ Proven in the title:
   was served from `vcrr_unlockables\cooties`, and the tail transitioned cleanly into a Flash
   ident. The `[donor] ACTIVE` line and the clean slot-boundary exit confirm the type rule.
 - The small four-program set is rare in practice, so the test set is now every appendable
-  type-`0x00`/`0x04` program in group `0xB2`: **26 programs / 247 unique leaves / 521 slot
-  rows**. Every leaf gets a full-length synthetic AWC at 24 kbps; the runtime appends each
-  distinct program handle once. This raises the donor candidate count from 4 to 26 without
-  removing any native song.
+  type-`0x00`/`0x04` program in group `0xB2` that does not contain a Flash-owned leaf:
+  **20 programs / 208 unique leaves / 449 slot rows**. Every leaf gets a full-length synthetic
+  AWC at 24 kbps; the runtime appends each distinct program handle once. This raises the donor
+  candidate count from 4 to 20 without removing any native song. The six mostly-Flash programs
+  are excluded because they would replay native Flash audio rather than a synth.
 - Duplicate entries do not raise selection share: a 595-entry run (9 donors x 64 copies) still
   scheduled only native tracks. Only distinct program handles matter.
 - **Clean custom-record build proven offline:** `tools/build_custom_resource.py` appends a new

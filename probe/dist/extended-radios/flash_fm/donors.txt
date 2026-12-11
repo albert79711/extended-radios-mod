@@ -1,25 +1,68 @@
-# Extended Radios synthetic donor programs (all appendable group-0xB2 programs).
-# One line per bank leaf: <program-handle> <leaf>.
+# Extended Radios synthetic test donors.
+#
+# One line per bank leaf: <program-handle> <leaf>. A program may span
+# several leaves, so the same handle can repeat; the runtime appends each
+# distinct handle once.
+#
+# Selection rule: the next-track builder skips wrappers with
+# (byte[wrapper+1] & 3) == 1. Type 0x00/0x04 are playable programs;
+# type 0x01/0x05 are ident/link/slot wrappers and are never selected.
+#
+# Regenerate/verify with:
+#   python3 tools/resolve_donors.py --carve /path/to/audio.rpf
+#   python3 tools/resolve_donors.py --resource family86.bin --check
+#
+# Generated from family-86 for target Flash FM (0x89290e4e),
+# max_songs=0, previews=yes.
 
-# 16-slot program, subtype 0x04
-0x002027e4 dare
-0x002027e4 emerge
-0x002027e4 forever_more
-0x002027e4 friends
-0x002027e4 give_me_all_your_luvin
-0x002027e4 good_4_u
-0x002027e4 hold_on_were_going_home
-0x002027e4 lost
-0x002027e4 motivation
-0x002027e4 north_american_scum
-0x002027e4 pumped_up_kicks
-0x002027e4 robyn_show_me_love
-0x002027e4 strict_machine
-0x002027e4 strict_machine
-0x002027e4 what_you_waiting_for
-0x002027e4 yawa
+# 1-song program (subtype 0x04)
+0x0020284b dr_feelgood
 
-# 15-slot program, subtype 0x04
+# 1-song program (subtype 0x04)
+0x002028c6 i_guess_thats_why_they_call_it_the_blues
+
+# 2-song program (subtype 0x00)
+0x002028cf drive
+0x002028cf kiss_you_all_over
+
+# 3-song program (subtype 0x00)
+0x002029ec bulletproof_ski_mask
+0x002029ec cooties
+0x002029ec vibin_with_the_dimez
+
+# 8-song program (subtype 0x04)
+0x002027fb eoo
+0x002027fb suave_mix_blass_remix
+0x002027fb se_me_nota
+0x002027fb intocable
+0x002027fb la_mama_de_la_mama
+0x002027fb girl
+0x002027fb macacoa
+0x002027fb celos
+
+# 8-song program (subtype 0x04)
+0x00202949 rotten_to_the_core
+0x00202949 im_broken
+0x00202949 bonded_by_blood
+0x00202949 i_am_the_law
+0x00202949 payback
+0x00202949 seek_and_destroy
+0x00202949 symphony_of_destruction
+0x00202949 the_trooper
+
+# 10-song program (subtype 0x04)
+0x00202964 giza
+0x00202964 government
+0x00202964 holy_ghost
+0x00202964 isaka
+0x00202964 joha
+0x00202964 milandu_bhe
+0x00202964 sarama
+0x00202964 shaysana
+0x00202964 wadibusa
+0x00202964 yawa
+
+# 15-song program (subtype 0x04)
 0x002027ef que_viva_chango
 0x002027ef si_es_trucho_es_trucho
 0x002027ef suave_mix_blass_remix
@@ -36,7 +79,47 @@
 0x002027ef soy_guajiro
 0x002027ef malvada
 
-# 20-slot program, subtype 0x04
+# 18-song program (subtype 0x04)
+0x0020283d i_am_the_law
+0x0020283d knuck_if_you_buck_dsc
+0x0020283d like_a_pimp_dsc
+0x0020283d white_tee
+0x0020283d freewheel_burning
+0x0020283d what_u_gon_do
+0x0020283d blood_and_thunder
+0x0020283d symphony_of_destruction
+0x0020283d master_of_puppets
+0x0020283d seek_and_destroy
+0x0020283d im_broken
+0x0020283d payback
+0x0020283d raining_blood
+0x0020283d sugar
+0x0020283d hard_out_here
+0x0020283d panorama
+0x0020283d shorty_wanna_ride
+0x0020283d its_goin_down
+
+# 18-song program (subtype 0x00)
+0x0020288e addicted
+0x0020288e baby
+0x0020288e bickering_max_dean_remix
+0x0020288e bootlicker
+0x0020288e deep_n_sexy
+0x0020288e home_now
+0x0020288e i_feel_love
+0x0020288e last_night
+0x0020288e let_it_go
+0x0020288e never_look_back
+0x0020288e positive
+0x0020288e rockmi
+0x0020288e silver_lines
+0x0020288e the_attention_deficit_track
+0x0020288e this_rhythm
+0x0020288e cee_see_mee
+0x0020288e body_rock
+0x0020288e we_on_this_ride
+
+# 20-song program (subtype 0x04)
 0x002027f4 blood_and_thunder
 0x002027f4 bonded_by_blood
 0x002027f4 freewheel_burning
@@ -58,17 +141,29 @@
 0x002027f4 the_trooper
 0x002027f4 we_rock
 
-# 8-slot program, subtype 0x04
-0x002027fb eoo
-0x002027fb suave_mix_blass_remix
-0x002027fb se_me_nota
-0x002027fb intocable
-0x002027fb la_mama_de_la_mama
-0x002027fb girl
-0x002027fb macacoa
-0x002027fb celos
+# 20-song program (subtype 0x04)
+0x0020283b amanece
+0x0020283b besito
+0x0020283b celos
+0x0020283b chorrito_pa_las_animas
+0x0020283b dumbai
+0x0020283b el_makinon
+0x0020283b eoo
+0x0020283b girl
+0x0020283b intocable
+0x0020283b la_mama_de_la_mama
+0x0020283b la_pari
+0x0020283b macacoa
+0x0020283b otra_noche_en_miami
+0x0020283b pepas
+0x0020283b sandunguea
+0x0020283b se_me_nota
+0x0020283b sin_dormir
+0x0020283b si_es_trucho_es_trucho
+0x0020283b suave_mix_blass_remix
+0x0020283b x
 
-# 23-slot program, subtype 0x04
+# 23-song program (subtype 0x04)
 0x002027fe cookin
 0x002027fe im_a_monster
 0x002027fe fla_flow
@@ -93,81 +188,62 @@
 0x002027fe don_da_da
 0x002027fe get_money_anthem
 
-# 24-slot program, subtype 0x00
-0x00202810 fame_is_a_gun
-0x00202810 break_free
-0x00202810 sex_bills_bass_thrills
-0x00202810 shine
-0x00202810 cola
-0x00202810 around_the_world
-0x00202810 jaded
-0x00202810 la_mama_de_la_mama
-0x00202810 pepas
-0x00202810 only_one
-0x00202810 x
-0x00202810 tenderoni
-0x00202810 bulletproof
-0x00202810 lean_on
-0x00202810 la_pari
-0x00202810 fanga
-0x00202810 illegal
-0x00202810 trdwfe
-0x00202810 all_again
-0x00202810 cheap_thrills
-0x00202810 heat
-0x00202810 girls
-0x00202810 dj_got_us_fallin_in_love
-0x00202810 midnight_sun
+# 24-song program (subtype 0x04)
+0x00202955 abusadora
+0x00202955 anacaona
+0x00202955 bemba_colora
+0x00202955 besito_de_coco
+0x00202955 brujeria
+0x00202955 caballo_viejo
+0x00202955 catalina_la_o
+0x00202955 descarga_cubana
+0x00202955 el_tigueron
+0x00202955 la_cartera
+0x00202955 la_hija_de_lola
+0x00202955 ligia_elena
+0x00202955 lloraras
+0x00202955 mi_tierra
+0x00202955 no_hay_cama_pa_tanta_gente
+0x00202955 pavo_real
+0x00202955 pedro_navaja
+0x00202955 periodico_de_ayer
+0x00202955 que_bueno_baila_usted
+0x00202955 que_viva_chango
+0x00202955 rebelion
+0x00202955 sopa_de_caracol
+0x00202955 soy_guajiro
+0x00202955 tu_con_el_usul
 
-# 20-slot program, subtype 0x04
-0x0020283b amanece
-0x0020283b besito
-0x0020283b celos
-0x0020283b chorrito_pa_las_animas
-0x0020283b dumbai
-0x0020283b el_makinon
-0x0020283b eoo
-0x0020283b girl
-0x0020283b intocable
-0x0020283b la_mama_de_la_mama
-0x0020283b la_pari
-0x0020283b macacoa
-0x0020283b otra_noche_en_miami
-0x0020283b pepas
-0x0020283b sandunguea
-0x0020283b se_me_nota
-0x0020283b sin_dormir
-0x0020283b si_es_trucho_es_trucho
-0x0020283b suave_mix_blass_remix
-0x0020283b x
+# 27-song program (subtype 0x04)
+0x00202956 bad_love
+0x00202956 big_love
+0x00202956 cocaine
+0x00202956 dr_feelgood
+0x00202956 everybody_wants_you
+0x00202956 freedom_overspill
+0x00202956 georgy_porgy
+0x00202956 get_it_right_next_time
+0x00202956 give_me_all_your_love
+0x00202956 got_me_under_pressure
+0x00202956 go_insane
+0x00202956 i_gotta_try
+0x00202956 i_saw_the_light
+0x00202956 jump_into_the_fire
+0x00202956 lawyers_guns_and_money
+0x00202956 livin_on_the_edge
+0x00202956 love_the_one_youre_with
+0x00202956 lunatic_fringe
+0x00202956 nothin_but_a_good_time
+0x00202956 panama
+0x00202956 right_down_the_line
+0x00202956 rock_n_roll_fantasy
+0x00202956 runaway
+0x00202956 shakedown
+0x00202956 takin_it_to_the_streets
+0x00202956 thunder_island
+0x00202956 too_much_time_on_my_hands
 
-# 18-slot program, subtype 0x04
-0x0020283d i_am_the_law
-0x0020283d knuck_if_you_buck_dsc
-0x0020283d like_a_pimp_dsc
-0x0020283d white_tee
-0x0020283d freewheel_burning
-0x0020283d what_u_gon_do
-0x0020283d blood_and_thunder
-0x0020283d symphony_of_destruction
-0x0020283d master_of_puppets
-0x0020283d seek_and_destroy
-0x0020283d im_broken
-0x0020283d payback
-0x0020283d raining_blood
-0x0020283d sugar
-0x0020283d hard_out_here
-0x0020283d panorama
-0x0020283d shorty_wanna_ride
-0x0020283d its_goin_down
-
-# 1-slot program, subtype 0x04
-0x0020284b dr_feelgood
-
-# 1-slot program, subtype 0x04
-0x00202869 lazy
-
-# 32-slot program, subtype 0x00
+# 32-song program (subtype 0x00)
 0x0020288d count_up
 0x0020288d no_sucker
 0x0020288d 712pm
@@ -201,27 +277,52 @@
 0x0020288d ahh_yeah
 0x0020288d h_two_o
 
-# 18-slot program, subtype 0x00
-0x0020288e addicted
-0x0020288e baby
-0x0020288e bickering_max_dean_remix
-0x0020288e bootlicker
-0x0020288e deep_n_sexy
-0x0020288e home_now
-0x0020288e i_feel_love
-0x0020288e last_night
-0x0020288e let_it_go
-0x0020288e never_look_back
-0x0020288e positive
-0x0020288e rockmi
-0x0020288e silver_lines
-0x0020288e the_attention_deficit_track
-0x0020288e this_rhythm
-0x0020288e cee_see_mee
-0x0020288e body_rock
-0x0020288e we_on_this_ride
+# 43-song program (subtype 0x04)
+0x002028f8 cookin
+0x002028f8 soak_city
+0x002028f8 friend_do_remix
+0x002028f8 mr_pot_scraper
+0x002028f8 go_go_go
+0x002028f8 dont_chart
+0x002028f8 players
+0x002028f8 fla_flow
+0x002028f8 bills_paid
+0x002028f8 nokia
+0x002028f8 nonstop
+0x002028f8 wassup_gway
+0x002028f8 unforgettable
+0x002028f8 xanny_family
+0x002028f8 type_shit
+0x002028f8 count_up
+0x002028f8 rckstrliving
+0x002028f8 all_there
+0x002028f8 get_money_anthem
+0x002028f8 dummy
+0x002028f8 roll_in_peace
+0x002028f8 lets_rock
+0x002028f8 go_shorty
+0x002028f8 no_sucker
+0x002028f8 bad_and_boujee
+0x002028f8 one_of_them_ones
+0x002028f8 i_just_came_to_pop_it
+0x002028f8 ahh_yeah
+0x002028f8 whim_whamiee
+0x002028f8 got_dat
+0x002028f8 dior
+0x002028f8 help_me
+0x002028f8 pound_town
+0x002028f8 cashout
+0x002028f8 ikyfl
+0x002028f8 rhyno
+0x002028f8 sicko_mode
+0x002028f8 don_da_da
+0x002028f8 digits
+0x002028f8 wakin_up_flex
+0x002028f8 thats_it
+0x002028f8 blow_a_check
+0x002028f8 back_on_the_road
 
-# 45-slot program, subtype 0x04
+# 45-song program (subtype 0x04)
 0x00202894 cookin
 0x00202894 soak_city
 0x00202894 friend_do_remix
@@ -268,166 +369,73 @@
 0x00202894 blow_a_check
 0x00202894 back_on_the_road
 
-# 1-slot program, subtype 0x04
-0x002028c6 i_guess_thats_why_they_call_it_the_blues
+# 64-song program (subtype 0x00)
+0x002029ed 2_phones
+0x002029ed 712pm
+0x002029ed 7_62_god
+0x002029ed ahh_yeah
+0x002029ed all_da_smoke
+0x002029ed all_there
+0x002029ed back_on_the_road
+0x002029ed bad_and_boujee
+0x002029ed band4band
+0x002029ed big_mama
+0x002029ed bills_paid
+0x002029ed blow_a_check
+0x002029ed boss_shit
+0x002029ed brokey
+0x002029ed cashout
+0x002029ed contest
+0x002029ed cookin
+0x002029ed count_up
+0x002029ed dance_with_me
+0x002029ed digits
+0x002029ed dior
+0x002029ed dont_chart
+0x002029ed don_da_da
+0x002029ed dum_dumb_and_dumber
+0x002029ed fien
+0x002029ed fla_flow
+0x002029ed fried
+0x002029ed friend_do_remix
+0x002029ed get_money_anthem
+0x002029ed got_dat
+0x002029ed go_go_go
+0x002029ed go_shorty
+0x002029ed help_me
+0x002029ed h_two_o
+0x002029ed ikyfl
+0x002029ed i_just_came_to_pop_it
+0x002029ed just_wanna_rock
+0x002029ed lets_rock
+0x002029ed maybach_coupe
+0x002029ed mo_bamba
+0x002029ed nokia
+0x002029ed nonstop
+0x002029ed no_flockin
+0x002029ed no_sucker
+0x002029ed off_my_chest
+0x002029ed one_of_them_ones
+0x002029ed outside
+0x002029ed rake_it_up
+0x002029ed rckstrliving
+0x002029ed rhyno
+0x002029ed roll_in_peace
+0x002029ed shake_dat_ass
+0x002029ed she_make_it_clap
+0x002029ed soak_city
+0x002029ed super_gremlin
+0x002029ed tgif
+0x002029ed thats_it
+0x002029ed type_shit
+0x002029ed unforgettable
+0x002029ed up
+0x002029ed wakin_up_flex
+0x002029ed wassup_gway
+0x002029ed whim_whamiee
+0x002029ed xanny_family
 
-# 2-slot program, subtype 0x00
-0x002028cf drive
-0x002028cf kiss_you_all_over
-
-# 43-slot program, subtype 0x04
-0x002028f8 cookin
-0x002028f8 soak_city
-0x002028f8 friend_do_remix
-0x002028f8 mr_pot_scraper
-0x002028f8 go_go_go
-0x002028f8 dont_chart
-0x002028f8 players
-0x002028f8 fla_flow
-0x002028f8 bills_paid
-0x002028f8 nokia
-0x002028f8 nonstop
-0x002028f8 wassup_gway
-0x002028f8 unforgettable
-0x002028f8 xanny_family
-0x002028f8 type_shit
-0x002028f8 count_up
-0x002028f8 rckstrliving
-0x002028f8 all_there
-0x002028f8 get_money_anthem
-0x002028f8 dummy
-0x002028f8 roll_in_peace
-0x002028f8 lets_rock
-0x002028f8 go_shorty
-0x002028f8 no_sucker
-0x002028f8 bad_and_boujee
-0x002028f8 one_of_them_ones
-0x002028f8 i_just_came_to_pop_it
-0x002028f8 ahh_yeah
-0x002028f8 whim_whamiee
-0x002028f8 got_dat
-0x002028f8 dior
-0x002028f8 help_me
-0x002028f8 pound_town
-0x002028f8 cashout
-0x002028f8 ikyfl
-0x002028f8 rhyno
-0x002028f8 sicko_mode
-0x002028f8 don_da_da
-0x002028f8 digits
-0x002028f8 wakin_up_flex
-0x002028f8 thats_it
-0x002028f8 blow_a_check
-0x002028f8 back_on_the_road
-
-# 4-slot program, subtype 0x00
-0x00202903 dare
-0x00202903 emerge
-0x00202903 what_you_waiting_for
-0x00202903 robyn_show_me_love
-
-# 23-slot program, subtype 0x04
-0x0020291d break_free
-0x0020291d sex_bills_bass_thrills
-0x0020291d inner_light
-0x0020291d prove_it_to_you
-0x0020291d cola
-0x0020291d around_the_world
-0x0020291d never_look_back
-0x0020291d dare
-0x0020291d what_you_waiting_for
-0x0020291d tenderoni
-0x0020291d north_american_scum
-0x0020291d lean_on
-0x0020291d electric_feel
-0x0020291d illegal
-0x0020291d this_rhythm
-0x0020291d all_again
-0x0020291d 4eva
-0x0020291d internet_star
-0x0020291d heat
-0x0020291d girls
-0x0020291d dj_got_us_fallin_in_love
-0x0020291d fast_emotion
-0x0020291d mangetout_dare_remix
-
-# 8-slot program, subtype 0x04
-0x00202949 rotten_to_the_core
-0x00202949 im_broken
-0x00202949 bonded_by_blood
-0x00202949 i_am_the_law
-0x00202949 payback
-0x00202949 seek_and_destroy
-0x00202949 symphony_of_destruction
-0x00202949 the_trooper
-
-# 24-slot program, subtype 0x04
-0x00202955 abusadora
-0x00202955 anacaona
-0x00202955 bemba_colora
-0x00202955 besito_de_coco
-0x00202955 brujeria
-0x00202955 caballo_viejo
-0x00202955 catalina_la_o
-0x00202955 descarga_cubana
-0x00202955 el_tigueron
-0x00202955 la_cartera
-0x00202955 la_hija_de_lola
-0x00202955 ligia_elena
-0x00202955 lloraras
-0x00202955 mi_tierra
-0x00202955 no_hay_cama_pa_tanta_gente
-0x00202955 pavo_real
-0x00202955 pedro_navaja
-0x00202955 periodico_de_ayer
-0x00202955 que_bueno_baila_usted
-0x00202955 que_viva_chango
-0x00202955 rebelion
-0x00202955 sopa_de_caracol
-0x00202955 soy_guajiro
-0x00202955 tu_con_el_usul
-
-# 26-slot program, subtype 0x04
-0x00202960 roller
-0x00202960 rock_n_roll_fantasy
-0x00202960 flesh_for_fantasy
-0x00202960 everybody_wants_you
-0x00202960 runaway
-0x00202960 kiss_and_tell
-0x00202960 lie_to_me
-0x00202960 devil_woman
-0x00202960 just_like_paradise
-0x00202960 take_me_home_tonight
-0x00202960 bad_love
-0x00202960 cocaine
-0x00202960 emerge
-0x00202960 father_figure
-0x00202960 strict_machine
-0x00202960 naughty_naughty
-0x00202960 sure_know_something
-0x00202960 white_horse
-0x00202960 lovin_every_minute_of_it
-0x00202960 dr_feelgood
-0x00202960 nothin_but_a_good_time
-0x00202960 take_it_on_the_run
-0x00202960 infatuation
-0x00202960 talking_in_your_sleep
-0x00202960 panama
-0x00202960 got_me_under_pressure
-
-# 10-slot program, subtype 0x04
-0x00202964 giza
-0x00202964 government
-0x00202964 holy_ghost
-0x00202964 isaka
-0x00202964 joha
-0x00202964 milandu_bhe
-0x00202964 sarama
-0x00202964 shaysana
-0x00202964 wadibusa
-0x00202964 yawa
-
-# 67-slot program, subtype 0x00
+# 67-song program (subtype 0x00)
 0x002029ea 2_phones
 0x002029ea 712pm
 0x002029ea 7_62_god
@@ -495,81 +503,3 @@
 0x002029ea wassup_gway
 0x002029ea whim_whamiee
 0x002029ea xanny_family
-
-# 5-slot program, subtype 0x00
-0x002029eb break_free
-0x002029eb girls
-0x002029eb heat
-0x002029eb shine
-0x002029eb tenderoni
-
-# 3-slot program, subtype 0x00
-0x002029ec bulletproof_ski_mask
-0x002029ec cooties
-0x002029ec vibin_with_the_dimez
-
-# 64-slot program, subtype 0x00
-0x002029ed 2_phones
-0x002029ed 712pm
-0x002029ed 7_62_god
-0x002029ed ahh_yeah
-0x002029ed all_da_smoke
-0x002029ed all_there
-0x002029ed back_on_the_road
-0x002029ed bad_and_boujee
-0x002029ed band4band
-0x002029ed big_mama
-0x002029ed bills_paid
-0x002029ed blow_a_check
-0x002029ed boss_shit
-0x002029ed brokey
-0x002029ed cashout
-0x002029ed contest
-0x002029ed cookin
-0x002029ed count_up
-0x002029ed dance_with_me
-0x002029ed digits
-0x002029ed dior
-0x002029ed dont_chart
-0x002029ed don_da_da
-0x002029ed dum_dumb_and_dumber
-0x002029ed fien
-0x002029ed fla_flow
-0x002029ed fried
-0x002029ed friend_do_remix
-0x002029ed get_money_anthem
-0x002029ed got_dat
-0x002029ed go_go_go
-0x002029ed go_shorty
-0x002029ed help_me
-0x002029ed h_two_o
-0x002029ed ikyfl
-0x002029ed i_just_came_to_pop_it
-0x002029ed just_wanna_rock
-0x002029ed lets_rock
-0x002029ed maybach_coupe
-0x002029ed mo_bamba
-0x002029ed nokia
-0x002029ed nonstop
-0x002029ed no_flockin
-0x002029ed no_sucker
-0x002029ed off_my_chest
-0x002029ed one_of_them_ones
-0x002029ed outside
-0x002029ed rake_it_up
-0x002029ed rckstrliving
-0x002029ed rhyno
-0x002029ed roll_in_peace
-0x002029ed shake_dat_ass
-0x002029ed she_make_it_clap
-0x002029ed soak_city
-0x002029ed super_gremlin
-0x002029ed tgif
-0x002029ed thats_it
-0x002029ed type_shit
-0x002029ed unforgettable
-0x002029ed up
-0x002029ed wakin_up_flex
-0x002029ed wassup_gway
-0x002029ed whim_whamiee
-0x002029ed xanny_family

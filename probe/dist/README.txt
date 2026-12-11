@@ -10,8 +10,8 @@ Copy the contents of this folder into the game's `mods` folder:
 Then start the title, load a save, and tune to Flash FM. The shipped INI uses
 `preset=custom`: it appends every selectable type-0x00/0x04 program in group
 `0xB2` to Flash FM and serves `extended-radios/flash_fm/<leaf>.awc` whenever one
-of their leaves is scheduled. The current test set is **26 programs / 247
-unique leaves / 521 slot rows**, so donor playback is much more frequent than
+of their leaves is scheduled. The current test set is **20 programs / 208
+unique leaves / 449 slot rows**, so donor playback is much more frequent than
 the earlier four-program set. Each leaf has its own full-length synthetic test
 tone at 24 kbps, opened with a short beep, so appended songs are easy to
 recognise. The donor stations' own playback is untouched, and the target

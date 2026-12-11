@@ -58,9 +58,10 @@ Proven in the title:
   `{key, ref, tag}` row format whose row 0 matches the offline resource.
 - 0.14.0 (`preset=library`) installs the clean custom tail into that category: allocates copies of
   the stock data region and row table, appends the `library.bin` records/rows, rewrites the
-  wrapper/slot reference words to `0x00200000|row` handles, and appends the wrapper handles to
-  Flash FM's metadata before `AddTrack`. Family-166 providers are still represented by a stock
-  provider template (duration hook pending). Dry-run bundle: `probe/dist-library/`.
+  wrapper/slot reference words to `0x00200000|row` handles, then resolves each wrapper and calls
+  the title's `AddTrack` against the initialized Flash FM station from a worker poll (station init
+  runs once, before the rows finish resolving). Family-166 providers are still represented by a
+  stock provider template (duration hook pending). Dry-run bundle: `probe/dist-library/`.
 - 0.11.2 log confirms an appended donor track became Flash's current track
   (`when_the_lights_go_out`, slot `0xe58bf67b`, 179.43 s).
 - Full-length synthetic test files (donor native duration, start beep) are generated at 128 kbps.

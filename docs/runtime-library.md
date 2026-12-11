@@ -10,7 +10,7 @@ written, no stock song is replaced, and no donor carrier is involved.
 library.bin (tail records + handle rows + wrapper handles)
   -> category 0 data region  (records at stock_size + offset)
   -> category 0 row table    (10-byte {key, ref, tag} rows)
-  -> Flash FM metadata       (12-byte {handle, 0xffffffff, 0} entries)
+  -> Flash FM track map      (AddTrack per wrapper handle)
 ```
 
 The AWC is a loose file served by the existing device-open hook.
@@ -42,7 +42,17 @@ The 10-byte row is `{key, ref, tag}`:
   reads the row by index, and bit 19 selects the alternate pair table.
 * A station entry stores `0x00200000 | row` (manager 2, category 0). The
   station-init body resolves it to the wrapper, then `AddTrack` reads
-  `wrapper+8` (the group handle) and registers the group in `station+0x3B8`.
+  `wrapper+8` (the group handle) and registers the wrapper in the group node
+  inside `station+0x3B8`.
+
+Registration is **not** attached to the station-init hook. The live log showed
+station init finishing at ~19 s while the row table was still resolving, and
+each station initializes only once. The installer therefore runs from a worker
+poll: it waits for the rows/provider to resolve, patches category 0, waits for
+the station's track map, then resolves each wrapper handle and calls the
+title's `AddTrack` directly. `AddTrack` deduplicates by wrapper pointer
+(`0x1414D8AB0` compares each vector entry with the record pointer), so a retry
+cannot add the same wrapper twice.
 
 ## Why a copied category
 
@@ -92,10 +102,10 @@ see [`research/identity-ui.md`](research/identity-ui.md).
 ## Splitting records from registration
 
 `library.bin` may contain more songs than have AWC files. The installer appends
-all of them to the category, but only adds metadata entries for songs whose
-`<leaf>.awc` exists in the library AWC folder. A registered bank without a file
-would make the streamer request a missing AWC, so this keeps partial libraries
-safe. Add files and restart; the count grows on the next station init.
+all of them to the category, but only registers wrappers whose `<leaf>.awc`
+exists in the library AWC folder. A registered bank without a file would make
+the streamer request a missing AWC, so this keeps partial libraries safe. Add
+files and restart; the registered set is computed on the next run.
 
 ## Serving the AWC
 
@@ -141,25 +151,17 @@ extended-radios/library.bin
 extended-radios/songs/song1.awc ...
 ```
 
-`extended-radios.ini` ships with `library_dry_run=on`. Expected lines:
-
-```
-library: path="...\extended-radios\library.bin" awc_dir="...\extended-radios\songs" ...
-[library] loaded 100 songs (song1,song2,song3) ... data=121400 rows=400 template=0xa9ef8616
-[library] dry run: cat=0x... data=0x... size=0x6d0ef3 table=0x... rows=98212 capacity=98212 ...
-[library] would append: data ... -> ... (+121400); rows 98212 -> 98612 (+400); ...
-[library] dry run: stock rows resolved; template row b=0x... tag=1
-```
-
-If the dry run is clean, set `library_dry_run=off`:
+`extended-radios.ini` ships with `library_dry_run=off`. Set it to `on` for a
+write-free check; the same sizes and template row are also logged on the real
+install. On the real run expect:
 
 ```
 [library] install: ...
 [library] appending: ...
 [library] installed: data=0x... (0x6eeb2b) table=0x... rows=98612 template b=0x... tag=1
+[library] station 0x... initialized (trackmap count=...); registering
 [library] 5/100 songs have a loose AWC in ...\songs
-[library] metadata 0x... -> 0x... count 19 -> 24 len=0x...
-[library] appended 5 custom entries to station metadata; first=song1 (215500 ms) last=song5
+[library] registered 5/5 custom wrappers on station 0x89290e4e; first=song1 (215500 ms) last=song5
 ```
 
 Then tune to Flash FM. Only the five songs with files are registered in this
@@ -170,12 +172,14 @@ example; stock Flash songs remain.
 * `category 0 does not match the library` — wrong build or config version;
   nothing is written.
 * `row table still resolving` / `template provider row ... still unresolved` —
-  retried on the next station init.
+  the worker retries once per second; the message is throttled.
 * `no stock provider row for template key` — the family-166 provider row is not
   in category 0; nothing is written.
 * `game allocator returned null` — allocation failed; nothing is written.
-* `metadata lookup table does not match the expected layout` — the station
-  record layout changed; no metadata append.
+* `station ... initialized` never appears — the manager or track map layout
+  changed; category 0 may still be patched but nothing is registered.
+* `handle ... did not resolve` — a wrapper row/index does not match the
+  installed table; registration for that song is skipped.
 
 ## Remaining work
 

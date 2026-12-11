@@ -23,11 +23,23 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use crate::{log, mem, CONFIG};
 
 const RVA_GET_MANAGER: usize = 0x04DD_B100;
 const RVA_GAME_ALLOC: usize = 0x04F9_7130;
+/// `(handle, &ref)` from `0x144DD3330`; `(manager, ref) -> record` from
+/// `0x144DD3390`; `AddTrack(station, wrapper_record, flags, extra)`.
+const RVA_RESOLVE_REF: usize = 0x04DD_3330;
+const RVA_RESOLVE_RECORD: usize = 0x04DD_3390;
+const RVA_ADD_TRACK: usize = 0x014D_88E0;
+const RVA_STATION_MGR: usize = 0x0AB5_CDF8;
+const MGR_STATIONS: usize = 0x40;
+const MGR_NUM_STATIONS: usize = 0x840;
+const STATION_META: usize = 0x360;
+const STATION_TRACKMAP_COUNT: usize = 0x3C0;
+const META_HASH: usize = 0x08;
 
 const CAT_STRIDE: usize = 0xF8;
 const CAT_DATA_BASE: usize = 0x10;
@@ -44,9 +56,11 @@ const VERSION: u32 = 1;
 
 /// 0 = not attempted, 1 = planned (dry run), 2 = installed, 3 = fatal.
 static INSTALL_STATE: AtomicUsize = AtomicUsize::new(0);
-/// Metadata pointer we last appended to. If the title rebuilds `station+0x360`
-/// from config, the pointer changes and the entries are appended again.
-static META_AT: AtomicUsize = AtomicUsize::new(0);
+/// Set once the metadata append + `AddTrack` pass completed.
+static REGISTERED: AtomicUsize = AtomicUsize::new(0);
+/// Plan logged once; retries after that stay quiet except every fifth poll.
+static PLANNED: AtomicUsize = AtomicUsize::new(0);
+static RETRIES: AtomicUsize = AtomicUsize::new(0);
 static LIBRARY: OnceLock<Option<Library>> = OnceLock::new();
 
 struct Song {
@@ -63,10 +77,6 @@ struct Library {
     rows: Vec<u8>,
     data: Vec<u8>,
     songs: Vec<Song>,
-}
-
-pub(crate) fn enabled() -> bool {
-    CONFIG.get().is_some_and(|c| c.library_enable)
 }
 
 fn read_u32(data: &[u8], at: usize) -> Option<u32> {
@@ -296,20 +306,22 @@ fn install(lib: &Library, dry: bool) -> Outcome {
         return Outcome::Fatal;
     }
 
-    log(&format!(
-        "[library] {}: cat=0x{cat:x} data=0x{data_base:x} size=0x{data_size:x} \
-         table=0x{table:x} rows={count} capacity={capacity} alt={alt_count}@0x{alt_table:x}",
-        if dry { "dry run" } else { "install" }
-    ));
-    log(&format!(
-        "[library] {}: data 0x{data_base:x}+0x{data_size:x} -> +0x{new_data_size:x} (+{}); \
-         rows {count} -> {new_count} (+{}); first handle=0x{:08x} last=0x{:08x}",
-        if dry { "would append" } else { "appending" },
-        lib.data.len(),
-        lib.rows.len() / 10,
-        lib.songs.first().map_or(0, |s| s.handle),
-        lib.songs.last().map_or(0, |s| s.handle),
-    ));
+    if PLANNED.swap(1, Ordering::AcqRel) == 0 {
+        log(&format!(
+            "[library] {}: cat=0x{cat:x} data=0x{data_base:x} size=0x{data_size:x} \
+             table=0x{table:x} rows={count} capacity={capacity} alt={alt_count}@0x{alt_table:x}",
+            if dry { "dry run" } else { "install" }
+        ));
+        log(&format!(
+            "[library] {}: data 0x{data_base:x}+0x{data_size:x} -> +0x{new_data_size:x} (+{}); \
+             rows {count} -> {new_count} (+{}); first handle=0x{:08x} last=0x{:08x}",
+            if dry { "would append" } else { "appending" },
+            lib.data.len(),
+            lib.rows.len() / 10,
+            lib.songs.first().map_or(0, |s| s.handle),
+            lib.songs.last().map_or(0, |s| s.handle),
+        ));
+    }
 
     // Stock data and table first: a template provider row comes from the live
     // table, not from the serialized resource.
@@ -327,9 +339,11 @@ fn install(lib: &Library, dry: bool) -> Outcome {
         .filter(|row| u32::from_le_bytes([row[4], row[5], row[6], row[7]]) == u32::MAX)
         .count();
     if unresolved > 0 {
-        log(&format!(
-            "[library] row table still resolving ({unresolved}/8 of the first rows); will retry"
-        ));
+        if RETRIES.fetch_add(1, Ordering::AcqRel) % 5 == 0 {
+            log(&format!(
+                "[library] row table still resolving ({unresolved}/8 of the first rows); will retry"
+            ));
+        }
         return Outcome::Retry;
     }
     let Some(template) = template_row(&stock_table, lib.template_key) else {
@@ -340,10 +354,12 @@ fn install(lib: &Library, dry: bool) -> Outcome {
         return Outcome::Fatal;
     };
     if u32::from_le_bytes([template[4], template[5], template[6], template[7]]) == u32::MAX {
-        log(&format!(
-            "[library] template provider row 0x{:08x} is still unresolved; will retry",
-            lib.template_key
-        ));
+        if RETRIES.fetch_add(1, Ordering::AcqRel) % 5 == 0 {
+            log(&format!(
+                "[library] template provider row 0x{:08x} is still unresolved; will retry",
+                lib.template_key
+            ));
+        }
         return Outcome::Retry;
     }
     if dry {
@@ -414,42 +430,134 @@ fn install(lib: &Library, dry: bool) -> Outcome {
     Outcome::Done
 }
 
-/// Called at the target station's init entry, before the body walks the
-/// metadata and calls `AddTrack`. The config tables are complete by then.
-pub(crate) fn on_station_init(station: usize, hash: u32) {
+fn find_station(base: usize, wanted: u32) -> Option<usize> {
+    let mgr = mem::u64(base + RVA_STATION_MGR)? as usize;
+    if mgr < 0x1_0000 {
+        return None;
+    }
+    let num = mem::u32(mgr + MGR_NUM_STATIONS)? as usize;
+    if num == 0 || num > 256 {
+        return None;
+    }
+    for i in 0..num {
+        let station = mem::u64(mgr + MGR_STATIONS + i * 8)? as usize;
+        if station < 0x1_0000 {
+            continue;
+        }
+        let meta = mem::u64(station + STATION_META).unwrap_or(0) as usize;
+        if meta < 0x1_0000 {
+            continue;
+        }
+        if mem::u32(meta + META_HASH) == Some(wanted) {
+            return Some(station);
+        }
+    }
+    None
+}
+
+/// Resolve one wrapper handle and register it through the title's own
+/// `AddTrack`, exactly as the station-init loop does for stock entries.
+fn register_one(mgr: usize, station: usize, handle: u32) -> bool {
+    let base = crate::base();
+    type ResolveRefFn = unsafe extern "C" fn(u32, *mut u32);
+    type ResolveRecordFn = unsafe extern "C" fn(usize, u32) -> usize;
+    type AddTrackFn = unsafe extern "C" fn(usize, usize, u32, u32);
+    let resolve_ref: ResolveRefFn = unsafe { std::mem::transmute(base + RVA_RESOLVE_REF) };
+    let resolve_record: ResolveRecordFn =
+        unsafe { std::mem::transmute(base + RVA_RESOLVE_RECORD) };
+    let add_track: AddTrackFn = unsafe { std::mem::transmute(base + RVA_ADD_TRACK) };
+    let mut data_ref = u32::MAX;
+    unsafe { resolve_ref(handle, &mut data_ref) };
+    if data_ref == u32::MAX {
+        log(&format!("[library] handle 0x{handle:08x} did not resolve"));
+        return false;
+    }
+    let record = unsafe { resolve_record(mgr, data_ref) };
+    if record < 0x1_0000 {
+        log(&format!(
+            "[library] handle 0x{handle:08x} ref 0x{data_ref:08x} has no record"
+        ));
+        return false;
+    }
+    // Stock metadata entries carry 0 in the third word; station init derives
+    // the same zero flags from it.
+    unsafe { add_track(station, record, 0, 0) };
+    true
+}
+
+/// Poll after startup. Station init can finish before the config row table is
+/// resolved, and the station is initialized only once, so this cannot hang off
+/// the init hook: wait for the rows, patch the category, then register the
+/// wrappers against the already-initialized station.
+pub(crate) fn start() {
     let Some(cfg) = CONFIG.get() else { return };
-    if !cfg.library_enable || hash != cfg.library_station {
+    if !cfg.library_enable {
         return;
+    }
+    std::thread::spawn(|| {
+        loop {
+            if !progress() {
+                return;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
+}
+
+fn progress() -> bool {
+    let Some(cfg) = CONFIG.get() else { return false };
+    if !cfg.library_enable {
+        return false;
+    }
+    if INSTALL_STATE.load(Ordering::Acquire) == 3 {
+        return false;
+    }
+    let base = crate::base();
+    if base < 0x1_0000 {
+        return true;
     }
     let lib = LIBRARY.get_or_init(|| load(cfg));
-    let Some(lib) = lib.as_ref() else { return };
-    if lib.station != hash {
+    let Some(lib) = lib.as_ref() else { return false };
+    if lib.station != cfg.library_station {
         log(&format!(
-            "[library] file targets station 0x{:08x}, not 0x{hash:08x}",
-            lib.station
+            "[library] file targets station 0x{:08x}, config targets 0x{:08x}",
+            lib.station, cfg.library_station
         ));
-        return;
+        return false;
     }
     if INSTALL_STATE.load(Ordering::Acquire) == 0 {
-        let outcome = install(lib, cfg.library_dry_run);
-        let state = match outcome {
-            Outcome::Done if cfg.library_dry_run => 1,
-            Outcome::Done => 2,
-            Outcome::Retry => 0,
-            Outcome::Fatal => 3,
-        };
-        INSTALL_STATE.store(state, Ordering::Release);
+        match install(lib, cfg.library_dry_run) {
+            Outcome::Done if cfg.library_dry_run => {
+                INSTALL_STATE.store(1, Ordering::Release);
+                return false;
+            }
+            Outcome::Done => INSTALL_STATE.store(2, Ordering::Release),
+            Outcome::Retry => return true,
+            Outcome::Fatal => {
+                INSTALL_STATE.store(3, Ordering::Release);
+                return false;
+            }
+        }
     }
-    if INSTALL_STATE.load(Ordering::Acquire) != 2 {
-        return;
+    if REGISTERED.load(Ordering::Acquire) != 0 {
+        return false;
     }
-    let meta = mem::u64(station + 0x360).unwrap_or(0) as usize;
-    if meta < 0x1_0000 || META_AT.load(Ordering::Acquire) == meta {
-        return;
+    let Some(station) = find_station(base, lib.station) else {
+        return true;
+    };
+    // Wait for the station's init to finish: it builds the track map that
+    // `AddTrack` appends to, and registration before that would be discarded.
+    let trackmap = mem::u32(station + STATION_TRACKMAP_COUNT).unwrap_or(0);
+    if trackmap == 0 {
+        return true;
+    }
+    if PLANNED.swap(2, Ordering::AcqRel) == 1 {
+        log(&format!(
+            "[library] station 0x{station:x} initialized (trackmap count={trackmap}); registering"
+        ));
     }
     // Only register songs that have a loose AWC. A registered bank without a
-    // file would make the streamer request a missing `songN.awc`; adding files
-    // later increases the count on the next station init.
+    // file would make the streamer request a missing `songN.awc`.
     let dir = resolve_path(if cfg.serve_playlist_dir.is_empty() {
         &cfg.library_awc_dir
     } else {
@@ -469,19 +577,37 @@ pub(crate) fn on_station_init(station: usize, hash: u32) {
         ));
     }
     if available.is_empty() {
-        return;
+        log("[library] no loose AWC files; nothing registered");
+        return false;
     }
-    let handles: Vec<u32> = available.iter().map(|s| s.handle).collect();
-    if let Some(dst) = crate::radio::append_meta_entries(station, &handles, "library") {
-        META_AT.store(dst, Ordering::Release);
-        log(&format!(
-            "[library] appended {} custom entries to station metadata; \
-             first={} ({} ms) last={} ({} ms)",
-            handles.len(),
-            available.first().map_or("?", |s| s.name.as_str()),
-            available.first().map_or(0, |s| s.duration_ms),
-            available.last().map_or("?", |s| s.name.as_str()),
-            available.last().map_or(0, |s| s.duration_ms),
-        ));
+    let Some(manager) = get_manager() else { return true };
+    let mut ok = 0usize;
+    for song in &available {
+        if register_one(manager, station, song.handle) {
+            ok += 1;
+        }
     }
+    log(&format!(
+        "[library] registered {ok}/{} custom wrappers on station 0x{:08x}; \
+         first={} ({} ms) last={} ({} ms)",
+        available.len(),
+        lib.station,
+        available.first().map_or("?", |s| s.name.as_str()),
+        available.first().map_or(0, |s| s.duration_ms),
+        available.last().map_or("?", |s| s.name.as_str()),
+        available.last().map_or(0, |s| s.duration_ms),
+    ));
+    REGISTERED.store(ok.max(1), Ordering::Release);
+    false
+}
+
+fn get_manager() -> Option<usize> {
+    let base = crate::base();
+    if base < 0x1_0000 {
+        return None;
+    }
+    type GetManagerFn = unsafe extern "C" fn(u32) -> usize;
+    let get: GetManagerFn = unsafe { std::mem::transmute(base + RVA_GET_MANAGER) };
+    let mgr = unsafe { get(2) };
+    (mgr >= 0x1_0000).then_some(mgr)
 }

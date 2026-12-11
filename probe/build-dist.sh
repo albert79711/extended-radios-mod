@@ -73,13 +73,12 @@ Clean custom-song library. Copy the contents of this folder into the game's
 wrapper handles (no stock data, no audio). Each `<leaf>.awc` is a loose file
 served by the title's device layer when the engineer requests that bank.
 
-The INI ships with `library_dry_run=on`. The run logs the exact stock sizes,
-row counts, template row and planned patch but writes nothing. Check that
-`[library] dry run: stock rows resolved` appears, then set `library_dry_run=off`
-and run again. On the real run look for:
+The INI runs the real install. Set `library_dry_run=on` for a write-free check
+that logs the exact stock sizes, row counts and resolved template row. Look for:
 
   [library] installed: data=... table=... rows=...
-  [library] metadata ... count 19 -> 119
+  [library] station 0x... initialized (trackmap count=...); registering
+  [library] registered 5/5 custom wrappers on station 0x89290e4e ...
   [playlist] ... -> "...\songN.awc"
 
 The target is Flash FM; tune to it after loading a save. Stock Flash songs are

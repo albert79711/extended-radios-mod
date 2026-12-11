@@ -895,6 +895,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
 
     config_scan::start();
     config_probe::start_tables();
+    library::start();
 
     if config.dump_on_start {
         radio::dump_manager_once(title);

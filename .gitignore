@@ -32,3 +32,6 @@ library.bin
 # python caches
 __pycache__/
 *.pyc
+
+# real-song control bundle (generated, not tracked)
+probe/dist-real/

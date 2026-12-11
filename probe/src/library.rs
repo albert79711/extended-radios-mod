@@ -20,6 +20,7 @@
 //! unchanged, so every cached absolute pointer into the old data region stays
 //! valid. New handles (`0x00200000 | row`) then resolve through the new table.
 
+use std::ffi::CString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
@@ -71,6 +72,23 @@ static LAST_SIG: AtomicUsize = AtomicUsize::new(0);
 static STABLE: AtomicUsize = AtomicUsize::new(0);
 /// 0 = not dumped, 1 = managers dumped, 2 = category detail dumped.
 static DUMPED: AtomicUsize = AtomicUsize::new(0);
+/// Family-166 provider offsets per song, set once the manager-1 category has
+/// been extended so a family-86 retry does not append twice.
+static F166_PROVIDERS: OnceLock<Vec<u32>> = OnceLock::new();
+/// Synthetic name ids served by the `0x48A40` name-lookup hook. Keeping them
+/// out of the stock pool avoids reusing ids and scales to any song count.
+const CUSTOM_NAME_BASE: u32 = 0x4000_0000;
+static CUSTOM_NAMES: OnceLock<Vec<CString>> = OnceLock::new();
+
+/// Called by the streamer's name lookup hook. Returns a stable NUL-terminated
+/// path pointer for one of our synthetic ids.
+pub(crate) fn custom_name(id: u32) -> Option<*const u8> {
+    let index = id.checked_sub(CUSTOM_NAME_BASE)? as usize;
+    CUSTOM_NAMES
+        .get()
+        .and_then(|names| names.get(index))
+        .map(|name| name.as_ptr() as *const u8)
+}
 static LIBRARY: OnceLock<Option<Library>> = OnceLock::new();
 
 struct Song {
@@ -287,6 +305,264 @@ enum Outcome {
     Fatal,
 }
 
+/// `category+0xC0`: number of names in the category's string pool.
+const CAT_NAME_COUNT: usize = 0xC0;
+/// `category+0xC8`: `u32[count]` string offsets.
+const CAT_NAME_OFFSETS: usize = 0xC8;
+/// `category+0xD0`: string-pool base; a name is `pool + offsets[id]`.
+const CAT_NAME_POOL: usize = 0xD0;
+
+/// Family-166 records are 25-byte provider + 21-byte wave, laid out in that
+/// order per song at the end of the data region.
+const F166_RECORD_LEN: usize = 25 + 21;
+
+fn joaat(name: &str) -> u32 {
+    let mut hash = 0u32;
+    for byte in name.bytes() {
+        let c = byte.to_ascii_lowercase();
+        hash = hash.wrapping_add(c as u32);
+        hash = hash.wrapping_add(hash << 10);
+        hash ^= hash >> 6;
+    }
+    hash = hash.wrapping_add(hash << 3);
+    hash ^= hash >> 11;
+    hash = hash.wrapping_add(hash << 15);
+    hash
+}
+
+/// Append a custom provider/wave pair per song to manager 1 category 0. The
+/// loader has already converted the wave ordinals to normal-row handles, so we
+/// write those directly and do not need the serialized locations table.
+fn install_f166(
+    lib: &Library,
+    template_ref: u32,
+    _stock_table: &[u8],
+    dry: bool,
+) -> Result<Vec<u32>, Outcome> {
+    let Some((kind, index, data_base, address)) = find_ref_base(template_ref) else {
+        log("[library] family-166 provider ref no longer resolves");
+        return Err(Outcome::Retry);
+    };
+    if kind != 1 {
+        log(&format!(
+            "[library] family-166 provider ref resolved in manager {kind}, expected 1"
+        ));
+        return Err(Outcome::Fatal);
+    }
+    let Some((cats, _)) = manager_cats(kind) else {
+        return Err(Outcome::Retry);
+    };
+    let cat = cats + index * CAT_STRIDE;
+    let (Some(data), Some(size_q), Some(table), Some(count), Some(capacity), Some(alt_count), Some(alt_table)) = (
+        mem::u64(cat + CAT_DATA_BASE),
+        mem::u64(cat + CAT_DATA_SIZE),
+        mem::u64(cat + CAT_TABLE),
+        mem::u32(cat + CAT_COUNT),
+        mem::u32(cat + CAT_CAPACITY),
+        mem::u32(cat + CAT_DATA_SIZE + 4),
+        mem::u64(cat + CAT_ALT_TABLE),
+    ) else {
+        return Err(Outcome::Retry);
+    };
+    let data = data as usize;
+    let table = table as usize;
+    let alt_table = alt_table as usize;
+    let data_size = (size_q & 0xffff_ffff) as usize;
+    let count = count as usize;
+    let capacity = capacity as usize;
+    let alt_count = alt_count as usize;
+    if data != data_base || data < 0x1_0000 || table < 0x1_0000 || alt_table < 0x1_0000 {
+        return Err(Outcome::Retry);
+    }
+    if count != lib.stock_rows {
+        log(&format!(
+            "[library] family-166 rows {count} do not match the library's {}",
+            lib.stock_rows
+        ));
+        return Err(Outcome::Fatal);
+    }
+
+    let Some(name_count) = mem::u32(cat + CAT_NAME_COUNT) else {
+        return Err(Outcome::Retry);
+    };
+    let name_count = name_count as usize;
+    if name_count == 0 {
+        log("[library] family-166 name pool is empty");
+        return Err(Outcome::Retry);
+    }
+
+    // Template provider and its wave.
+    let mut provider = [0u8; 25];
+    let mut wave = [0u8; 21];
+    if !mem::bytes(address, &mut provider) {
+        return Err(Outcome::Retry);
+    }
+    if provider[..5] != [0x08, 0x0b, 0x00, 0x01, 0x02] {
+        log("[library] family-166 template provider changed shape");
+        return Err(Outcome::Fatal);
+    }
+    let wave_handle = u32::from_le_bytes([provider[21], provider[22], provider[23], provider[24]]);
+    let wave_row = (wave_handle & 0x7ffff) as usize;
+    if wave_handle >> 20 != 1 || wave_row >= count {
+        log(&format!(
+            "[library] family-166 template wave handle 0x{wave_handle:08x} is not a normal row"
+        ));
+        return Err(Outcome::Fatal);
+    }
+    let mut wave_entry = [0u8; 10];
+    if !mem::bytes(table + wave_row * 10, &mut wave_entry) {
+        return Err(Outcome::Retry);
+    }
+    let wave_ref = u32::from_le_bytes([wave_entry[4], wave_entry[5], wave_entry[6], wave_entry[7]]);
+    if wave_ref == u32::MAX || !mem::bytes(data + wave_ref as usize, &mut wave) {
+        log("[library] family-166 template wave record is not readable");
+        return Err(Outcome::Fatal);
+    }
+    if wave[..2] != [0x0c, 0x00] {
+        log("[library] family-166 template wave changed shape");
+        return Err(Outcome::Fatal);
+    }
+
+    // Synthetic name ids: the stream name lookup hook serves these paths, so
+    // the stock name pool is never touched. This scales past the 4990 stock
+    // names and cannot break a stock sound.
+    let mut paths = Vec::with_capacity(lib.songs.len());
+    for song in &lib.songs {
+        let path = CString::new(format!("Core.RadioStation.flash_fm\\{}", song.name))
+            .map_err(|_| Outcome::Fatal)?;
+        paths.push(path);
+    }
+
+    let songs = lib.songs.len();
+    let new_data_size = data_size + songs * F166_RECORD_LEN;
+    let new_count = count + songs;
+    let new_alt_count = alt_count + songs * 2;
+    if new_data_size > 0x00ff_ffff {
+        log(&format!(
+            "[library] family-166 data size 0x{new_data_size:x} exceeds the 24-bit ref limit"
+        ));
+        return Err(Outcome::Fatal);
+    }
+    if new_count > 0x7ffff {
+        log(&format!(
+            "[library] family-166 row count {new_count} exceeds the 19-bit handle limit"
+        ));
+        return Err(Outcome::Fatal);
+    }
+
+    if dry {
+        log(&format!(
+            "[library] family-166 dry run: cat=0x{cat:x} data=0x{data:x} size=0x{data_size:x} \
+             rows={count} cap={capacity} alt={alt_count}@0x{alt_table:x} names={name_count}"
+        ));
+        log(&format!(
+            "[library] family-166 dry run: would append {} records, {} rows, {} alt pairs; \
+             first name id 0x{:08x} path {:?}",
+            songs,
+            songs,
+            songs * 2,
+            CUSTOM_NAME_BASE,
+            paths[0].to_string_lossy()
+        ));
+        return Ok(Vec::new());
+    }
+    if CUSTOM_NAMES.get().is_none() {
+        let _ = CUSTOM_NAMES.set(paths.clone());
+    }
+
+    let mut new_data = vec![0u8; new_data_size];
+    let mut new_table = vec![0u8; new_count * 10];
+    let mut new_alt = vec![0u8; new_alt_count * 8];
+    if !mem::bytes(data, &mut new_data[..data_size])
+        || !mem::bytes(table, &mut new_table[..count * 10])
+        || !mem::bytes(alt_table, &mut new_alt[..alt_count * 8])
+    {
+        log("[library] could not read the family-166 stock tables");
+        return Err(Outcome::Retry);
+    }
+
+    let mut providers = Vec::with_capacity(songs);
+    for (i, song) in lib.songs.iter().enumerate() {
+        let provider_offset = data_size + i * F166_RECORD_LEN;
+        let wave_offset = provider_offset + 25;
+        let new_wave_row = count + i;
+        let name_id = CUSTOM_NAME_BASE.wrapping_add(i as u32);
+        let wave_key = joaat(&song.name);
+
+        let mut new_provider = provider;
+        new_provider[15..19].copy_from_slice(&song.duration_ms.to_le_bytes());
+        new_provider[21..25]
+            .copy_from_slice(&(0x0010_0000u32 | new_wave_row as u32).to_le_bytes());
+        new_data[provider_offset..provider_offset + 25].copy_from_slice(&new_provider);
+
+        let mut new_wave = wave;
+        new_wave[2..6].copy_from_slice(&(name_id as u32).to_le_bytes());
+        new_wave[6..10].copy_from_slice(&wave_key.to_le_bytes());
+        new_data[wave_offset..wave_offset + 21].copy_from_slice(&new_wave);
+
+        let row_at = new_wave_row * 10;
+        new_table[row_at..row_at + 4].copy_from_slice(&wave_key.to_le_bytes());
+        new_table[row_at + 4..row_at + 8]
+            .copy_from_slice(&(wave_offset as u32).to_le_bytes());
+        new_table[row_at + 8..row_at + 10].copy_from_slice(&1u16.to_le_bytes());
+
+        // The provider key comes from the family-86 provider marker row.
+        let provider_row = (i * 4 + 3) * 10;
+        let provider_key = u32::from_le_bytes([
+            lib.rows[provider_row],
+            lib.rows[provider_row + 1],
+            lib.rows[provider_row + 2],
+            lib.rows[provider_row + 3],
+        ]);
+        let alt_at = (alt_count + i * 2) * 8;
+        new_alt[alt_at..alt_at + 4].copy_from_slice(&provider_key.to_le_bytes());
+        new_alt[alt_at + 4..alt_at + 8]
+            .copy_from_slice(&(provider_offset as u32).to_le_bytes());
+        new_alt[alt_at + 8..alt_at + 12].copy_from_slice(&wave_key.to_le_bytes());
+        new_alt[alt_at + 12..alt_at + 16]
+            .copy_from_slice(&(wave_offset as u32).to_le_bytes());
+
+        providers.push(provider_offset as u32);
+    }
+
+    let (Some(new_data_ptr), Some(new_table_ptr), Some(new_alt_ptr)) = (
+        alloc_game(new_data_size),
+        alloc_game(new_table.len()),
+        alloc_game(new_alt.len()),
+    ) else {
+        log("[library] family-166 game allocator returned null");
+        return Err(Outcome::Fatal);
+    };
+    unsafe {
+        std::ptr::copy_nonoverlapping(new_data.as_ptr(), new_data_ptr as *mut u8, new_data.len());
+        std::ptr::copy_nonoverlapping(
+            new_table.as_ptr(),
+            new_table_ptr as *mut u8,
+            new_table.len(),
+        );
+        std::ptr::copy_nonoverlapping(new_alt.as_ptr(), new_alt_ptr as *mut u8, new_alt.len());
+    }
+
+    let size_word = (new_alt_count as u64) << 32 | new_data_size as u64;
+    if !mem::write_u64(cat + CAT_DATA_BASE, new_data_ptr as u64)
+        || !mem::write_u64(cat + CAT_DATA_SIZE, size_word)
+        || !mem::write_u64(cat + CAT_TABLE, new_table_ptr as u64)
+        || !mem::write_u64(cat + CAT_ALT_TABLE, new_alt_ptr as u64)
+        || !mem::write_u32(cat + CAT_CAPACITY, new_count as u32)
+        || !mem::write_u32(cat + CAT_COUNT, new_count as u32)
+    {
+        log("[library] family-166 category fields are not writable");
+        return Err(Outcome::Fatal);
+    }
+    log(&format!(
+        "[library] family-166 installed: data=0x{new_data_ptr:x} (0x{new_data_size:x}) \
+         table=0x{new_table_ptr:x} rows={new_count} alt=0x{new_alt_ptr:x} ({new_alt_count}) \
+         names={name_count} first_id=0x{CUSTOM_NAME_BASE:08x} first_path={:?}",
+        paths[0].to_string_lossy()
+    ));
+    Ok(providers)
+}
+
 fn install(lib: &Library, dry: bool) -> Outcome {
     let Some(cat) = find_category() else {
         return Outcome::Retry;
@@ -430,6 +706,27 @@ fn install(lib: &Library, dry: bool) -> Outcome {
             "[library] template ref 0x{template_ref:08x} does not resolve in any manager base"
         ));
     }
+    let providers = if let Some(plan) = F166_PROVIDERS.get() {
+        plan.clone()
+    } else {
+        match install_f166(lib, template_ref, &stock_table, dry) {
+            Ok(plan) => {
+                if !dry {
+                    let _ = F166_PROVIDERS.set(plan.clone());
+                }
+                plan
+            }
+            Err(outcome) => return outcome,
+        }
+    };
+    if !dry && providers.len() != lib.songs.len() {
+        log(&format!(
+            "[library] family-166 installed {} providers for {} songs",
+            providers.len(),
+            lib.songs.len()
+        ));
+        return Outcome::Fatal;
+    }
     let unresolved_stock = stock_table
         .chunks_exact(10)
         .filter(|row| u32::from_le_bytes([row[4], row[5], row[6], row[7]]) == u32::MAX)
@@ -445,14 +742,17 @@ fn install(lib: &Library, dry: bool) -> Outcome {
 
     let mut new_table = Vec::with_capacity(new_count * 10);
     new_table.extend_from_slice(&stock_table);
+    let mut provider_index = 0usize;
     for row in lib.rows.chunks_exact(10) {
         let tag = u16::from_le_bytes([row[8], row[9]]);
         if tag == 1 {
-            // Provider rows stay as the custom key, but take the live stock
-            // provider's resolved ref/tag. Family-166 is not installed yet.
+            // Provider markers point at the new family-166 provider record.
+            let offset = providers.get(provider_index).copied().unwrap_or(0);
+            provider_index += 1;
             let mut patched = [0u8; 10];
             patched[..4].copy_from_slice(&row[..4]);
-            patched[4..].copy_from_slice(&template[4..]);
+            patched[4..8].copy_from_slice(&offset.to_le_bytes());
+            patched[8..10].copy_from_slice(&1u16.to_le_bytes());
             new_table.extend_from_slice(&patched);
         } else {
             new_table.extend_from_slice(row);

@@ -40,6 +40,9 @@ pub const RVA_RESOLVE_HANDLE: usize = 0x04E6_6290;
 pub const RVA_GET_MANAGER: usize = 0x04DD_B100;
 /// `(id) -> const char *name`: the streamer's bank-name lookup.
 pub const RVA_NAME_BY_ID: usize = 0x0004_8D80;
+/// Public entry: a five-byte `jmp 0x48D80`; patched so custom name ids can be
+/// served without touching the stock name pool.
+pub const RVA_NAME_BY_ID_PUBLIC: usize = 0x0004_8A40;
 /// The `call 0x144DD3550` inside `AddTrack`; wrapping it captures the kind-15
 /// slot record the group key resolves to.
 pub const RVA_ADD_TRACK_SLOT_CALL: usize = 0x014D_8929;
@@ -2430,6 +2433,24 @@ unsafe extern "C" fn before_name_by_id(regs: *mut Regs) {
     }
 }
 
+static NAME_BY_ID_ORIG: AtomicUsize = AtomicUsize::new(0);
+
+type NameByIdFn = unsafe extern "C" fn(u32) -> usize;
+
+/// Entry detour for `0x48A40`. Custom ids are served from the library's path
+/// map; every stock id goes to the real `0x48D80`.
+unsafe extern "C" fn name_by_id_detour(id: u32) -> usize {
+    if let Some(name) = crate::library::custom_name(id) {
+        return name as usize;
+    }
+    let orig = NAME_BY_ID_ORIG.load(Ordering::Relaxed);
+    if orig == 0 {
+        return 0;
+    }
+    let original: NameByIdFn = unsafe { std::mem::transmute(orig) };
+    unsafe { original(id) }
+}
+
 fn radio_slot(base: usize, id: u32) -> Option<String> {
     let at = base + RVA_RADIO_AUDIO_ENTITY + RADIO_SLOTS_BASE;
     for (kind, off) in [
@@ -2604,6 +2625,36 @@ pub fn install(base: usize) -> Result<String, String> {
             before_find_file,
             "device file finder",
         );
+    }
+
+    // Serve synthetic stream names without touching the stock name pool.
+    // 0x48A40 is a five-byte `jmp 0x48D80`; the implementation stays intact.
+    {
+        let entry = base + RVA_NAME_BY_ID_PUBLIC;
+        let mut code = [0u8; 5];
+        if crate::mem::bytes(entry, &mut code) && code[0] == 0xE9 {
+            let rel = i32::from_le_bytes([code[1], code[2], code[3], code[4]]);
+            let target = (entry as i64 + 5 + i64::from(rel)) as usize;
+            if target == base + RVA_NAME_BY_ID {
+                NAME_BY_ID_ORIG.store(target, Ordering::Relaxed);
+                match crate::hook::hook_abs_jump(
+                    entry,
+                    &code,
+                    name_by_id_detour as *const () as usize,
+                    "stream name lookup",
+                ) {
+                    Ok(p) => patches.push(p),
+                    Err(e) => notes.push(e),
+                }
+            } else {
+                notes.push(format!(
+                    "stream name lookup: 0x{entry:x} jumps to 0x{target:x}, expected 0x{:x}",
+                    base + RVA_NAME_BY_ID
+                ));
+            }
+        } else {
+            notes.push("stream name lookup entry is not a jmp".into());
+        }
     }
 
     let (mut config_patches, mut config_notes) = crate::config_probe::patches(base);

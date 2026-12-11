@@ -247,6 +247,39 @@ pub fn tail_call_chain(
     ))
 }
 
+/// Patches `entry` to jump to `target`, using a near thunk that loads the
+/// absolute target. `expected` must be the original bytes at `entry` (at least
+/// 5 bytes of whole instructions).
+pub fn hook_abs_jump(
+    entry: usize,
+    expected: &[u8],
+    target: usize,
+    what: &'static str,
+) -> Result<Patch, String> {
+    if expected.len() < 5 {
+        return Err(format!("{what}: need at least 5 entry bytes"));
+    }
+    let mut found = vec![0u8; expected.len()];
+    if !crate::mem::bytes(entry, &mut found) || found != expected {
+        return Err(format!(
+            "{what}: bytes at {entry:#x} are {found:02x?}, expected {expected:02x?}"
+        ));
+    }
+    let mut thunk = vec![0x48, 0xB8];
+    thunk.extend((target as u64).to_le_bytes());
+    thunk.extend([0xFF, 0xE0]); // jmp rax
+    let thunk = place(entry, &thunk)?;
+    let mut jump = vec![0xE9];
+    jump.extend(rel32(entry + 5, thunk)?);
+    jump.resize(expected.len(), 0x90);
+    Ok(Patch {
+        at: entry,
+        expected: expected.to_vec(),
+        new: jump,
+        what,
+    })
+}
+
 /// The patch that turns the entry `entry`, whose first bytes must be `prologue` (whole,
 /// position-independent instructions, at least 5 bytes), into a jump to a thunk running `before`.
 pub fn hook_entry(

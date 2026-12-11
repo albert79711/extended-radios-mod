@@ -149,6 +149,20 @@ Copy the **contents** of `probe/dist/` into a larp `mods` folder, start the titl
 tune Flash FM, and let a song change; then send `extended-radios.log`. The shipped INI uses
 `preset=custom`, which appends a foreign donor to Flash FM and serves the playlist above.
 
+`./build-dist.sh --library` builds the no-donor bundle instead:
+
+```
+probe/dist-library/
+  extended-radios-probe.dll
+  extended-radios.ini                 preset=library, dry run on
+  extended-radios/library.bin        generated tail records + 10-byte rows
+  extended-radios/songs/*.awc        one loose file per custom song
+```
+
+It installs the clean `song1..songN` wrapper/slot/bank records into the live
+audio-config category and appends their handles to Flash FM. See
+[docs/runtime-library.md](docs/runtime-library.md).
+
 ## Attribution / license
 
 GPL-3.0-or-later. The hook mechanism is ported from the first-person mod / Darner (`callhook` by

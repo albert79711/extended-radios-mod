@@ -21,6 +21,11 @@ family86*.bin
 playlists/**/*.awc
 probe/dist/**/*.awc
 
+# generated runtime library (cloned config records; never audio)
+probe/library/
+probe/dist-library/
+library.bin
+
 # keep the shipped probe
 !extended-radios-probe.dll
 

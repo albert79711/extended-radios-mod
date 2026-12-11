@@ -429,6 +429,66 @@ fn run_meta_experiment(station: usize, hash: u32) {
     dump_station("experiment", station);
 }
 
+/// Copy the live station metadata, append full handle entries in front of the
+/// preserved lookup table, and repoint `station+0x360`.
+///
+/// The station-init body walks `meta+0x3c` entries at `meta+0x40`, resolves
+/// each `0x00200000|row` handle to its wrapper record and calls `AddTrack`, so
+/// an entry appended here is registered on the same init pass. The trailing
+/// bucket/chain block is byte-copied, keeping its own indices valid.
+pub(crate) fn append_meta_entries(
+    station: usize,
+    handles: &[u32],
+    tag: &str,
+) -> Option<usize> {
+    if handles.is_empty() {
+        return None;
+    }
+    let meta = u64_at(station + STATION_META)? as usize;
+    if meta < 0x10000 {
+        return None;
+    }
+    let count = u32_at(meta + META_TRACK_COUNT)? as usize;
+    let Some(tables) = meta_tables(meta, count, 0x1000) else {
+        log(&format!(
+            "[{tag}] metadata lookup table does not match the expected layout"
+        ));
+        return None;
+    };
+    let new_count = count + handles.len();
+    let new_used = META_TRACKS + new_count * META_TRACK_STRIDE;
+    let tail_len = tables.end - tables.used;
+    let mut buffer = vec![0u8; new_used + tail_len];
+    if !mem::bytes(meta, &mut buffer[..tables.used])
+        || !mem::bytes(meta + tables.used, &mut buffer[new_used..])
+    {
+        log(&format!("[{tag}] could not read the metadata record"));
+        return None;
+    }
+    for (i, handle) in handles.iter().enumerate() {
+        let at = META_TRACKS + (count + i) * META_TRACK_STRIDE;
+        buffer[at..at + 4].copy_from_slice(&handle.to_le_bytes());
+        buffer[at + 4..at + 8].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
+        buffer[at + 8..at + 12].fill(0);
+    }
+    buffer[META_TRACK_COUNT..META_TRACK_COUNT + 4]
+        .copy_from_slice(&(new_count as u32).to_le_bytes());
+    let leaked = Box::leak(buffer.into_boxed_slice());
+    let dst = leaked.as_mut_ptr() as usize;
+    if !mem::write_u64(station + STATION_META, dst as u64) {
+        log(&format!("[{tag}] metadata pointer is not writable"));
+        return None;
+    }
+    log(&format!(
+        "[{tag}] metadata 0x{meta:x} -> 0x{dst:x} count {count} -> {new_count} \
+         len=0x{:x} (used 0x{:x}, tail 0x{:x})",
+        new_used + tail_len,
+        tables.used,
+        tail_len,
+    ));
+    Some(dst)
+}
+
 #[inline]
 fn u8_at(a: usize) -> Option<u8> {
     mem::u8(a)
@@ -1190,6 +1250,9 @@ unsafe extern "C" fn before_station_init(regs: *mut Regs) {
     if !is_known_station(hash) {
         SKIPPED_STATIONS.fetch_add(1, Ordering::Relaxed);
         return;
+    }
+    if crate::library::enabled() {
+        crate::library::on_station_init(station, hash);
     }
     if CONFIG
         .get()

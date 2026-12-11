@@ -1,0 +1,487 @@
+//! Install the clean custom-song library into the live audio-config tables.
+//!
+//! The audio config is loaded before the DLL, so the reachable copy is the
+//! manager's runtime category table, not the RPF read. Category 0 holds the
+//! family-86 handle rows:
+//!
+//! ```text
+//! +0x10  data-region base
+//! +0x18  u32 data size, u32 alternate-pair count
+//! +0x28  alternate-pair table (8-byte {key, offset})
+//! +0x90  u32 row capacity
+//! +0x94  u32 row count
+//! +0x98  10-byte row table {key, ref, tag}
+//! +0xF1  valid flag (1)
+//! ```
+//!
+//! `library.bin` (see `tools/build_runtime_library.py`) carries only the tail
+//! records and rows. We allocate copies with the game allocator, append the
+//! tail, and swap the category pointers. The stock bytes stay allocated and
+//! unchanged, so every cached absolute pointer into the old data region stays
+//! valid. New handles (`0x00200000 | row`) then resolve through the new table.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
+
+use crate::{log, mem, CONFIG};
+
+const RVA_GET_MANAGER: usize = 0x04DD_B100;
+const RVA_GAME_ALLOC: usize = 0x04F9_7130;
+
+const CAT_STRIDE: usize = 0xF8;
+const CAT_DATA_BASE: usize = 0x10;
+const CAT_DATA_SIZE: usize = 0x18;
+const CAT_ALT_TABLE: usize = 0x28;
+const CAT_CAPACITY: usize = 0x90;
+const CAT_COUNT: usize = 0x94;
+const CAT_TABLE: usize = 0x98;
+const CAT_VALID: usize = 0xF1;
+
+const HEADER_MAGIC: &[u8; 4] = b"ERLX";
+const HEADER_LEN: usize = 0x38;
+const VERSION: u32 = 1;
+
+/// 0 = not attempted, 1 = planned (dry run), 2 = installed, 3 = fatal.
+static INSTALL_STATE: AtomicUsize = AtomicUsize::new(0);
+/// Metadata pointer we last appended to. If the title rebuilds `station+0x360`
+/// from config, the pointer changes and the entries are appended again.
+static META_AT: AtomicUsize = AtomicUsize::new(0);
+static LIBRARY: OnceLock<Option<Library>> = OnceLock::new();
+
+struct Song {
+    handle: u32,
+    duration_ms: u32,
+    name: String,
+}
+
+struct Library {
+    station: u32,
+    stock_data_size: usize,
+    stock_rows: usize,
+    template_key: u32,
+    rows: Vec<u8>,
+    data: Vec<u8>,
+    songs: Vec<Song>,
+}
+
+pub(crate) fn enabled() -> bool {
+    CONFIG.get().is_some_and(|c| c.library_enable)
+}
+
+fn read_u32(data: &[u8], at: usize) -> Option<u32> {
+    data.get(at..at + 4)
+        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+fn resolve_path(path: &str) -> PathBuf {
+    let p = Path::new(path);
+    if p.is_absolute() {
+        return p.to_path_buf();
+    }
+    crate::SELF_PATH
+        .get()
+        .and_then(|self_path| self_path.parent())
+        .map(|parent| parent.join(p))
+        .unwrap_or_else(|| p.to_path_buf())
+}
+
+fn load(cfg: &crate::Config) -> Option<Library> {
+    let path = resolve_path(&cfg.library_path);
+    let raw = match std::fs::read(&path) {
+        Ok(raw) => raw,
+        Err(e) => {
+            log(&format!("[library] cannot read {}: {e}", path.display()));
+            return None;
+        }
+    };
+    if raw.len() < HEADER_LEN || &raw[0..4] != HEADER_MAGIC {
+        log(&format!(
+            "[library] {} is not an ERLX library ({} bytes)",
+            path.display(),
+            raw.len()
+        ));
+        return None;
+    }
+    let version = read_u32(&raw, 4)?;
+    if version != VERSION {
+        log(&format!("[library] unsupported version {version}"));
+        return None;
+    }
+    let station = read_u32(&raw, 8)?;
+    let song_count = read_u32(&raw, 0x0C)? as usize;
+    let data_len = read_u32(&raw, 0x10)? as usize;
+    let row_count = read_u32(&raw, 0x14)? as usize;
+    let template_key = read_u32(&raw, 0x18)?;
+    let names_len = read_u32(&raw, 0x1C)? as usize;
+    let rows_off = read_u32(&raw, 0x20)? as usize;
+    let data_off = read_u32(&raw, 0x24)? as usize;
+    let names_off = read_u32(&raw, 0x28)? as usize;
+    let stock_data_size = read_u32(&raw, 0x2C)? as usize;
+    let stock_rows = read_u32(&raw, 0x30)? as usize;
+
+    if song_count == 0 || song_count > 4096 {
+        log(&format!("[library] bad song count {song_count}"));
+        return None;
+    }
+    let table_len = song_count * 16;
+    if HEADER_LEN + table_len > raw.len()
+        || names_off < HEADER_LEN + table_len
+        || names_off.checked_add(names_len)? > raw.len()
+        || rows_off < names_off + names_len
+        || rows_off.checked_add(row_count * 10)? > raw.len()
+        || data_off < rows_off + row_count * 10
+        || data_off.checked_add(data_len)? > raw.len()
+    {
+        log("[library] section bounds are inconsistent");
+        return None;
+    }
+
+    let mut songs = Vec::with_capacity(song_count);
+    for i in 0..song_count {
+        let at = HEADER_LEN + i * 16;
+        let handle = read_u32(&raw, at)?;
+        let duration_ms = read_u32(&raw, at + 4)?;
+        let name_off = read_u32(&raw, at + 8)? as usize;
+        let name_len = read_u32(&raw, at + 12)? as usize;
+        if name_off + name_len > names_len {
+            log(&format!("[library] song {i} name is out of bounds"));
+            return None;
+        }
+        let start = names_off + name_off;
+        let name = String::from_utf8_lossy(&raw[start..start + name_len]).into_owned();
+        songs.push(Song {
+            handle,
+            duration_ms,
+            name,
+        });
+    }
+
+    let library = Library {
+        station,
+        stock_data_size,
+        stock_rows,
+        template_key,
+        rows: raw[rows_off..rows_off + row_count * 10].to_vec(),
+        data: raw[data_off..data_off + data_len].to_vec(),
+        songs,
+    };
+    log(&format!(
+        "[library] loaded {} songs ({}) from {}: station=0x{:08x} \
+         stock_data=0x{:x} stock_rows={} data={} rows={} template=0x{:08x}",
+        library.songs.len(),
+        library
+            .songs
+            .iter()
+            .take(3)
+            .map(|s| s.name.as_str())
+            .collect::<Vec<_>>()
+            .join(","),
+        path.display(),
+        library.station,
+        library.stock_data_size,
+        library.stock_rows,
+        library.data.len(),
+        library.rows.len() / 10,
+        library.template_key,
+    ));
+    Some(library)
+}
+
+/// Game allocator `0x144F97130(size) -> pointer`; the table builder uses the
+/// same call for its arrays.
+pub(crate) fn alloc_game(size: usize) -> Option<usize> {
+    let base = crate::base();
+    if base < 0x1_0000 || size == 0 {
+        return None;
+    }
+    type AllocFn = unsafe extern "C" fn(usize) -> usize;
+    let alloc: AllocFn = unsafe { std::mem::transmute(base + RVA_GAME_ALLOC) };
+    let ptr = unsafe { alloc(size) };
+    (ptr >= 0x1_0000).then_some(ptr)
+}
+
+fn find_category() -> Option<usize> {
+    let base = crate::base();
+    if base < 0x1_0000 {
+        return None;
+    }
+    type GetManagerFn = unsafe extern "C" fn(u32) -> usize;
+    let get: GetManagerFn = unsafe { std::mem::transmute(base + RVA_GET_MANAGER) };
+    let mgr = unsafe { get(2) };
+    if mgr < 0x1_0000 {
+        return None;
+    }
+    let cats = mem::u64(mgr + 0x58)? as usize;
+    let cat_count = mem::u16(mgr + 0x60)? as usize;
+    if cats < 0x1_0000 || cat_count == 0 || cat_count > 64 {
+        return None;
+    }
+    Some(cats)
+}
+
+fn template_row(table: &[u8], key: u32) -> Option<[u8; 10]> {
+    let mut fallback = None;
+    for row in table.chunks_exact(10) {
+        let row_key = u32::from_le_bytes([row[0], row[1], row[2], row[3]]);
+        let tag = u16::from_le_bytes([row[8], row[9]]);
+        if row_key == key && tag == 1 {
+            return Some(row.try_into().unwrap());
+        }
+        if row_key == key && fallback.is_none() {
+            fallback = Some(row.try_into().unwrap());
+        }
+    }
+    fallback
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+    Done,
+    Retry,
+    Fatal,
+}
+
+fn install(lib: &Library, dry: bool) -> Outcome {
+    let Some(cat) = find_category() else {
+        return Outcome::Retry;
+    };
+    if mem::u8(cat + CAT_VALID) != Some(1) {
+        return Outcome::Retry;
+    }
+    let (Some(data_base), Some(size_q), Some(table), Some(count), Some(capacity), Some(alt_count), Some(alt_table)) = (
+        mem::u64(cat + CAT_DATA_BASE),
+        mem::u64(cat + CAT_DATA_SIZE),
+        mem::u64(cat + CAT_TABLE),
+        mem::u32(cat + CAT_COUNT),
+        mem::u32(cat + CAT_CAPACITY),
+        mem::u32(cat + CAT_DATA_SIZE + 4),
+        mem::u64(cat + CAT_ALT_TABLE),
+    ) else {
+        return Outcome::Retry;
+    };
+    let data_base = data_base as usize;
+    let table = table as usize;
+    let alt_table = alt_table as usize;
+    let data_size = (size_q & 0xffff_ffff) as usize;
+    let count = count as usize;
+    let capacity = capacity as usize;
+    if data_base < 0x1_0000 || table < 0x1_0000 {
+        return Outcome::Retry;
+    }
+    if data_size != lib.stock_data_size || count != lib.stock_rows {
+        log(&format!(
+            "[library] category 0 does not match the library: \
+             data=0x{data_size:x} (want 0x{:x}) rows={count} (want {})",
+            lib.stock_data_size, lib.stock_rows
+        ));
+        return Outcome::Fatal;
+    }
+    if lib.data.len() > 0x0fff_ffff || lib.rows.len() / 10 > 0x40000 {
+        log("[library] library tail is larger than the 24-bit/19-bit limits");
+        return Outcome::Fatal;
+    }
+    let new_data_size = data_size + lib.data.len();
+    let new_count = count + lib.rows.len() / 10;
+    if new_data_size > 0x00ff_ffff {
+        log(&format!(
+            "[library] new data size 0x{new_data_size:x} exceeds the 24-bit ref limit"
+        ));
+        return Outcome::Fatal;
+    }
+    if new_count > 0x7ffff {
+        log(&format!(
+            "[library] new row count {new_count} exceeds the 19-bit handle limit"
+        ));
+        return Outcome::Fatal;
+    }
+
+    log(&format!(
+        "[library] {}: cat=0x{cat:x} data=0x{data_base:x} size=0x{data_size:x} \
+         table=0x{table:x} rows={count} capacity={capacity} alt={alt_count}@0x{alt_table:x}",
+        if dry { "dry run" } else { "install" }
+    ));
+    log(&format!(
+        "[library] {}: data 0x{data_base:x}+0x{data_size:x} -> +0x{new_data_size:x} (+{}); \
+         rows {count} -> {new_count} (+{}); first handle=0x{:08x} last=0x{:08x}",
+        if dry { "would append" } else { "appending" },
+        lib.data.len(),
+        lib.rows.len() / 10,
+        lib.songs.first().map_or(0, |s| s.handle),
+        lib.songs.last().map_or(0, |s| s.handle),
+    ));
+
+    // Stock data and table first: a template provider row comes from the live
+    // table, not from the serialized resource.
+    let mut stock_table = vec![0u8; count * 10];
+    if !mem::bytes(table, &mut stock_table) {
+        log("[library] could not read the stock row table");
+        return Outcome::Retry;
+    }
+    // The loader builds the rows first and resolves their targets in a later
+    // pass (`0xffffffff` -> data ref). Copying mid-resolution would freeze
+    // stock rows as unresolved, so wait for the first rows to be done.
+    let unresolved = stock_table
+        .chunks_exact(10)
+        .take(8)
+        .filter(|row| u32::from_le_bytes([row[4], row[5], row[6], row[7]]) == u32::MAX)
+        .count();
+    if unresolved > 0 {
+        log(&format!(
+            "[library] row table still resolving ({unresolved}/8 of the first rows); will retry"
+        ));
+        return Outcome::Retry;
+    }
+    let Some(template) = template_row(&stock_table, lib.template_key) else {
+        log(&format!(
+            "[library] no stock provider row for template key 0x{:08x}",
+            lib.template_key
+        ));
+        return Outcome::Fatal;
+    };
+    if u32::from_le_bytes([template[4], template[5], template[6], template[7]]) == u32::MAX {
+        log(&format!(
+            "[library] template provider row 0x{:08x} is still unresolved; will retry",
+            lib.template_key
+        ));
+        return Outcome::Retry;
+    }
+    if dry {
+        log(&format!(
+            "[library] dry run: stock rows resolved; template row b=0x{:08x} tag={}",
+            u32::from_le_bytes([template[4], template[5], template[6], template[7]]),
+            u16::from_le_bytes([template[8], template[9]]),
+        ));
+        return Outcome::Done;
+    }
+
+    let mut new_table = Vec::with_capacity(new_count * 10);
+    new_table.extend_from_slice(&stock_table);
+    for row in lib.rows.chunks_exact(10) {
+        let tag = u16::from_le_bytes([row[8], row[9]]);
+        if tag == 1 {
+            // Provider rows stay as the custom key, but take the live stock
+            // provider's resolved ref/tag. Family-166 is not installed yet.
+            let mut patched = [0u8; 10];
+            patched[..4].copy_from_slice(&row[..4]);
+            patched[4..].copy_from_slice(&template[4..]);
+            new_table.extend_from_slice(&patched);
+        } else {
+            new_table.extend_from_slice(row);
+        }
+    }
+
+    let mut new_data = vec![0u8; new_data_size];
+    if !mem::bytes(data_base, &mut new_data[..data_size]) {
+        log("[library] could not read the stock data region");
+        return Outcome::Retry;
+    }
+    new_data[data_size..].copy_from_slice(&lib.data);
+
+    let (Some(new_data_ptr), Some(new_table_ptr)) =
+        (alloc_game(new_data_size), alloc_game(new_table.len()))
+    else {
+        log("[library] game allocator returned null");
+        return Outcome::Fatal;
+    };
+    unsafe {
+        std::ptr::copy_nonoverlapping(new_data.as_ptr(), new_data_ptr as *mut u8, new_data.len());
+        std::ptr::copy_nonoverlapping(
+            new_table.as_ptr(),
+            new_table_ptr as *mut u8,
+            new_table.len(),
+        );
+    }
+
+    // Stock lookups remain valid at every intermediate step: the new copies
+    // start with identical bytes and only grow. Publish the count last.
+    let size_word = (size_q & 0xffff_ffff_0000_0000) | new_data_size as u64;
+    if !mem::write_u64(cat + CAT_DATA_BASE, new_data_ptr as u64)
+        || !mem::write_u64(cat + CAT_DATA_SIZE, size_word)
+        || !mem::write_u64(cat + CAT_TABLE, new_table_ptr as u64)
+        || !mem::write_u32(cat + CAT_CAPACITY, new_count as u32)
+        || !mem::write_u32(cat + CAT_COUNT, new_count as u32)
+    {
+        log("[library] category fields are not writable");
+        return Outcome::Fatal;
+    }
+    log(&format!(
+        "[library] installed: data=0x{new_data_ptr:x} (0x{new_data_size:x}) \
+         table=0x{new_table_ptr:x} rows={new_count} template b=0x{:08x} tag={}",
+        u32::from_le_bytes([template[4], template[5], template[6], template[7]]),
+        u16::from_le_bytes([template[8], template[9]]),
+    ));
+    Outcome::Done
+}
+
+/// Called at the target station's init entry, before the body walks the
+/// metadata and calls `AddTrack`. The config tables are complete by then.
+pub(crate) fn on_station_init(station: usize, hash: u32) {
+    let Some(cfg) = CONFIG.get() else { return };
+    if !cfg.library_enable || hash != cfg.library_station {
+        return;
+    }
+    let lib = LIBRARY.get_or_init(|| load(cfg));
+    let Some(lib) = lib.as_ref() else { return };
+    if lib.station != hash {
+        log(&format!(
+            "[library] file targets station 0x{:08x}, not 0x{hash:08x}",
+            lib.station
+        ));
+        return;
+    }
+    if INSTALL_STATE.load(Ordering::Acquire) == 0 {
+        let outcome = install(lib, cfg.library_dry_run);
+        let state = match outcome {
+            Outcome::Done if cfg.library_dry_run => 1,
+            Outcome::Done => 2,
+            Outcome::Retry => 0,
+            Outcome::Fatal => 3,
+        };
+        INSTALL_STATE.store(state, Ordering::Release);
+    }
+    if INSTALL_STATE.load(Ordering::Acquire) != 2 {
+        return;
+    }
+    let meta = mem::u64(station + 0x360).unwrap_or(0) as usize;
+    if meta < 0x1_0000 || META_AT.load(Ordering::Acquire) == meta {
+        return;
+    }
+    // Only register songs that have a loose AWC. A registered bank without a
+    // file would make the streamer request a missing `songN.awc`; adding files
+    // later increases the count on the next station init.
+    let dir = resolve_path(if cfg.serve_playlist_dir.is_empty() {
+        &cfg.library_awc_dir
+    } else {
+        &cfg.serve_playlist_dir
+    });
+    let available: Vec<&Song> = lib
+        .songs
+        .iter()
+        .filter(|s| dir.join(format!("{}.awc", s.name)).is_file())
+        .collect();
+    if available.len() < lib.songs.len() {
+        log(&format!(
+            "[library] {}/{} songs have a loose AWC in {}",
+            available.len(),
+            lib.songs.len(),
+            dir.display()
+        ));
+    }
+    if available.is_empty() {
+        return;
+    }
+    let handles: Vec<u32> = available.iter().map(|s| s.handle).collect();
+    if let Some(dst) = crate::radio::append_meta_entries(station, &handles, "library") {
+        META_AT.store(dst, Ordering::Release);
+        log(&format!(
+            "[library] appended {} custom entries to station metadata; \
+             first={} ({} ms) last={} ({} ms)",
+            handles.len(),
+            available.first().map_or("?", |s| s.name.as_str()),
+            available.first().map_or(0, |s| s.duration_ms),
+            available.last().map_or("?", |s| s.name.as_str()),
+            available.last().map_or(0, |s| s.duration_ms),
+        ));
+    }
+}

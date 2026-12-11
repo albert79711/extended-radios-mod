@@ -12,6 +12,7 @@
 mod config_probe;
 mod config_scan;
 mod hook;
+mod library;
 mod mem;
 mod radio;
 mod title;
@@ -30,7 +31,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.13.0";
+const VERSION: &str = "0.14.0";
 
 /// Donor handles are loaded from `donors.txt` beside the test playlist.
 ///
@@ -67,6 +68,10 @@ pub enum Preset {
     /// Read-only: locate the decoded family-86/166 audio-config buffers in
     /// memory. No station, metadata or AWC changes.
     Config,
+    /// Install the clean custom-song library into the live audio-config
+    /// tables and append its wrapper handles to the target station. This is
+    /// the no-donor route: every song has its own bank/slot/wrapper record.
+    Library,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +171,16 @@ pub struct Config {
     /// `leaves.txt`: every bank leaf covered by a synthetic donor file. Used to
     /// mark `[playlist]` serve lines accurately when leaves overlap native songs.
     pub donor_leaves: Vec<String>,
+    /// Install the clean custom-song library (no donor carriers).
+    pub library_enable: bool,
+    /// `library.bin` produced by `tools/build_runtime_library.py`.
+    pub library_path: String,
+    /// Folder holding one `<leaf>.awc` per custom song.
+    pub library_awc_dir: String,
+    /// Station that receives the custom track entries (Flash FM).
+    pub library_station: u32,
+    /// Log the planned sizes/rows but do not write any memory.
+    pub library_dry_run: bool,
 }
 
 impl Default for Config {
@@ -215,6 +230,11 @@ impl Default for Config {
             trace_source_station: String::new(),
             donor_slots: Vec::new(),
             donor_leaves: Vec::new(),
+            library_enable: false,
+            library_path: String::new(),
+            library_awc_dir: String::new(),
+            library_station: 0x8929_0E4E,
+            library_dry_run: false,
         }
     }
 }
@@ -394,6 +414,24 @@ fn apply_preset(c: &mut Config) {
             c.trace_update = true;
             c.trace_lookups = false;
         }
+        // Clean custom songs: install the family-86 tail records and rows into
+        // the live category table, then append their wrapper handles to Flash
+        // FM's metadata. No donor carrier and no stock song replacement.
+        Preset::Library => {
+            c.library_enable = true;
+            c.library_station = 0x8929_0E4E;
+            c.serve_playlist = true;
+            c.serve_playlist_leaf.clear();
+            c.serve_playlist_match.clear();
+            c.serve_playlist_exclude.clear();
+            // Bank leaves are unique (`songN`); serve them from any request
+            // path so preloading works before the player tunes in.
+            c.serve_playlist_station = 0;
+            c.trace_awc = true;
+            c.trace_add_track = true;
+            c.trace_update = true;
+            c.dump_on_start = false;
+        }
     }
 }
 
@@ -481,6 +519,7 @@ fn load_config() -> Config {
                 "serve" => Preset::Serve,
                 "map" => Preset::Map,
                 "custom" => Preset::Custom,
+                "library" => Preset::Library,
                 "config" | "configscan" => Preset::Config,
                 _ => Preset::Off,
             };
@@ -593,7 +632,40 @@ fn load_config() -> Config {
                     }
                 }
             }
+            "library_enable" if on => c.library_enable = true,
+            "library_enable" if off => c.library_enable = false,
+            "library_path" => c.library_path = v.to_string(),
+            "library_awc_dir" => c.library_awc_dir = v.to_string(),
+            "library_dry_run" if on => c.library_dry_run = true,
+            "library_dry_run" if off => c.library_dry_run = false,
+            "library_station" => {
+                let t = v.trim_start_matches("0x").trim_start_matches("0X");
+                if let Ok(x) = u32::from_str_radix(t, 16) {
+                    c.library_station = x;
+                }
+            }
             _ => {}
+        }
+    }
+    if c.library_enable {
+        let parent = SELF_PATH.get().and_then(|p| p.parent());
+        if c.library_path.is_empty() {
+            c.library_path = parent
+                .map(|p| p.join("extended-radios").join("library.bin"))
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+        }
+        if c.library_awc_dir.is_empty() {
+            c.library_awc_dir = parent
+                .map(|p| p.join("extended-radios").join("songs"))
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+        }
+        // One loose `<leaf>.awc` per song, served by the existing device hook.
+        // Leave the station filter at 0: the custom leaves are unique, and
+        // preloading happens before the player is tuned.
+        if c.serve_playlist && c.serve_playlist_dir.is_empty() {
+            c.serve_playlist_dir = c.library_awc_dir.clone();
         }
     }
     if c.serve_playlist {
@@ -732,6 +804,13 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         if config.preset == Preset::Custom && config.experiment_entries.is_empty() {
             log("playlist: no donor handles loaded (check donors.txt); metadata append is disabled");
         }
+    }
+    if config.library_enable {
+        log(&format!(
+            "library: path=\"{}\" awc_dir=\"{}\" station=0x{:08x} dry_run={}",
+            config.library_path, config.library_awc_dir, config.library_station,
+            config.library_dry_run,
+        ));
     }
     if config.redirect_awc {
         log(&format!(

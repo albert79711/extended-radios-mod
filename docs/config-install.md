@@ -1,5 +1,10 @@
 # Installing custom audio-config buffers
 
+> Status: the read-level install below is **not reachable** because the config
+> loads before the DLL. The implemented route patches the live category tables
+> instead; see [`runtime-library.md`](runtime-library.md). This page keeps the
+> loader evidence that led there.
+
 The offline builder now produces a valid family-86/166 pair with `song1..song100`
 (see [`identity-chain.md`](identity-chain.md)). The remaining piece is installing
 those buffers at runtime without an RPF.

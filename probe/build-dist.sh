@@ -22,9 +22,11 @@ built="$here/target/$target/release/extended_radios_probe.dll"
 
 dist_only=0
 config_only=0
+library_mode=0
 case "${1:-}" in
     --dist) dist_only=1 ;;
     --config) dist_only=1; config_only=1; dist="$here/dist-config" ;;
+    --library) library_mode=1; dist="$here/dist-library" ;;
 esac
 if [[ "${DIST_ONLY:-0}" == "1" ]]; then
     dist_only=1
@@ -46,6 +48,51 @@ fi
 
 mkdir -p "$dist"
 cp "$built" "$dist/extended-radios-probe.dll"
+
+if [[ "$library_mode" == "1" ]]; then
+    cp "$here/config-library.ini" "$dist/extended-radios.ini"
+    mkdir -p "$dist/extended-radios/songs"
+    if [[ -f "$here/library/library.bin" ]]; then
+        cp "$here/library/library.bin" "$dist/extended-radios/library.bin"
+    else
+        echo "note: $here/library/library.bin is missing; the DLL will report that on startup"
+    fi
+    if compgen -G "$here/library/songs/*.awc" >/dev/null; then
+        cp "$here/library/songs/"*.awc "$dist/extended-radios/songs/"
+    fi
+    cat >"$dist/README.txt" <<'EOF'
+Clean custom-song library. Copy the contents of this folder into the game's
+`mods` folder:
+
+  extended-radios-probe.dll
+  extended-radios.ini
+  extended-radios/library.bin
+  extended-radios/songs/<leaf>.awc
+
+`library.bin` carries only the appended family-86 records, handle rows and
+wrapper handles (no stock data, no audio). Each `<leaf>.awc` is a loose file
+served by the title's device layer when the engineer requests that bank.
+
+The INI ships with `library_dry_run=on`. The run logs the exact stock sizes,
+row counts, template row and planned patch but writes nothing. Check that
+`[library] dry run: stock rows resolved` appears, then set `library_dry_run=off`
+and run again. On the real run look for:
+
+  [library] installed: data=... table=... rows=...
+  [library] metadata ... count 19 -> 119
+  [playlist] ... -> "...\songN.awc"
+
+The target is Flash FM; tune to it after loading a save. Stock Flash songs are
+not removed. `library.bin` is generated locally by
+`tools/build_runtime_library.py`; it is not tracked (it contains cloned config
+records). Audio files are synthetic test tones.
+EOF
+    echo
+    echo "library bundle refreshed: $dist"
+    ( cd "$dist" && sha256sum extended-radios-probe.dll extended-radios.ini \
+        extended-radios/library.bin 2>/dev/null )
+    exit 0
+fi
 
 if [[ "$config_only" == "1" ]]; then
     cp "$here/config-probe.ini" "$dist/extended-radios.ini"

@@ -53,8 +53,14 @@ Proven in the title:
   bank/slot/wrapper, provider/wave, 215.5 s duration and channel id. The station record now
   relocates every internal reference location when it moves, so its header handles (including the
   `+0x18` music map) and stock entries stay resolvable. gta6x resolves all 100 custom paths.
-- Read-only config probe 0.13.0 (`preset=config`) scans for the decoded family-86/166 buffers and
-  the pointers that reference them; this is the next experiment, not yet run.
+- Read-only config probe 0.13.0 (`preset=config`) located the live audio-config manager and
+  identified category 0 as the family-86 table: 98,212 rows, data size `0x6D0EF3`, and a 10-byte
+  `{key, ref, tag}` row format whose row 0 matches the offline resource.
+- 0.14.0 (`preset=library`) installs the clean custom tail into that category: allocates copies of
+  the stock data region and row table, appends the `library.bin` records/rows, rewrites the
+  wrapper/slot reference words to `0x00200000|row` handles, and appends the wrapper handles to
+  Flash FM's metadata before `AddTrack`. Family-166 providers are still represented by a stock
+  provider template (duration hook pending). Dry-run bundle: `probe/dist-library/`.
 - 0.11.2 log confirms an appended donor track became Flash's current track
   (`when_the_lights_go_out`, slot `0xe58bf67b`, 179.43 s).
 - Full-length synthetic test files (donor native duration, start beep) are generated at 128 kbps.

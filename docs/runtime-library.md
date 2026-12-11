@@ -171,8 +171,11 @@ example; stock Flash songs remain.
 
 * `category 0 does not match the library` — wrong build or config version;
   nothing is written.
-* `row table still resolving` / `template provider row ... still unresolved` —
-  the worker retries once per second; the message is throttled.
+* `row resolver still running` / `row table changed` / `row table settling` —
+  the worker retries once per second; the messages are throttled. Some stock
+  rows legitimately stay `0xffffffff` (dangling keys), so readiness is based on
+  row 0 + the provider template + two identical full-table reads, not on zero
+  unresolved rows.
 * `no stock provider row for template key` — the family-166 provider row is not
   in category 0; nothing is written.
 * `game allocator returned null` — allocation failed; nothing is written.

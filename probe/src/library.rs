@@ -61,6 +61,11 @@ static REGISTERED: AtomicUsize = AtomicUsize::new(0);
 /// Plan logged once; retries after that stay quiet except every fifth poll.
 static PLANNED: AtomicUsize = AtomicUsize::new(0);
 static RETRIES: AtomicUsize = AtomicUsize::new(0);
+/// Signature of the previous stock-table read and how many consecutive reads
+/// matched. The row resolver runs after the table is built; copying mid-pass
+/// would freeze stock rows as unresolved.
+static LAST_SIG: AtomicUsize = AtomicUsize::new(0);
+static STABLE: AtomicUsize = AtomicUsize::new(0);
 static LIBRARY: OnceLock<Option<Library>> = OnceLock::new();
 
 struct Song {
@@ -245,6 +250,17 @@ fn template_row(table: &[u8], key: u32) -> Option<[u8; 10]> {
     fallback
 }
 
+/// FNV-1a over the raw row table. Two equal consecutive reads mean the
+/// resolver is no longer writing while we look.
+fn table_signature(bytes: &[u8]) -> usize {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &byte in bytes {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash as usize
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome {
     Done,
@@ -331,21 +347,17 @@ fn install(lib: &Library, dry: bool) -> Outcome {
         return Outcome::Retry;
     }
     // The loader builds the rows first and resolves their targets in a later
-    // pass (`0xffffffff` -> data ref). Copying mid-resolution would freeze
-    // stock rows as unresolved, so wait for the first rows to be done.
-    let unresolved = stock_table
-        .chunks_exact(10)
-        .take(8)
-        .filter(|row| u32::from_le_bytes([row[4], row[5], row[6], row[7]]) == u32::MAX)
-        .count();
-    if unresolved > 0 {
-        if RETRIES.fetch_add(1, Ordering::AcqRel) % 5 == 0 {
-            log(&format!(
-                "[library] row table still resolving ({unresolved}/8 of the first rows); will retry"
-            ));
-        }
-        return Outcome::Retry;
-    }
+    // pass (`0xffffffff` -> data ref). Some keys never resolve and legitimately
+    // stay `0xffffffff`, so "all rows resolved" is never true. Wait for the
+    // provider template (a cross-category target) and require two consecutive
+    // identical reads of the whole table; a copy taken mid-pass would freeze
+    // stock rows as unresolved.
+    let row0 = u32::from_le_bytes([
+        stock_table[4],
+        stock_table[5],
+        stock_table[6],
+        stock_table[7],
+    ]);
     let Some(template) = template_row(&stock_table, lib.template_key) else {
         log(&format!(
             "[library] no stock provider row for template key 0x{:08x}",
@@ -353,19 +365,41 @@ fn install(lib: &Library, dry: bool) -> Outcome {
         ));
         return Outcome::Fatal;
     };
-    if u32::from_le_bytes([template[4], template[5], template[6], template[7]]) == u32::MAX {
+    let template_ref = u32::from_le_bytes([template[4], template[5], template[6], template[7]]);
+    let sig = table_signature(&stock_table);
+    if row0 == u32::MAX || template_ref == u32::MAX {
+        LAST_SIG.store(sig, Ordering::Release);
+        STABLE.store(0, Ordering::Release);
         if RETRIES.fetch_add(1, Ordering::AcqRel) % 5 == 0 {
             log(&format!(
-                "[library] template provider row 0x{:08x} is still unresolved; will retry",
-                lib.template_key
+                "[library] row resolver still running (row0=0x{row0:08x} \
+                 template=0x{template_ref:08x}); will retry"
+            ));
+        }
+        return Outcome::Retry;
+    }
+    if LAST_SIG.swap(sig, Ordering::AcqRel) != sig {
+        STABLE.store(0, Ordering::Release);
+        if RETRIES.fetch_add(1, Ordering::AcqRel) % 5 == 0 {
+            log(&format!(
+                "[library] row table changed (row0=0x{row0:08x} \
+                 template=0x{template_ref:08x}); will retry"
+            ));
+        }
+        return Outcome::Retry;
+    }
+    if STABLE.fetch_add(1, Ordering::AcqRel) < 1 {
+        if RETRIES.fetch_add(1, Ordering::AcqRel) % 5 == 0 {
+            log(&format!(
+                "[library] row table settling (row0=0x{row0:08x} \
+                 template=0x{template_ref:08x}); will retry"
             ));
         }
         return Outcome::Retry;
     }
     if dry {
         log(&format!(
-            "[library] dry run: stock rows resolved; template row b=0x{:08x} tag={}",
-            u32::from_le_bytes([template[4], template[5], template[6], template[7]]),
+            "[library] dry run: stock rows settled; template row b=0x{template_ref:08x} tag={}",
             u16::from_le_bytes([template[8], template[9]]),
         ));
         return Outcome::Done;

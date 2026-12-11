@@ -26,10 +26,9 @@ station.
 The set deliberately includes large multi-slot programs. When the selector
 chooses one, it plays one of its slots; each slot's leaf has its own synthetic
 file, so no native donor audio leaks through. The **test bundle** uses
-35-second audible excerpts at 220 kbps with the **native container duration**
-and a silence tail (three blocks each); the generator's default remains
-native-duration with an adaptive 28-80 kbps rate. The `.awc` files are generated
-and not tracked.
+full-duration tones at an adaptive 28-80 kbps (2-4 blocks each). Trimming the
+audible part is not usable with donor carriers yet (see below). The `.awc` files
+are generated and not tracked.
 
 Some appended programs also contain slots whose bank record is in a different
 config resource, so `donors.txt` alone cannot enumerate them. `extra_leaves.txt`
@@ -45,15 +44,22 @@ keeps a native-duration file in the **2-4 block** range. The 0.12.2 run on that
 bundle had no mutes; its remaining artifact was a mid-stream switch when the
 donor program's airtime (31-81 s) expired before the song file.
 
-A **35 s container** was tried next, but it stalled the native -> donor handoff:
-the DJ played, the next donor AWC was preloaded, then the station's current
-track went to `0` and stayed silent. The file duration was much shorter than the
-native provider, so the streamer cleared the track. The test bundle therefore
-keeps the **native container duration** and makes only the first **35 s
-audible**, with silence for the rest. All 217 files are 220 kbps and exactly
-three blocks. The station's own airtime now cuts silence, not a mid-song
-stream. The `[update] previous ... airtime=` log line records the real cut
-length for each leaf so the test excerpt lengths can be tuned.
+Trimming the test AWC was tried twice and both failed:
+- A **35 s container** stalled at the native -> donor handoff. The DJ played,
+  the next donor AWC was preloaded, then the station's current track went to
+  `0` and stayed silent.
+- Keeping the **native container** but making only the first **35 s audible**
+  also failed. The station resumed `dior` at **166.8 s of 194.8 s** (the
+  program's current offset), so playback started inside the silence tail. At
+  the end of the segment it reported `active program is 0` and never started
+  another program.
+
+The game can start a donor at any offset in its provider duration, and the
+donor append has no next program when the native program list ends. The test
+bundle therefore uses **full-duration tones** so any offset is audible. The
+`[update] previous ... airtime=` log line records the real cut length per
+leaf. A per-song duration record and a proper program chain are needed before
+test audio can be trimmed.
 
 The selector rule comes from disassembly (`docs/disasm-trackmap.md`): the
 next-track builder skips every wrapper whose `byte[wrapper+1] & 3 == 1`. Type
@@ -152,11 +158,10 @@ A data block is 254 subblocks of 2 KiB (524,288 bytes of encoded packets). Stock
 streamer handles the 2-4 block range we have seen in the title (two-block `rhyno` and four-block
 `cooties` played fully) but cuts out on one-block files. For native-duration files the generator
 targets ~2.5 blocks: `bitrate = (2.5 * 0x80000 / seconds - 200) * 8`, clamped to 28-80 kbps.
-For the test bundle, `--audible-seconds 35 --bitrate 220000` keeps each leaf's native container
-duration but makes only the first 35 s audible (silence tail), at three blocks and about
-1.0-1.3 MB each. The `--seconds` option overrides every duration, `--max-seconds` caps longer
-native durations, `--audible-seconds` shortens only the audible part, and `--bitrate` forces a
-fixed rate for experiments.
+The default run (`python3 tools/build_test_playlist.py --force`) generates full-duration tones
+with this policy. The `--seconds` option overrides every duration, `--max-seconds` caps longer
+native durations, `--audible-seconds` shortens only the audible part (kept for experiments, but
+not used by the dist bundle), and `--bitrate` forces a fixed rate.
 
 ## Regenerate
 

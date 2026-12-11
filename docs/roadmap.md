@@ -108,20 +108,26 @@ Proven in the title:
 - **Donor programs cut songs early (airtime):** the 0.12.2 log shows full native durations
   (154-310 s) but the station changes track at **35.1 s, 43.2 s, 63.6 s and 81.2 s**. That is the
   donor program's own airtime (its schedule), not the song length; the cut lands mid-stream and
-  is the reported "pitch up + crackle". A **35 s container** was tried first, but the 0.12.3 run
-  stalled at the native -> donor handoff: the DJ/ident played, the next donor AWC was preloaded,
-  and then the station's current track went to `0` and stayed there (silence). The file is much
-  shorter than the native provider, so the streamer appears to reject/clear that track instead
-  of starting it. The fix is to keep the **native container duration** and make only the first
-  **35 s audible**, filling the rest with silence. The AWC is 220 kbps and exactly three blocks;
-  the station's own airtime now cuts silence, not a mid-song stream, and the loader still sees a
-  full-length track. The `[update] previous ... airtime=` line measures the real cut per leaf;
-  the proper fix is a per-song duration record (final identity work).
+  is the reported "pitch up + crackle". **Trimming the test AWC is not viable with donor
+  carriers:**
+  - A **35 s container** stalled at the native -> donor handoff: the DJ/ident played, the next
+    donor AWC was preloaded, then the station's current track went to `0` and stayed silent.
+  - Keeping the native container but making only the first **35 s audible** (silence tail) also
+    failed. In the 0.12.3 run the station resumed `dior` at **166.8 s of 194.8 s** (the program's
+    current offset), so the station started playback inside the silence tail: the user heard
+    silence from the start. At the end of that segment the station reported `active program is 0`
+    with two programs queued and never started another one.
+  The offset start and the exhausted program chain are donor-bridge limits: the game may start a
+  donor at any point in its provider duration, and the append does not add a next program for
+  when the native program list ends. The test bundle is therefore back to **full-duration tones**
+  (any offset is audible). The `[update] previous ... airtime=` line still measures the real cut
+  per leaf. A per-song duration record plus a proper program chain (final identity work) is
+  required before test audio can be trimmed.
 - The small four-program set is rare in practice, so the test set is now every appendable
   type-`0x00`/`0x04` program in group `0xB2` that does not contain a Flash-owned leaf:
-  **20 programs / 208 unique leaves / 449 slot rows**. Every leaf gets a **35 s audible**
-  synthetic AWC at 220 kbps (three blocks, native container duration, silence tail); the runtime
-  appends each distinct program handle once. This raises the donor
+  **20 programs / 208 unique leaves / 449 slot rows**. Every leaf gets a **full-duration**
+  synthetic AWC at an adaptive 28-80 kbps (2-4 blocks); the runtime appends each distinct
+  program handle once. This raises the donor
   candidate count from 4 to 20 without removing any native song. The six mostly-Flash programs
   are excluded because they would replay native Flash audio rather than a synth.
 - Duplicate entries do not raise selection share: a 595-entry run (9 donors x 64 copies) still

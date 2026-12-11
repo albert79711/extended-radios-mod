@@ -268,9 +268,25 @@ def build_family86(
         (slot_key, slot_off),
         (wrapper_key, wrapper_off),
     ]
+
+    # The station record moved, so every reference-word location inside it has
+    # moved too. Keep the loader's location table consistent with the *new*
+    # copy: header handles and stock track entries shift by the same amount,
+    # and the inline table shifts by the inserted 12-byte entry. The new entry
+    # word is added explicitly. Missing these makes the engine treat the moved
+    # station entries and +0x18 music map as plain integers.
+    station_end = station_at + len(station_src)
+    relocated = []
+    for location in res.locations:
+        if station_at <= location < station_end:
+            relative = location - station_at
+            if relative >= station_used:
+                relative += 12
+            relocated.append(8 + station_off + relative)
     locations = sorted(
         set(
             res.locations
+            + relocated
             + [
                 8 + slot_off + 12,
                 8 + slot_off + 16,

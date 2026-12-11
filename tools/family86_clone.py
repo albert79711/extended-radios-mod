@@ -265,7 +265,18 @@ def build_clone(resource: Resource, station_key: int, donor_bank: str, name: str
     if len({o for _, o in pairs}) != len(pairs):
         raise ValueError("duplicate record offsets after clone")
 
-    new_locations = sorted(set(resource.locations + [
+    # The station record moved: relocate every reference word inside it, not
+    # just the new track entry. Header handles and stock entries keep their
+    # relative offsets; the inline table shifts by the inserted 12 bytes.
+    station_end = station_off + len(station_src)
+    relocated = []
+    for location in resource.locations:
+        if station_off <= location < station_end:
+            relative = location - station_off
+            if relative >= station_used:
+                relative += 12
+            relocated.append(8 + station_off_new + relative)
+    new_locations = sorted(set(resource.locations + relocated + [
         8 + slot_off_new + 12,
         8 + slot_off_new + 16,
         8 + wrapper_off_new + 76,

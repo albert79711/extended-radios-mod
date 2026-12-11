@@ -250,6 +250,20 @@ fn template_row(table: &[u8], key: u32) -> Option<[u8; 10]> {
     fallback
 }
 
+/// First resolved provider row. Used only when the measured template key is
+/// not linked by this build; the provider layout still resolves, so playback
+/// works with that provider's duration.
+fn fallback_provider(table: &[u8]) -> Option<[u8; 10]> {
+    for row in table.chunks_exact(10) {
+        let tag = u16::from_le_bytes([row[8], row[9]]);
+        let data_ref = u32::from_le_bytes([row[4], row[5], row[6], row[7]]);
+        if tag == 1 && data_ref != u32::MAX {
+            return Some(row.try_into().unwrap());
+        }
+    }
+    None
+}
+
 /// FNV-1a over the raw row table. Two equal consecutive reads mean the
 /// resolver is no longer writing while we look.
 fn table_signature(bytes: &[u8]) -> usize {
@@ -348,55 +362,52 @@ fn install(lib: &Library, dry: bool) -> Outcome {
     }
     // The loader builds the rows first and resolves their targets in a later
     // pass (`0xffffffff` -> data ref). Some keys never resolve and legitimately
-    // stay `0xffffffff`, so "all rows resolved" is never true. Wait for the
-    // provider template (a cross-category target) and require two consecutive
-    // identical reads of the whole table; a copy taken mid-pass would freeze
-    // stock rows as unresolved.
-    let row0 = u32::from_le_bytes([
-        stock_table[4],
-        stock_table[5],
-        stock_table[6],
-        stock_table[7],
-    ]);
-    let Some(template) = template_row(&stock_table, lib.template_key) else {
-        log(&format!(
-            "[library] no stock provider row for template key 0x{:08x}",
-            lib.template_key
-        ));
-        return Outcome::Fatal;
+    // stay `0xffffffff`, so "all rows resolved" is never true. The station init
+    // already forced the stock rows it uses to resolve, so only require that
+    // the table stops changing across three reads, and that a provider row
+    // (the cross-category target) is usable.
+    let named_template = template_row(&stock_table, lib.template_key);
+    let named_ref = named_template
+        .map(|row| u32::from_le_bytes([row[4], row[5], row[6], row[7]]))
+        .unwrap_or(u32::MAX);
+    let sig = table_signature(&stock_table);
+    let changed = LAST_SIG.swap(sig, Ordering::AcqRel) != sig;
+    let settled = if changed {
+        STABLE.store(0, Ordering::Release);
+        false
+    } else {
+        STABLE.fetch_add(1, Ordering::AcqRel) + 1 >= 2
+    };
+    if !settled {
+        if RETRIES.fetch_add(1, Ordering::AcqRel) % 5 == 0 {
+            log(&format!(
+                "[library] row table settling (template=0x{named_ref:08x} settled={settled}); will retry"
+            ));
+        }
+        return Outcome::Retry;
+    }
+    // Prefer the measured layout donor, but any resolved provider row is a
+    // valid template if that specific key is not linked in this build.
+    let template = match named_template {
+        Some(row) if named_ref != u32::MAX => row,
+        _ => match fallback_provider(&stock_table) {
+            Some(row) => {
+                let key = u32::from_le_bytes([row[0], row[1], row[2], row[3]]);
+                log(&format!(
+                    "[library] template key 0x{:08x} is not linked; using provider row 0x{key:08x}",
+                    lib.template_key
+                ));
+                row
+            }
+            None => {
+                if RETRIES.fetch_add(1, Ordering::AcqRel) % 5 == 0 {
+                    log("[library] no resolved provider row yet; will retry");
+                }
+                return Outcome::Retry;
+            }
+        },
     };
     let template_ref = u32::from_le_bytes([template[4], template[5], template[6], template[7]]);
-    let sig = table_signature(&stock_table);
-    if row0 == u32::MAX || template_ref == u32::MAX {
-        LAST_SIG.store(sig, Ordering::Release);
-        STABLE.store(0, Ordering::Release);
-        if RETRIES.fetch_add(1, Ordering::AcqRel) % 5 == 0 {
-            log(&format!(
-                "[library] row resolver still running (row0=0x{row0:08x} \
-                 template=0x{template_ref:08x}); will retry"
-            ));
-        }
-        return Outcome::Retry;
-    }
-    if LAST_SIG.swap(sig, Ordering::AcqRel) != sig {
-        STABLE.store(0, Ordering::Release);
-        if RETRIES.fetch_add(1, Ordering::AcqRel) % 5 == 0 {
-            log(&format!(
-                "[library] row table changed (row0=0x{row0:08x} \
-                 template=0x{template_ref:08x}); will retry"
-            ));
-        }
-        return Outcome::Retry;
-    }
-    if STABLE.fetch_add(1, Ordering::AcqRel) < 1 {
-        if RETRIES.fetch_add(1, Ordering::AcqRel) % 5 == 0 {
-            log(&format!(
-                "[library] row table settling (row0=0x{row0:08x} \
-                 template=0x{template_ref:08x}); will retry"
-            ));
-        }
-        return Outcome::Retry;
-    }
     if dry {
         log(&format!(
             "[library] dry run: stock rows settled; template row b=0x{template_ref:08x} tag={}",
@@ -567,6 +578,19 @@ fn progress() -> bool {
         ));
         return false;
     }
+
+    // Station init runs once, early (before the row resolver finishes), and it
+    // is what makes the stock rows meaningful: every stock track it registers
+    // resolved through this table. Wait for that init, then copy. Registration
+    // before init would be discarded when init builds the track map.
+    let Some(station) = find_station(base, lib.station) else {
+        return true;
+    };
+    let trackmap = mem::u32(station + STATION_TRACKMAP_COUNT).unwrap_or(0);
+    if trackmap == 0 {
+        return true;
+    }
+
     if INSTALL_STATE.load(Ordering::Acquire) == 0 {
         match install(lib, cfg.library_dry_run) {
             Outcome::Done if cfg.library_dry_run => {
@@ -581,17 +605,8 @@ fn progress() -> bool {
             }
         }
     }
-    if REGISTERED.load(Ordering::Acquire) != 0 {
+    if INSTALL_STATE.load(Ordering::Acquire) != 2 || REGISTERED.load(Ordering::Acquire) != 0 {
         return false;
-    }
-    let Some(station) = find_station(base, lib.station) else {
-        return true;
-    };
-    // Wait for the station's init to finish: it builds the track map that
-    // `AddTrack` appends to, and registration before that would be discarded.
-    let trackmap = mem::u32(station + STATION_TRACKMAP_COUNT).unwrap_or(0);
-    if trackmap == 0 {
-        return true;
     }
     if PLANNED.swap(2, Ordering::AcqRel) == 1 {
         log(&format!(

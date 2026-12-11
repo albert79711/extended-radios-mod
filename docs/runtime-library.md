@@ -48,11 +48,17 @@ The 10-byte row is `{key, ref, tag}`:
 Registration is **not** attached to the station-init hook. The live log showed
 station init finishing at ~19 s while the row table was still resolving, and
 each station initializes only once. The installer therefore runs from a worker
-poll: it waits for the rows/provider to resolve, patches category 0, waits for
-the station's track map, then resolves each wrapper handle and calls the
-title's `AddTrack` directly. `AddTrack` deduplicates by wrapper pointer
-(`0x1414D8AB0` compares each vector entry with the record pointer), so a retry
-cannot add the same wrapper twice.
+poll:
+
+1. wait for the station's track map (`station+0x3C0 != 0`), i.e. for init to
+   finish (init works even with some dangling rows still at `0xffffffff`);
+2. read the table until three consecutive reads are identical, so a resolver
+   pass cannot write to the old table after the copy is taken;
+3. patch category 0;
+4. resolve each wrapper handle and call the title's `AddTrack` directly.
+
+`AddTrack` deduplicates by wrapper pointer (`0x1414D8AB0` compares each vector
+entry with the record pointer), so a retry cannot add the same wrapper twice.
 
 ## Why a copied category
 
@@ -173,9 +179,9 @@ example; stock Flash songs remain.
   nothing is written.
 * `row resolver still running` / `row table changed` / `row table settling` —
   the worker retries once per second; the messages are throttled. Some stock
-  rows legitimately stay `0xffffffff` (dangling keys), so readiness is based on
-  row 0 + the provider template + two identical full-table reads, not on zero
-  unresolved rows.
+  rows legitimately stay `0xffffffff` (dangling keys), so readiness is the
+  station-init track map plus a stable full-table read, not zero unresolved
+  rows.
 * `no stock provider row for template key` — the family-166 provider row is not
   in category 0; nothing is written.
 * `game allocator returned null` — allocation failed; nothing is written.

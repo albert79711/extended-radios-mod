@@ -11,6 +11,11 @@ buffer: `0x140314330` decodes into a caller-supplied destination in chunks, and
 the only internal allocations are a 4 KiB stream buffer and small entry objects.
 A memory scan may therefore find nothing even though the resource is loaded.
 
+The 0.13.0 run confirmed this. Read/size hooks installed at 10:26:39 caught no
+11,030,779- or 15,574,463-byte member, while `station_init=141` completed later
+at 10:28:39. The family resources were loaded **before the DLL's hooks**. That
+makes the runtime config tables, not the RPF read, the reachable install target.
+
 The verified dispatch is:
 
 ```

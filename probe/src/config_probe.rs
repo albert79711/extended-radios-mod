@@ -154,6 +154,23 @@ unsafe fn dump_tables() {
                 ));
             }
         }
+        if i < 3 {
+            let mut words = Vec::new();
+            for off in (0..0xF8).step_by(8) {
+                words.push(format!("{:016x}", mem::u64(cat + off).unwrap_or(0)));
+            }
+            log(&format!("[ctable] cat={i} struct={}", words.join(" ")));
+        }
+        if alt_count > 0 && alt_table >= 0x1_0000 {
+            for j in 0..(alt_count as usize).min(4) {
+                let at = alt_table + j * 8;
+                let key = mem::u32(at).unwrap_or(0);
+                let offset = mem::u32(at + 4).unwrap_or(0);
+                log(&format!(
+                    "[ctable] cat={i} alt_row={j} key=0x{key:08x} offset=0x{offset:08x}"
+                ));
+            }
+        }
     }
 }
 

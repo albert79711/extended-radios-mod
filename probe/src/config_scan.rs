@@ -70,7 +70,112 @@ pub fn start() {
             ));
             unsafe { scan_once(i + 1) };
         }
+        if CONFIG.get().is_some_and(|c| c.trace_config_tables) {
+            log("[config] searching for family-86/166 data-region bases by content");
+            unsafe { find_data_bases() };
+        }
     });
+}
+
+/// The decoded data region starts with the config stamp and a fixed first
+/// record. These 16-byte prefixes identify the data-region base even when the
+/// 8-byte family header is not retained.
+const DATA86_PREFIX: [u8; 16] = [
+    0xea, 0x88, 0x5a, 0x04, 0x04, 0xaa, 0xaa, 0xaa, 0xaa, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00,
+    0x00,
+];
+const DATA166_PREFIX: [u8; 16] = [
+    0xea, 0x88, 0x5a, 0x04, 0x31, 0xaa, 0xaa, 0xaa, 0xaa, 0x00, 0x00, 0x31, 0xaa, 0xaa, 0xaa,
+    0xaa,
+];
+
+unsafe fn find_data_bases() {
+    let process = GetCurrentProcess();
+    let mut addr = 0x10000usize;
+    let mut info: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
+    let mut chunk = vec![0u8; CHUNK];
+    let started = Instant::now();
+    let mut hits86 = 0usize;
+    let mut hits166 = 0usize;
+    let mut scanned = 0u64;
+
+    while addr < 0x7FFF_FFFF_0000 && scanned < MAX_SCAN_BYTES {
+        if VirtualQuery(
+            addr as *const c_void,
+            &mut info,
+            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+        ) == 0
+        {
+            break;
+        }
+        let base = info.BaseAddress as usize;
+        let size = info.RegionSize;
+        let next = base.saturating_add(size);
+        if next <= addr {
+            break;
+        }
+        addr = next;
+        if info.State != MEM_COMMIT
+            || info.Protect & (PAGE_NOACCESS | PAGE_GUARD) != 0
+            || size < 7 * 1024 * 1024
+        {
+            continue;
+        }
+        scanned += size as u64;
+        let mut off = 0usize;
+        while off < size {
+            let want = CHUNK.min(size - off);
+            let mut read = 0usize;
+            if ReadProcessMemory(
+                process,
+                (base + off) as *const c_void,
+                chunk.as_mut_ptr().cast(),
+                want,
+                &mut read,
+            ) == 0
+                || read < 16
+            {
+                break;
+            }
+            let got = read.min(chunk.len());
+            let mut i = 0usize;
+            while i + 16 <= got {
+                let va = base + off + i;
+                let prefix = &chunk[i..i + 16];
+                if prefix == DATA86_PREFIX {
+                    hits86 += 1;
+                    let res = va.saturating_sub(8);
+                    log(&format!(
+                        "[config] data-86 base=0x{va:X} region=0x{base:X}+0x{size:X} \
+                         res_family={:?} res_size={:?} writable={}",
+                        mem::u32(res),
+                        mem::u32(res + 4),
+                        mem::writable(va)
+                    ));
+                } else if prefix == DATA166_PREFIX {
+                    hits166 += 1;
+                    let res = va.saturating_sub(8);
+                    log(&format!(
+                        "[config] data-166 base=0x{va:X} region=0x{base:X}+0x{size:X} \
+                         res_family={:?} res_size={:?} writable={}",
+                        mem::u32(res),
+                        mem::u32(res + 4),
+                        mem::writable(va)
+                    ));
+                }
+                i += 4;
+            }
+            if want <= 16 {
+                break;
+            }
+            off += want - 16;
+        }
+    }
+    log(&format!(
+        "[config] data-region scan done: family86={hits86} family166={hits166} \
+         bytes={scanned} elapsed={}ms",
+        started.elapsed().as_millis()
+    ));
 }
 
 unsafe fn scan_once(number: usize) {

@@ -927,7 +927,7 @@ fn install(lib: &Library, dry: bool) -> Outcome {
     Outcome::Done
 }
 
-fn find_station(base: usize, wanted: u32) -> Option<usize> {
+pub(crate) fn find_station(base: usize, wanted: u32) -> Option<usize> {
     let mgr = mem::u64(base + RVA_STATION_MGR)? as usize;
     if mgr < 0x1_0000 {
         return None;

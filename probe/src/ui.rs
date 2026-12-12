@@ -19,16 +19,20 @@
 //! copy the vtable/encoding from a real stock text object and point +8 at our
 //! own buffer. No dictionary is written or extended.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use crate::hook::{hook_entry_call, Patch};
 use crate::{library, log, mem};
 
 const RVA_SONG_TEXT: usize = 0x04C0_BBD0;
 const RVA_ARTIST_TEXT: usize = 0x04C0_BD00;
-const RVA_ACTIVE_SLOT: usize = 0x04C0_88C0;
+/// `entity[2] -> station hash` (the same helper the getter uses).
+const RVA_STATION_OF: usize = 0x04C0_8790;
 const RVA_DICT_LOOKUP: usize = 0x004F_FE10;
+const LIBRARY_STATION: u32 = 0x8929_0E4E;
+const PROGRAM_CURRENT_TRACK: usize = 0x2F8;
 
 /// `0x4C0BBD0` / `0x4C0BD00`: push rsi; sub rsp,0x50; mov rax,[rcx]; ...
 const PROLOGUE_GETTER: &[u8] = &[
@@ -44,13 +48,14 @@ const OBJECT: usize = 0x10;
 const BUFFER: usize = 0x200;
 
 type GetterFn = unsafe extern "C" fn(*const u64) -> u32;
-type ActiveSlotFn = unsafe extern "C" fn(*const u64) -> u32;
+type StationOfFn = unsafe extern "C" fn(*mut u32, *const u64);
 type DictLookupFn = unsafe extern "C" fn(u32, u32) -> usize;
 
 static SONG_ORIG: AtomicUsize = AtomicUsize::new(0);
 static ARTIST_ORIG: AtomicUsize = AtomicUsize::new(0);
-static ACTIVE_SLOT: AtomicUsize = AtomicUsize::new(0);
+static STATION_OF: AtomicUsize = AtomicUsize::new(0);
 static DICT_ORIG: AtomicUsize = AtomicUsize::new(0);
+static STATION_CACHE: OnceLock<Mutex<HashMap<u32, usize>>> = OnceLock::new();
 
 /// 0 = no pool, 1 = pool allocated, 2 = fake objects initialized.
 static POOL_STATE: AtomicU8 = AtomicU8::new(0);
@@ -188,7 +193,7 @@ pub(crate) fn patches(base: usize) -> (Vec<Patch>, Vec<String>) {
         Err(error) => notes.push(error),
     }
 
-    ACTIVE_SLOT.store(base + RVA_ACTIVE_SLOT, Ordering::Release);
+    STATION_OF.store(base + RVA_STATION_OF, Ordering::Release);
 
     if patches.len() == 3 {
         log("[ui] song/artist text hooks installed (getters + dictionary)");
@@ -216,15 +221,16 @@ fn answer(artist: bool, entity: *const u64) -> u32 {
     let call: GetterFn = unsafe { std::mem::transmute(original) };
     let stock = unsafe { call(entity) };
 
-    let slot = if entity.is_null() {
+    let station = if entity.is_null() {
         0
     } else {
-        active_slot(entity)
+        station_of(entity)
     };
+    let slot = active_slot(station);
     let custom = custom_label(slot, artist);
     if LOGGED_GETTERS.fetch_add(1, Ordering::Relaxed) < 64 {
         log(&format!(
-            "[ui] getter {} entity=0x{:x} slot=0x{slot:08x} custom={}",
+            "[ui] getter {} entity=0x{:x} station=0x{station:08x} slot=0x{slot:08x} custom={}",
             if artist { "artist" } else { "song" },
             entity as usize,
             custom
@@ -235,13 +241,54 @@ fn answer(artist: bool, entity: *const u64) -> u32 {
     custom.unwrap_or(stock)
 }
 
-fn active_slot(entity: *const u64) -> u32 {
-    let address = ACTIVE_SLOT.load(Ordering::Acquire);
+fn station_of(entity: *const u64) -> u32 {
+    let address = STATION_OF.load(Ordering::Acquire);
     if address == 0 {
         return 0;
     }
-    let call: ActiveSlotFn = unsafe { std::mem::transmute(address) };
-    unsafe { call(entity) }
+    let call: StationOfFn = unsafe { std::mem::transmute(address) };
+    let mut station = 0u32;
+    unsafe { call(&mut station, entity) };
+    station
+}
+
+/// The station timeline is shared, so the active program's current slot is the
+/// right answer for every entity tuned to this station. Only the library
+/// station can hold our custom songs.
+fn active_slot(station: u32) -> u32 {
+    if station != LIBRARY_STATION {
+        return 0;
+    }
+    let Some(station) = station_object(station) else {
+        return 0;
+    };
+    let program = crate::radio::get_active_program(station);
+    if program < 0x1_0000 {
+        return 0;
+    }
+    let track = mem::u64(program + PROGRAM_CURRENT_TRACK).unwrap_or(0) as usize;
+    if track < 0x1_0000 {
+        return 0;
+    }
+    mem::u32(track + 8).unwrap_or(0)
+}
+
+fn station_object(hash: u32) -> Option<usize> {
+    let cache = STATION_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(station) = cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&hash)
+        .copied()
+    {
+        return Some(station);
+    }
+    let station = library::find_station(crate::base(), hash)?;
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(hash, station);
+    Some(station)
 }
 
 fn custom_label(slot: u32, artist: bool) -> Option<u32> {

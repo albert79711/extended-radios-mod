@@ -15,7 +15,9 @@ use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use crate::hook::{hook_entry, redirect_call, tail_call_chain, write_live, Patch, Regs};
+use crate::hook::{
+    hook_entry, hook_entry_call, redirect_call, tail_call_chain, write_live, Patch, Regs,
+};
 use crate::mem;
 use crate::{log, CONFIG};
 
@@ -242,6 +244,7 @@ static SEEN_AWC_RECORDS: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
 static SEEN_AWC_STREAMS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static HOOK_ADAT_PARSE: AtomicU64 = AtomicU64::new(0);
 static HOOK_MARKER_PARSE: AtomicU64 = AtomicU64::new(0);
+static MARKER_PARSE_ORIG: AtomicUsize = AtomicUsize::new(0);
 static SEEN_ADAT_PARSE: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
 /// `(hash, caller)` pairs already logged by the hash→key lookup.
 static SEEN_LOOKUP_HASHES: Mutex<Option<HashSet<(u32, u64)>>> = Mutex::new(None);
@@ -1867,17 +1870,15 @@ fn awc_stream_ids(buffer: usize) -> Vec<u32> {
 
 /// `0x18718E0` is the `0xBD` marker parser. It is skipped entirely when
 /// `track+0x3A0` is nonzero; BEAT/TRACKID have their own `+0x3A2`/`+0x3A1`
-/// gates. Log the first calls so a custom AWC can be checked against the same
-/// path stock songs use.
-unsafe extern "C" fn before_marker_parse(regs: *mut Regs) {
+/// gates. Call the original, then log the mood/beat timeline counts it built.
+unsafe extern "C" fn marker_parse_detour(program: usize) {
     let n = HOOK_MARKER_PARSE.fetch_add(1, Ordering::Relaxed);
-    if n >= 16 {
-        return;
+    let original = MARKER_PARSE_ORIG.load(Ordering::Acquire);
+    if original != 0 {
+        let call: unsafe extern "C" fn(usize) = unsafe { std::mem::transmute(original) };
+        unsafe { call(program) };
     }
-    let r = unsafe { &*regs };
-    let program = r.rcx as usize;
-    if program < 0x1_0000 {
-        log("[markers] parse called with a null track");
+    if n >= 16 || program < 0x1_0000 {
         return;
     }
     let gate0 = u32_at(program + 0x3A0).unwrap_or(0);
@@ -1895,8 +1896,18 @@ unsafe extern "C" fn before_marker_parse(regs: *mut Regs) {
     } else {
         0
     };
+    let mood = (
+        u32_at(program + 0xA8).unwrap_or(0),
+        u32_at(program + 0xAC).unwrap_or(0),
+        u32_at(program + 0xB0).unwrap_or(0),
+    );
+    let beat = (
+        u32_at(program + 0xC8).unwrap_or(0),
+        u32_at(program + 0xCC).unwrap_or(0),
+        u32_at(program + 0xD0).unwrap_or(0),
+    );
     log(&format!(
-        "[markers] parse program=0x{program:x} slot=0x{slot:08x} gate3a0={gate0} gate3a1={gate1} gate3a2={gate2} carrier=0x{carrier:x} marker=0x{marker:x}"
+        "[markers] parsed program=0x{program:x} slot=0x{slot:08x} gate3a0={gate0} gate3a1={gate1} gate3a2={gate2} carrier=0x{carrier:x} marker=0x{marker:x} mood={mood:?} beat={beat:?}"
     ));
 }
 
@@ -3116,13 +3127,16 @@ pub fn install(base: usize) -> Result<String, String> {
         let (mut ui_patches, mut ui_notes) = crate::ui::patches(base);
         patches.append(&mut ui_patches);
         notes.append(&mut ui_notes);
-        match hook_entry(
+        match hook_entry_call(
             base + RVA_MARKER_PARSE,
             ENTRY_MARKER_PARSE,
-            before_marker_parse,
+            marker_parse_detour as *const () as usize,
             "marker parser",
         ) {
-            Ok(patch) => patches.push(patch),
+            Ok((patch, original)) => {
+                MARKER_PARSE_ORIG.store(original, Ordering::Release);
+                patches.push(patch);
+            }
             Err(error) => notes.push(error),
         }
     }

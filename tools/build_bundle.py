@@ -87,7 +87,8 @@ AUDIO_SUFFIXES = {".mp3", ".flac", ".wav", ".ogg", ".opus", ".m4a", ".aac"}
 DEFAULT_STATION = "0x89290e4e"
 DEFAULT_STATION_FOLDER = "flash_fm"
 DEFAULT_BITRATE = 120_000
-MAX_SONGS = 500
+MAX_SONGS = 4096
+SOFT_SONG_WARNING = 1000
 BUNDLE_DIR = "extended-radios"
 _DECODE_UNAVAILABLE = False
 
@@ -301,7 +302,9 @@ def collect_songs(
     if not files:
         raise SystemExit(f"no audio files in {station_dir}")
     if len(files) > MAX_SONGS:
-        raise SystemExit(f"{len(files)} songs exceeds the {MAX_SONGS}-song library limit")
+        raise SystemExit(f"{len(files)} songs exceeds the {MAX_SONGS}-song loader limit")
+    if len(files) > SOFT_SONG_WARNING:
+        log(f"  note: {len(files)} songs in {station_dir.name}; this is above the tested {SOFT_SONG_WARNING}-song scale")
 
     used = used if used is not None else set()
     songs: list[dict] = []

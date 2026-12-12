@@ -119,6 +119,8 @@ docs/roadmap.md           concrete next milestones
 catalog/radio_stations.json  machine-readable station/song catalog
 catalog/station_songs.csv    flat station,title,artist,hashes,AWC table (public credits + probe slots)
 catalog/native_slots.json    800 validated slot -> bank -> AWC rows
+library-template/         empty per-station import skeleton (audio ignored)
+tools/radio_builder.py    interactive prepare+build front end
 probe/                    probe DLL source and the copy-to-`mods` bundle
 probe/dist/               prebuilt DLL + INI + test playlist (copy this)
 tools/pe_tools.py         PE/RVA/xref/disasm helper
@@ -163,6 +165,21 @@ probe/dist-library/
 It installs the clean wrapper/slot/bank records into the live audio-config
 category and appends their handles to each file's station. See
 [docs/runtime-library.md](docs/runtime-library.md).
+
+### Interactive builder and template
+
+The tracked [`library-template/`](library-template/README.md) folder contains
+one empty folder per supported music/premixed station, with `.gitkeep` files so
+the skeleton survives git. Add your own audio there or copy the tree, then run:
+
+```sh
+python3 tools/radio_builder.py
+```
+
+The wrapper asks for the source tree, prepared working tree, bundle output,
+stock/game source and preparation options, prints a colourful plan, and streams
+both tool logs. It is interactive by default but accepts optional flags for
+automation. Audio and prepared files are ignored by git.
 
 ### One-command offline bundle
 

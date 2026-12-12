@@ -318,7 +318,18 @@ The AWC must declare the channel id derived from its own leaf,
 
 ## Building `library.bin`
 
-For a normal user-library build, prepare a clone of the source tree first:
+The user-facing path is the interactive wrapper over the tracked station
+skeleton:
+
+```sh
+python3 tools/radio_builder.py
+```
+
+It prompts for paths and options, then runs the same two commands below. The
+skeleton lives in `library-template/` with one `.gitkeep` per supported
+music/premixed station.
+
+For a manual build, prepare a clone of the source tree first:
 
 ```sh
 python3 tools/prepare_audio.py ~/Music/gta-radio ~/Music/gta-radio-prepared

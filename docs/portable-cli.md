@@ -352,7 +352,7 @@ parallelized by the builder; it should not change in phase 1.
   `cargo xwin build --release --target x86_64-pc-windows-msvc` pass.
 - No-argument terminal run prompts for source, station folder, station hash and
   output; `--non-interactive` fails with a clear message instead of hanging.
-- Input validation catches missing source, no audio files, >500 songs, invalid
+- Input validation catches missing source, no audio files, >4096 songs per station, invalid
   station hash, output inside the source, missing/incorrect family headers, and
   missing game files.
 - The plan names every workflow step, the equivalent builder command, and all

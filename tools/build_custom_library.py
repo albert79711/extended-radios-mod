@@ -52,8 +52,8 @@ def main() -> int:
     ap.add_argument("--gta6x", help="optional gta6x checkout for validation")
     args = ap.parse_args()
 
-    if not 1 <= args.count <= 500:
-        raise SystemExit("--count must be between 1 and 500")
+    if not 1 <= args.count <= 4096:
+        raise SystemExit("--count must be between 1 and 4096 (runtime loader limit)")
     station = int(args.station, 0)
     group = int(args.group, 0)
     donor_provider = int(args.provider, 0)

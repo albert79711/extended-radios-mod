@@ -39,6 +39,13 @@ samples/*
 !samples/README.md
 stock/
 
+# interactive builder working tree
+library-work/
+
+# usage template: keep the station skeleton, ignore user audio and sidecars
+/library-template/*/*
+!/library-template/*/.gitkeep
+
 # archived and generated bundles
 probe/archive/
 probe/dist/

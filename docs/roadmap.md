@@ -55,11 +55,12 @@ is a test bridge, not the end state.
   (79.996 BPM parity, 120 BPM samples).
 - **Multi-station bundles and audio prep are in place.** `tools/prepare_audio.py`
   clones a source tree into 48 kHz stereo, trims, fades, loudness-matches native
-  references, and fills missing sidecars. `tools/build_bundle.py` discovers
-  `<station>/` folders, builds per-station records and shifted `library.bin`
-  files, and the DLL installs the folder in one pass. Cross-station family-86/166
-  paths validate with gta6x; live playback on non-Flash stations still needs a
-  game run.
+  references, and fills missing sidecars. `library-template/` carries the
+  station skeleton and `tools/radio_builder.py` is the interactive front end.
+  `tools/build_bundle.py` discovers `<station>/` folders, builds per-station
+  records and shifted `library.bin` files, and the DLL installs the folder in
+  one pass. Cross-station family-86/166 paths validate with gta6x; live playback
+  on non-Flash stations still needs a game run.
 - **Stock config extraction is native by default.** `tools/rpf_audio.py` ports the minimal
   MIT-licensed RPF9/zlib/audio-config member reader and replaces the gta6x subprocess for the
   normal `--game-dir` path; `--gta6x-dir`/`GTA6X_DIR` keeps the legacy backend as a fallback.

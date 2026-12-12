@@ -22,16 +22,18 @@ The tool also builds the family-86/166 records and `library.bin`, then
 optionally copies the probe DLL/config and writes a bundle report. It does not
 modify any RPF and does not include stock config/audio in the repository.
 
-Required decoded inputs (not in the repo; extract once from audio.rpf with
-gta6x):
+The stock resources are not in the repo. Pass either:
 
-    --stock-dir DIR       DIR/family86.bin and DIR/family166.bin
+    --game-dir DIR        DIR/audio.rpf + DIR/game_scarlett_master.exe
+                          (the tool extracts root entry 14, then entries 6/15)
+    --audio-rpf FILE      audio.rpf; --exe FILE for the encrypted directory
+    --stock-dir DIR       already decoded DIR/family86.bin + family166.bin
 
-Example:
+Example, straight from an installed game dump:
 
     python3 tools/build_bundle.py \\
         --target ~/Music/gta-radio \\
-        --stock-dir ~/gta6-decoded \\
+        --game-dir ~/Games/GTA6 \\
         --out ~/gta-radio-bundle
 
     # bundle/
@@ -347,9 +349,9 @@ def validate_song(path: Path, leaf: str, expected_seconds: float, decode: bool) 
     return info, warnings
 
 
-def run(cmd: list[str], what: str) -> None:
+def run(cmd: list[str], what: str, cwd: Path | None = None) -> None:
     log(f"  {what}")
-    proc = subprocess.run(cmd, cwd=ROOT, text=True)
+    proc = subprocess.run(cmd, cwd=cwd or ROOT, text=True)
     if proc.returncode != 0:
         raise SystemExit(f"{what} failed with exit code {proc.returncode}")
 
@@ -447,15 +449,135 @@ v2 and the AWC 0xBD marker stream. See report.txt for per-song details.
     (out / "README.txt").write_text(readme)
 
 
+def extract_stock(args: argparse.Namespace, out: Path) -> tuple[Path, Path]:
+    """Decode family-86/166 from the stock audio.rpf with gta6x.
+
+    audio.rpf root entry 14 is the nested audio-config archive. Inside it,
+    member 6 is family-86 and member 15 is family-166. Both directories are
+    encrypted, so the matching title executable is required.
+    """
+    game_dir = Path(args.game_dir).expanduser().resolve() if args.game_dir else None
+    audio_rpf = (
+        Path(args.audio_rpf).expanduser().resolve()
+        if args.audio_rpf
+        else (game_dir / "audio.rpf" if game_dir else None)
+    )
+    exe = (
+        Path(args.exe).expanduser().resolve()
+        if args.exe
+        else (game_dir / "game_scarlett_master.exe" if game_dir else None)
+    )
+    if audio_rpf is None:
+        raise SystemExit(
+            "stock resources are not decoded. Pass --game-dir DIR (DIR/audio.rpf + "
+            "DIR/game_scarlett_master.exe), --audio-rpf FILE, or --stock-dir DIR."
+        )
+    if not audio_rpf.is_file():
+        raise SystemExit(f"audio.rpf not found: {audio_rpf}")
+    if exe is None:
+        exe = audio_rpf.parent / "game_scarlett_master.exe"
+    if not exe.is_file():
+        raise SystemExit(
+            f"game executable needed to decrypt the archive directory: {exe}"
+        )
+
+    gta6x_dir = (
+        Path(args.gta6x_dir).expanduser().resolve()
+        if args.gta6x_dir
+        else ROOT.parent / "base_game_binaries/explorer"
+    )
+    if not (gta6x_dir / "gta6x").is_dir():
+        raise SystemExit(
+            f"gta6x checkout not found at {gta6x_dir}; pass --gta6x-dir or --stock-dir"
+        )
+
+    stock_dir = out / "build/stock"
+    stock_dir.mkdir(parents=True, exist_ok=True)
+    audio14 = stock_dir / "audio14.rpf"
+    family86 = stock_dir / "family86.bin"
+    family166 = stock_dir / "family166.bin"
+
+    if family86.is_file() and family166.is_file():
+        log(f"  reusing decoded stock resources in {stock_dir}")
+    else:
+        log(f"[stock] extracting audio.rpf root entry 14 (audio-config archive)")
+        run(
+            [
+                sys.executable,
+                "-m",
+                "gta6x",
+                "rpf9",
+                str(audio_rpf),
+                "--exe",
+                str(exe),
+                "--extract",
+                "14",
+                "--output",
+                str(audio14),
+            ],
+            "audio.rpf -> audio14.rpf",
+            cwd=gta6x_dir,
+        )
+        if not audio14.is_file() or audio14.stat().st_size == 0:
+            raise SystemExit("gta6x did not produce audio14.rpf")
+        for entry, destination, what in (
+            (6, family86, "family-86"),
+            (15, family166, "family-166"),
+        ):
+            log(f"[stock] extracting inner entry {entry} ({what})")
+            run(
+                [
+                    sys.executable,
+                    "-m",
+                    "gta6x",
+                    "rpf9",
+                    str(audio14),
+                    "--exe",
+                    str(exe),
+                    "--extract",
+                    str(entry),
+                    "--output",
+                    str(destination),
+                ],
+                f"audio14.rpf -> {destination.name}",
+                cwd=gta6x_dir,
+            )
+        # The 19.5 MB nested archive is only an intermediate; the two decoded
+        # resources are enough for the builders.
+        audio14.unlink(missing_ok=True)
+
+    for path, family in ((family86, 86), (family166, 166)):
+        if not path.is_file() or path.stat().st_size < 8:
+            raise SystemExit(f"missing decoded stock resource: {path}")
+        got = struct.unpack_from("<I", path.read_bytes()[:4])[0]
+        if got != family:
+            raise SystemExit(f"{path} starts with family {got}, expected {family}")
+    log(
+        f"  stock: family86={family86.stat().st_size} bytes, "
+        f"family166={family166.stat().st_size} bytes"
+    )
+    return family86, family166
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--target", required=True, help="folder containing <station>/<name>.mp3 + .meta")
     ap.add_argument("--out", required=True, help="output bundle folder")
     ap.add_argument("--station-folder", default=DEFAULT_STATION_FOLDER)
     ap.add_argument("--station", default=DEFAULT_STATION, help="station hash, default Flash FM")
-    ap.add_argument("--stock-dir", help="folder with family86.bin and family166.bin")
+    ap.add_argument("--stock-dir", help="folder with already-decoded family86.bin and family166.bin")
     ap.add_argument("--family86", help="decoded family-86 resource")
     ap.add_argument("--family166", help="decoded family-166 resource")
+    ap.add_argument(
+        "--game-dir",
+        help="game folder with audio.rpf and game_scarlett_master.exe (auto-extract)",
+    )
+    ap.add_argument("--audio-rpf", help="stock audio.rpf (auto-extract)")
+    ap.add_argument("--exe", help="matching game_scarlett_master.exe for encrypted directories")
+    ap.add_argument(
+        "--gta6x-dir",
+        help="gta6x checkout (default: ../base_game_binaries/explorer)",
+    )
     ap.add_argument("--bitrate", type=int, default=DEFAULT_BITRATE)
     ap.add_argument("--dll", help="probe DLL to copy into the bundle")
     ap.add_argument("--ini", help="config INI to copy into the bundle")
@@ -486,10 +608,7 @@ def main() -> int:
         stock86 = stock86 or stock_dir / "family86.bin"
         stock166 = stock166 or stock_dir / "family166.bin"
     if not stock86 or not stock86.is_file() or not stock166 or not stock166.is_file():
-        raise SystemExit(
-            "missing decoded stock resources. Pass --stock-dir DIR with family86.bin "
-            "and family166.bin (extract archive 14 entries 6/15 from audio.rpf with gta6x)."
-        )
+        stock86, stock166 = extract_stock(args, out)
     stock86 = stock86.resolve()
     stock166 = stock166.resolve()
 

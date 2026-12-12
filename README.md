@@ -180,7 +180,7 @@ music/
 ```sh
 python3 tools/build_bundle.py \
   --target ~/Music/gta-radio \
-  --stock-dir ~/gta6-decoded \
+  --game-dir ~/Games/GTA6 \
   --out ~/gta-radio-bundle
 ```
 
@@ -189,12 +189,14 @@ It sanitizes each file stem into the stable AWC leaf, merges the per-file
 family-86/166 records and `library.bin`, validates the containers and markers,
 and writes a bundle plus `manifest.json` / `report.txt`.
 
-Two inputs are intentionally not in the repo:
+`--game-dir` lets the tool extract the stock config itself: it decodes
+`audio.rpf` root entry 14 (the nested audio-config archive), then inner entries
+6 (`family86.bin`) and 15 (`family166.bin`) with gta6x. If you already have
+those files, use `--stock-dir` instead; `--audio-rpf` + `--exe` is the explicit
+form.
 
-- `--stock-dir` with `family86.bin` / `family166.bin` (decoded from `audio.rpf`
-  archive 14 entries 6 and 15);
-- the probe DLL/config, copied from `probe/target/...` and
-  `probe/config-library.ini` when present, or supplied with `--dll` / `--ini`.
+The probe DLL/config are copied from `probe/target/...` and
+`probe/config-library.ini` when present, or supplied with `--dll` / `--ini`.
 
 `--keep-build` keeps the intermediate family bins and batch metadata under
 `<out>/build`. `--no-decode` skips the first/last-packet Opus decode check.

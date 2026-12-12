@@ -322,10 +322,16 @@ at 120k CBR, and writes the complete bundle:
 ```sh
 python3 tools/build_bundle.py \
     --target ~/Music/gta-radio \
-    --stock-dir ~/gta6-decoded \
+    --game-dir ~/Games/GTA6 \
     --out ~/gta-radio-bundle
 # optional: --keep-build, --no-decode, --dll, --ini, --station, --bitrate
 ```
+
+With `--game-dir`, the tool extracts `audio.rpf` root entry 14 (the nested
+audio-config archive), then inner entries 6/15 for `family86.bin` /
+`family166.bin`. It needs the matching `game_scarlett_master.exe` because the
+directories are encrypted. If the stock resources are already decoded, use
+`--stock-dir` instead. `--audio-rpf` + `--exe` is the explicit form.
 
 It also validates AWC descriptors, channel ids, packet sizes, marker counts and
 the `library.bin` header, then writes `manifest.json` and `report.txt`.

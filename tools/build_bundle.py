@@ -50,8 +50,10 @@ from __future__ import annotations
 import argparse
 import ctypes
 import datetime as dt
+import importlib.util
 import json
 import math
+import os
 import re
 import shutil
 import struct
@@ -449,6 +451,43 @@ v2 and the AWC 0xBD marker stream. See report.txt for per-song details.
     (out / "README.txt").write_text(readme)
 
 
+def find_gta6x(explicit: str | None) -> Path | None:
+    """Return a gta6x checkout directory, or None when the package is installed."""
+    if explicit:
+        candidate = Path(explicit).expanduser().resolve()
+        if (candidate / "gta6x").is_dir():
+            return candidate
+        raise SystemExit(f"--gta6x-dir {candidate} does not contain the gta6x package")
+
+    env = os.environ.get("GTA6X_DIR")
+    if env:
+        candidate = Path(env).expanduser().resolve()
+        if (candidate / "gta6x").is_dir():
+            return candidate
+        raise SystemExit(f"GTA6X_DIR={env} does not contain the gta6x package")
+
+    candidates = [
+        ROOT.parent / "base_game_binaries/explorer",
+        ROOT.parent / "explorer",
+        ROOT.parent / "gta6-explorer",
+        ROOT.parent.parent / "base_game_binaries/explorer",
+        Path.cwd() / "base_game_binaries/explorer",
+        Path.cwd() / "explorer",
+    ]
+    for candidate in candidates:
+        if (candidate / "gta6x").is_dir():
+            return candidate.resolve()
+    if importlib.util.find_spec("gta6x") is not None:
+        return None  # installed package; `python -m gta6x` works from anywhere
+    searched = "\n  ".join(str(path) for path in candidates)
+    raise SystemExit(
+        "gta6x checkout not found. Auto-extraction needs the gta6x package "
+        "(the RPF9/zlib decoder). Pass --gta6x-dir /path/to/gta6-explorer, "
+        "set GTA6X_DIR, install the package, or use --stock-dir with already "
+        "decoded family86.bin/family166.bin.\nSearched:\n  " + searched
+    )
+
+
 def extract_stock(args: argparse.Namespace, out: Path) -> tuple[Path, Path]:
     """Decode family-86/166 from the stock audio.rpf with gta6x.
 
@@ -481,15 +520,7 @@ def extract_stock(args: argparse.Namespace, out: Path) -> tuple[Path, Path]:
             f"game executable needed to decrypt the archive directory: {exe}"
         )
 
-    gta6x_dir = (
-        Path(args.gta6x_dir).expanduser().resolve()
-        if args.gta6x_dir
-        else ROOT.parent / "base_game_binaries/explorer"
-    )
-    if not (gta6x_dir / "gta6x").is_dir():
-        raise SystemExit(
-            f"gta6x checkout not found at {gta6x_dir}; pass --gta6x-dir or --stock-dir"
-        )
+    gta6x_dir = find_gta6x(args.gta6x_dir)
 
     stock_dir = out / "build/stock"
     stock_dir.mkdir(parents=True, exist_ok=True)
@@ -576,7 +607,7 @@ def main() -> int:
     ap.add_argument("--exe", help="matching game_scarlett_master.exe for encrypted directories")
     ap.add_argument(
         "--gta6x-dir",
-        help="gta6x checkout (default: ../base_game_binaries/explorer)",
+        help="gta6x checkout (else GTA6X_DIR, a nearby checkout, or an installed package)",
     )
     ap.add_argument("--bitrate", type=int, default=DEFAULT_BITRATE)
     ap.add_argument("--dll", help="probe DLL to copy into the bundle")

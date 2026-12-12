@@ -19,6 +19,9 @@ bundles; some contain stock audio and must not be shipped.
 | `dist-real-169-120k` | 169.22 s natural track | 6 | 120 kbps CBR, stock `0x80000` | **Works.** 100 copies; 300-byte packets, 30.48 s blocks, file 2,917,900 bytes — structurally identical to 128k. Full plays after the initial ending loop. |
 | `dist-real-128k-145` | 145 s natural track | 5 | 128 kbps CBR, stock `0x80000` | **Works.** 100 copies; 320-byte packets, ~2.5 MB. Full play `airtime=143.9 s`, no ending loop. |
 | `dist-real-128k-160` | 160 s natural track | 6 | 128 kbps CBR, stock `0x80000` | **Works.** 100 copies; 320-byte packets, 2,759,900 bytes. Full play `airtime=160.0 s`. The 128k/169 s silence is confined to the final 9.22 s. |
+| `dist-real-308-120k` | 308.6 s natural track | 11 | 120 kbps CBR, stock `0x80000` | **Long-track probe (ready).** 100 copies; 300-byte packets, file 5,322,240 bytes. First >300 s test. |
+| `dist-real-308-96k` | 308.6 s natural track | 8 | 96 kbps CBR, stock `0x80000` | **Long-track fallback (ready).** 100 copies; 240-byte packets, file 3,993,076 bytes. |
+| `dist-real-308-80k` | 308.6 s natural track | 7 | 80 kbps CBR, stock `0x80000` | **Long-track fallback (ready).** 100 copies; 200-byte packets, file 3,198,448 bytes. |
 | `dist-real-169` | 169.22 s natural track | 6 | 128 kbps VBR | **CBR probe (refreshed).** 100 copies; mixed 305–321-byte packets, file 2,971,148 bytes. If it plays, hard-CBR 128k packetization is the issue. |
 | `dist-real-169-cbr-50` | 169.22 s | 6 | CBR 128 kbps, native packing | **Cross-test.** Same 6-block CBR audio, but only 50 loose AWCs → 50 registered customs. Isolates the 6-block shape from the 100-wrapper pool. |
 | `dist-real-long` | 215.5 s | 2 | 128 kbps, 2 MiB chunk | **Do not use.** Old 1021-subblock test; 64 reopens and mute. |
@@ -147,3 +150,27 @@ titles are the generated bank names and `bpm=?`. Rebuild with
 title/artist/BPM; the library format and DLL already carry and log all fields.
 `[meta] markers` is parsed from the loaded AWC's `0xBD` chunk, so it reports the
 markers the engine will actually consume, independent of the sidecar.
+
+## 308.6 s long-track probe (2026-12-12)
+
+The three `dist-real-308-*` bundles test the first natural track above the
+native 6-block ceiling. All three use the same 100-song library (`library.bin`
+v2, rows=98712) and the same source track; only the Opus bitrate and AWC
+packing differ:
+
+| Bundle | Bitrate | Packet | Blocks | File |
+|---|---:|---:|---:|---:|
+| `dist-real-308-120k` | 120 kbps CBR | 300 B | 11 | 5,322,240 B |
+| `dist-real-308-96k` | 96 kbps CBR | 240 B | 8 | 3,993,076 B |
+| `dist-real-308-80k` | 80 kbps CBR | 200 B | 7 | 3,198,448 B |
+
+Every AWC decodes offline to 14,812,800 frames / 308.6 s at 48 kHz stereo and
+carries 721 `BEAT` events plus one `TRACKID`, `LOW`, `MEDIUM`, `HIGH`, `INTRO`
+and `OUTRO` event. The last 10 s of song1/song50/song100 decodes non-silent
+(RMS ~6.8k), so the tail is not the 128k/169 s failure shape.
+
+The library titles are all `CHRISTMAS_MUSIC`, artist `GR0ZA`, BPM 140. This is
+an identity test as well as a duration test: whichever `songN` is drawn should
+log the same display identity, while the internal leaf and channel id stay
+unique. The first live run decides the long-track policy; 96k is the first
+fallback if 120k/11 blocks is silent.

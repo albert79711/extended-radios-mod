@@ -2,28 +2,53 @@
 
 Read-only structure probe for `game_scarlett_master.exe` 1.0.2.1.
 
-## Build
+## Local workflow
 
-```sh
-./build-dist.sh
+Everything is local. The only generated deployable folder is `probe/dist/`;
+all older bundles are kept under `probe/archive/` and are ignored.
+
+Inputs:
+
+```text
+samples/flash_fm/*.mp3 + *.meta     local sample audio (ignored)
+stock/family86.bin family166.bin     decoded stock config (ignored)
 ```
 
-That runs `cargo xwin build --release --target x86_64-pc-windows-msvc` and copies the DLL, INI
-and test playlist into `probe/dist/`. If the synthetic playlist is missing, it runs
-`tools/build_test_playlist.py` first (the `.awc` files are generated, not tracked). Use
-`./build-dist.sh --dist` to refresh the bundle from the existing release DLL without rebuilding.
+Build and refresh `probe/dist/`:
 
-The copy-to-`mods` bundle is `probe/dist/`.
+```sh
+./probe/build-local.sh              # build the DLL, then the bundle
+./probe/build-local.sh --dist       # reuse the existing release DLL
+JOBS=4 ./probe/build-local.sh       # parallel AWC encodes where supported
+```
+
+`build-local.sh` runs `tools/build_bundle.py`, which produces the family-86/166
+records, `library.bin`, the AWCs and the bundle report. It never reads from an
+external host or the `R:` drive. Stock config is taken from `stock/`; if that is
+missing, the script can fall back to the local game dump at
+`../base_game_binaries/base_game`.
+
+Sample audio is generated with:
+
+```sh
+python3 tools/make_samples.py \
+  --source samples/source/arctsound-suspense-dark-647921.mp3 \
+  --count 199 --out samples/flash_fm
+```
+
+Each sample sidecar gives a unique title, artist `ArctSound`, 120 BPM and a
+`HIGH` energy marker at 0 s, so the log is easy to follow and the mood path is
+easy to stress.
 
 ## Install
 
-Copy the **contents** of `probe/dist/` into any larp `mods` folder (or load the DLL the way you
-load the first-person mod):
+Copy the **contents** of `probe/dist/` into the game's `mods` folder:
 
 ```
 mods/extended-radios-probe.dll
 mods/extended-radios.ini
-mods/extended-radios/flash_fm/*.awc
+mods/extended-radios/library.bin
+mods/extended-radios/songs/*.awc
 ```
 
 Delete any older `extended-radios-probe.dll` first; a copy made while the game or loader has the
@@ -61,11 +86,18 @@ normally.
 | `map` | no write; dumps station metadata and traces entry hash → config key → kind-1C slot → streamer name id → bank name for the synthetic-record design |
 | `custom` | production path: appends the selectable type-0x00/0x04 program handles in `donors.txt` to Flash FM, then serves `extended-radios\flash_fm\<leaf>.awc` when Flash schedules one of their leaves; each file is full-length for the leaf slot. Station-gated; Flash's own stock folder is excluded, so the donor stations and Flash's own songs are untouched |
 
-The shipped INI uses `preset=custom`: copy `probe/dist/` into `mods`, tune to Flash FM, and the log
-should show `playlist: ... files=208 donors=20`, `[experiment] Append ... count 19 -> 39`, and
-`[playlist] station=0x89290e4e "core.radiostation.<folder>\<leaf>" -> "...\<leaf>.awc"`. Emotion
-98.3 still plays its own donor song normally. Donors are single-slot wrappers: station pool entries
-can be multi-song program blocks, which would play a whole foreign block instead of one test tone.
+The shipped `probe/dist/extended-radios.ini` is generated from
+`probe/config-library.ini` and uses `preset=library`; the `custom` donor preset
+above is kept for historical probe runs only. For the library path, look for:
+
+```text
+[library] loaded ... songs ...
+[library] installed ... rows=...
+[library] registered ... custom wrappers ...
+[playlist] ... -> "...\songs\<leaf>.awc"
+[meta] served <leaf>: ...
+[ui] served custom text label=...
+```
 
 ## What it writes
 

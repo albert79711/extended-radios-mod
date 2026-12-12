@@ -19,11 +19,8 @@ family86*.bin
 
 # generated test audio (recreate with tools/build_test_playlist.py)
 playlists/**/*.awc
-probe/dist/**/*.awc
 
 # generated runtime library (cloned config records; never audio)
-probe/library/
-probe/dist-library/
 library.bin
 
 # keep the shipped probe
@@ -33,6 +30,15 @@ library.bin
 __pycache__/
 *.pyc
 
-# real-song control bundle (generated, not tracked)
+# real-song control bundles (generated, not tracked)
 probe/dist-real*/
 probe/dist-stockfile/
+
+# local sample audio and decoded stock config (never committed)
+samples/*
+!samples/README.md
+stock/
+
+# archived and generated bundles
+probe/archive/
+probe/dist/

@@ -1,9 +1,14 @@
 # Probe bundle index
 
-Copy the **contents** of one folder into the game's `mods` folder. Only one
+All old bundles listed below have been moved to `probe/archive/`; the directory
+names in the table are relative to that archive. The only current deployment is
+`probe/dist/`, built from `samples/` by `probe/build-local.sh`. Everything here
+is a local, ignored test artifact; some archived bundles contain stock audio and
+must not be shipped.
+
+Copy the **contents** of `probe/dist/` into the game's `mods` folder. Only one
 `extended-radios-probe.dll` / `extended-radios.ini` pair may be deployed at a
-time. All `probe/dist-real*` / `dist-stockfile` folders are local, ignored test
-bundles; some contain stock audio and must not be shipped.
+time.
 
 | Bundle | Audio | Blocks | Shape | Status |
 |---|---|---|---|---|

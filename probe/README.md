@@ -48,8 +48,8 @@ Copy the **contents** of `probe/dist/` into the game's `mods` folder:
 ```
 mods/extended-radios-probe.dll
 mods/extended-radios.ini
-mods/extended-radios/library.bin
-mods/extended-radios/songs/*.awc
+mods/extended-radios/<station>/library.bin
+mods/extended-radios/<station>/*.awc
 ```
 
 Delete any older `extended-radios-probe.dll` first; a copy made while the game or loader has the

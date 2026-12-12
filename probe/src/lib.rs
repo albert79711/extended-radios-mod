@@ -179,9 +179,13 @@ pub struct Config {
     pub library_enable: bool,
     /// `library.bin` produced by `tools/build_runtime_library.py`.
     pub library_path: String,
+    /// Directory of per-station `library.bin` files. Preferred over
+    /// `library_path` when set; each file names its own station.
+    pub library_dir: String,
     /// Folder holding one `<leaf>.awc` per custom song.
     pub library_awc_dir: String,
-    /// Station that receives the custom track entries (Flash FM).
+    /// Legacy single-station selector. Ignored for library_dir; retained so
+    /// old INIs keep parsing.
     pub library_station: u32,
     /// Log the planned sizes/rows but do not write any memory.
     pub library_dry_run: bool,
@@ -241,6 +245,7 @@ impl Default for Config {
             donor_leaves: Vec::new(),
             library_enable: false,
             library_path: String::new(),
+            library_dir: String::new(),
             library_awc_dir: String::new(),
             library_station: 0x8929_0E4E,
             library_dry_run: false,
@@ -647,6 +652,7 @@ fn load_config() -> Config {
             "library_enable" if on => c.library_enable = true,
             "library_enable" if off => c.library_enable = false,
             "library_path" => c.library_path = v.to_string(),
+            "library_dir" => c.library_dir = v.to_string(),
             "library_awc_dir" => c.library_awc_dir = v.to_string(),
             "library_dry_run" if on => c.library_dry_run = true,
             "library_dry_run" if off => c.library_dry_run = false,
@@ -663,15 +669,26 @@ fn load_config() -> Config {
     }
     if c.library_enable {
         let parent = SELF_PATH.get().and_then(|p| p.parent());
-        if c.library_path.is_empty() {
-            c.library_path = parent
-                .map(|p| p.join("extended-radios").join("library.bin"))
-                .map(|p| p.display().to_string())
+        let path_explicit = !c.library_path.is_empty();
+        let dir_explicit = !c.library_dir.is_empty();
+        if !path_explicit && !dir_explicit {
+            let root = parent
+                .map(|p| p.join("extended-radios"))
                 .unwrap_or_default();
+            // Prefer the per-station folder layout when it exists; otherwise
+            // use the legacy single-file path so old bundles keep working.
+            if !root.is_empty() && Path::new(&root).is_dir() {
+                c.library_dir = root.display().to_string();
+            } else {
+                c.library_path = parent
+                    .map(|p| p.join("extended-radios").join("library.bin"))
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+            }
         }
         if c.library_awc_dir.is_empty() {
             c.library_awc_dir = parent
-                .map(|p| p.join("extended-radios").join("songs"))
+                .map(|p| p.join("extended-radios"))
                 .map(|p| p.display().to_string())
                 .unwrap_or_default();
         }
@@ -822,8 +839,8 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     }
     if config.library_enable {
         log(&format!(
-            "library: path=\"{}\" awc_dir=\"{}\" station=0x{:08x} dry_run={}",
-            config.library_path, config.library_awc_dir, config.library_station,
+            "library: dir=\"{}\" path=\"{}\" awc_dir=\"{}\" dry_run={}",
+            config.library_dir, config.library_path, config.library_awc_dir,
             config.library_dry_run,
         ));
     }

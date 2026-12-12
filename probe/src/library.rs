@@ -24,7 +24,7 @@ use std::collections::HashSet;
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::{log, mem, CONFIG};
@@ -60,11 +60,13 @@ const HEADER_LEN: usize = 0x38;
 const VERSION: u32 = 2;
 
 /// 0 = not attempted, 1 = planned (dry run), 2 = installed, 3 = fatal.
-static INSTALL_STATE: AtomicUsize = AtomicUsize::new(0);
-/// Set once the metadata append + `AddTrack` pass completed.
-static REGISTERED: AtomicUsize = AtomicUsize::new(0);
-/// Plan logged once; retries after that stay quiet except every fifth poll.
+/// Per-library progress: index currently being installed, phase 0=install,
+/// 1=register, 2=done. The per-library plan is logged once with a bitset.
+static NEXT_LIB: AtomicUsize = AtomicUsize::new(0);
+static PHASE: AtomicUsize = AtomicUsize::new(0);
+static DONE: AtomicUsize = AtomicUsize::new(0);
 static PLANNED: AtomicUsize = AtomicUsize::new(0);
+static REGISTER_LOGGED: AtomicUsize = AtomicUsize::new(0);
 static RETRIES: AtomicUsize = AtomicUsize::new(0);
 /// Signature of the previous stock-table read and how many consecutive reads
 /// matched. The row resolver runs after the table is built; copying mid-pass
@@ -73,9 +75,9 @@ static LAST_SIG: AtomicUsize = AtomicUsize::new(0);
 static STABLE: AtomicUsize = AtomicUsize::new(0);
 /// 0 = not dumped, 1 = managers dumped, 2 = category detail dumped.
 static DUMPED: AtomicUsize = AtomicUsize::new(0);
-/// Family-166 provider offsets per song, set once the manager-1 category has
-/// been extended so a family-86 retry does not append twice.
-static F166_PROVIDERS: OnceLock<Vec<u32>> = OnceLock::new();
+/// Family-166 provider offsets per library; cached so a retry of the same
+/// library does not append its provider records twice.
+static F166_PROVIDERS: OnceLock<Mutex<Vec<Option<Vec<u32>>>>> = OnceLock::new();
 /// Synthetic name ids served by the `0x48A40` name-lookup hook. Keeping them
 /// out of the stock pool avoids reusing ids and scales to any song count.
 const CUSTOM_NAME_BASE: u32 = 0x4000_0000;
@@ -109,7 +111,7 @@ pub(crate) fn custom_name(id: u32) -> Option<*const u8> {
         .and_then(|names| names.get(index))
         .map(|name| name.as_ptr() as *const u8)
 }
-static LIBRARY: OnceLock<Option<Library>> = OnceLock::new();
+static LIBRARIES: OnceLock<Option<Vec<Library>>> = OnceLock::new();
 
 struct Song {
     handle: u32,
@@ -118,10 +120,12 @@ struct Song {
     title: String,
     artists: String,
     bpm_milli: u32,
+    name_id: u32,
 }
 
 struct Library {
     station: u32,
+    namespace: String,
     stock_data_size: usize,
     stock_rows: usize,
     template_key: u32,
@@ -147,9 +151,8 @@ fn resolve_path(path: &str) -> PathBuf {
         .unwrap_or_else(|| p.to_path_buf())
 }
 
-fn load(cfg: &crate::Config) -> Option<Library> {
-    let path = resolve_path(&cfg.library_path);
-    let raw = match std::fs::read(&path) {
+fn load_one(path: &Path) -> Option<Library> {
+    let raw = match std::fs::read(path) {
         Ok(raw) => raw,
         Err(e) => {
             log(&format!("[library] cannot read {}: {e}", path.display()));
@@ -180,6 +183,7 @@ fn load(cfg: &crate::Config) -> Option<Library> {
     let names_off = read_u32(&raw, 0x28)? as usize;
     let stock_data_size = read_u32(&raw, 0x2C)? as usize;
     let stock_rows = read_u32(&raw, 0x30)? as usize;
+    let namespace_len = read_u32(&raw, 0x34)? as usize;
 
     if song_count == 0 || song_count > 4096 {
         log(&format!("[library] bad song count {song_count}"));
@@ -193,10 +197,17 @@ fn load(cfg: &crate::Config) -> Option<Library> {
         || rows_off.checked_add(row_count * 10)? > raw.len()
         || data_off < rows_off + row_count * 10
         || data_off.checked_add(data_len)? > raw.len()
+        || namespace_len > names_len
     {
         log("[library] section bounds are inconsistent");
         return None;
     }
+
+    let namespace = if namespace_len > 0 {
+        String::from_utf8_lossy(&raw[names_off..names_off + namespace_len]).into_owned()
+    } else {
+        "Core.RadioStation.flash_fm".to_string()
+    };
 
     let mut songs = Vec::with_capacity(song_count);
     for i in 0..song_count {
@@ -233,11 +244,13 @@ fn load(cfg: &crate::Config) -> Option<Library> {
             title,
             artists,
             bpm_milli,
+            name_id: 0,
         });
     }
 
     let library = Library {
         station,
+        namespace,
         stock_data_size,
         stock_rows,
         template_key,
@@ -247,7 +260,7 @@ fn load(cfg: &crate::Config) -> Option<Library> {
     };
     log(&format!(
         "[library] loaded {} songs ({}) from {}: station=0x{:08x} \
-         stock_data=0x{:x} stock_rows={} data={} rows={} template=0x{:08x}",
+         namespace={} stock_data=0x{:x} stock_rows={} data={} rows={} template=0x{:08x}",
         library.songs.len(),
         library
             .songs
@@ -258,60 +271,159 @@ fn load(cfg: &crate::Config) -> Option<Library> {
             .join(","),
         path.display(),
         library.station,
+        library.namespace,
         library.stock_data_size,
         library.stock_rows,
         library.data.len(),
         library.rows.len() / 10,
         library.template_key,
     ));
-    let marker_slots: HashSet<u32> = library
-        .songs
+    Some(library)
+}
+
+fn library_paths(cfg: &crate::Config) -> Vec<PathBuf> {
+    if !cfg.library_dir.is_empty() {
+        let dir = resolve_path(&cfg.library_dir);
+        let mut direct = Vec::new();
+        let mut nested = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+            entries.sort();
+            for path in entries {
+                if path.is_file() && path.extension().is_some_and(|e| e == "bin") {
+                    direct.push(path);
+                } else if path.is_dir() {
+                    if let Ok(children) = std::fs::read_dir(&path) {
+                        let mut children: Vec<_> = children.flatten().map(|e| e.path()).collect();
+                        children.sort();
+                        for child in children {
+                            if child.is_file() && child.extension().is_some_and(|e| e == "bin") {
+                                nested.push(child);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // The per-station layout is authoritative. A legacy root library.bin
+        // is only used when no station subfolder has one, so copying a new
+        // bundle over an old one cannot load both and corrupt the row bases.
+        if !nested.is_empty() {
+            return nested;
+        }
+        if !direct.is_empty() {
+            return direct;
+        }
+        log(&format!(
+            "[library] no *.bin files in {}; falling back to library_path",
+            dir.display()
+        ));
+    }
+    if !cfg.library_path.is_empty() {
+        return vec![resolve_path(&cfg.library_path)];
+    }
+    Vec::new()
+}
+
+fn load(cfg: &crate::Config) -> Option<Vec<Library>> {
+    let paths = library_paths(cfg);
+    if paths.is_empty() {
+        log("[library] no library path or directory configured");
+        return None;
+    }
+    let mut libraries = Vec::new();
+    for path in paths {
+        if let Some(library) = load_one(&path) {
+            libraries.push(library);
+        }
+    }
+    if libraries.is_empty() {
+        log("[library] no usable library files");
+        return None;
+    }
+
+    let mut name_base = 0usize;
+    let mut names: Vec<CString> = Vec::new();
+    for library in &mut libraries {
+        for song in &mut library.songs {
+            song.name_id = CUSTOM_NAME_BASE + name_base as u32;
+            let path = format!("{}\\{}", library.namespace, song.name).replace('\0', "_");
+            let path = CString::new(path).expect("sanitized name has no NUL");
+            names.push(path);
+            name_base += 1;
+        }
+    }
+    let _ = CUSTOM_NAMES.set(names);
+
+    log(&format!(
+        "[library] {} station libraries, {} songs total",
+        libraries.len(),
+        libraries.iter().map(|l| l.songs.len()).sum::<usize>()
+    ));
+    let marker_slots: HashSet<u32> = libraries
         .iter()
+        .flat_map(|library| library.songs.iter())
         .map(|song| joaat_exact(&format!("{}_SLOT", song.name)))
         .collect();
     log(&format!(
         "[library] marker slots {}/{} unique",
         marker_slots.len(),
-        library.songs.len()
+        libraries.iter().map(|l| l.songs.len()).sum::<usize>()
     ));
-    for song in library.songs.iter().take(20) {
-        log(&format!(
-            "[meta] {} -> title=\"{}\" artists=\"{}\" bpm={} dur={:.2}s",
-            song.name,
-            song.title,
-            song.artists,
-            if song.bpm_milli > 0 {
-                format!("{:.3}", song.bpm_milli as f64 / 1000.0)
-            } else {
-                "?".to_string()
-            },
-            song.duration_ms as f64 / 1000.0,
-        ));
+    for library in &libraries {
+        for song in library.songs.iter().take(20) {
+            log(&format!(
+                "[meta] {} -> title=\"{}\" artists=\"{}\" bpm={} dur={:.2}s",
+                song.name,
+                song.title,
+                song.artists,
+                if song.bpm_milli > 0 {
+                    format!("{:.3}", song.bpm_milli as f64 / 1000.0)
+                } else {
+                    "?".to_string()
+                },
+                song.duration_ms as f64 / 1000.0,
+            ));
+        }
+        if library.songs.len() > 20 {
+            log(&format!(
+                "[meta] ... {} more songs carry the same fields",
+                library.songs.len() - 20
+            ));
+        }
     }
-    if library.songs.len() > 20 {
-        log(&format!(
-            "[meta] ... {} more songs carry the same fields",
-            library.songs.len() - 20
-        ));
-    }
-    Some(library)
+    Some(libraries)
+}
+
+/// True when this station has at least one custom song.
+pub(crate) fn station_has_songs(station: u32) -> bool {
+    LIBRARIES
+        .get()
+        .and_then(|libraries| libraries.as_ref())
+        .is_some_and(|libraries| libraries.iter().any(|library| library.station == station))
 }
 
 /// The live program's `track+8` carries the slot key (`joaat("<name>_SLOT")`).
 /// Return the custom song's BPM and duration so the marker parser detour can
 /// build a native-shaped beat timeline for it.
 pub(crate) fn marker_grid(slot: u32) -> Option<(String, u32, u32)> {
-    let library = LIBRARY.get()?.as_ref()?;
-    let song = library
-        .songs
-        .iter()
-        .find(|song| joaat_exact(&format!("{}_SLOT", song.name)) == slot)?;
-    Some((song.name.clone(), song.bpm_milli, song.duration_ms))
+    let libraries = LIBRARIES.get()?.as_ref()?;
+    for library in libraries {
+        if let Some(song) = library
+            .songs
+            .iter()
+            .find(|song| joaat_exact(&format!("{}_SLOT", song.name)) == slot)
+        {
+            return Some((song.name.clone(), song.bpm_milli, song.duration_ms));
+        }
+    }
+    None
 }
 
-/// Loose AWC path for one custom leaf. Prefers `library_awc_dir`, then the
-/// legacy `serve_playlist_dir`. Used by the bank overlay to copy the AWC's own
-/// `0xBD` marker bytes into the compiled child.
+/// Loose AWC path for one custom leaf. Uses `library_awc_dir` (or the legacy
+/// `serve_playlist_dir`) and checks both the flat folder and one station
+/// subfolder. Used by the bank overlay to copy the AWC's own `0xBD` marker
+/// bytes into the compiled child.
 pub(crate) fn awc_path(name: &str) -> Option<String> {
     let cfg = CONFIG.get()?;
     let dir = if !cfg.library_awc_dir.is_empty() {
@@ -321,31 +433,51 @@ pub(crate) fn awc_path(name: &str) -> Option<String> {
     } else {
         return None;
     };
-    let path = dir.join(format!("{name}.awc"));
-    path.is_file().then(|| path.to_string_lossy().into_owned())
+    let flat = dir.join(format!("{name}.awc"));
+    if flat.is_file() {
+        return Some(flat.to_string_lossy().into_owned());
+    }
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        let mut entries: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+        entries.sort();
+        for entry in entries {
+            if entry.is_dir() {
+                let nested = entry.join(format!("{name}.awc"));
+                if nested.is_file() {
+                    return Some(nested.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Compact display identity for one loaded song, used when the AWC path or the
 /// scheduler names a custom bank so the log proves what the game is actually
 /// playing rather than only the internal leaf.
 pub(crate) fn describe(name: &str) -> Option<String> {
-    let library = LIBRARY.get()?.as_ref()?;
-    let song = library
-        .songs
-        .iter()
-        .find(|song| song.name.eq_ignore_ascii_case(name))?;
-    let bpm = if song.bpm_milli > 0 {
-        format!("{:.3}", song.bpm_milli as f64 / 1000.0)
-    } else {
-        "?".to_string()
-    };
-    Some(format!(
-        "title=\"{}\" artists=\"{}\" bpm={} dur={:.2}s",
-        song.title,
-        song.artists,
-        bpm,
-        song.duration_ms as f64 / 1000.0
-    ))
+    let libraries = LIBRARIES.get()?.as_ref()?;
+    for library in libraries {
+        if let Some(song) = library
+            .songs
+            .iter()
+            .find(|song| song.name.eq_ignore_ascii_case(name))
+        {
+            let bpm = if song.bpm_milli > 0 {
+                format!("{:.3}", song.bpm_milli as f64 / 1000.0)
+            } else {
+                "?".to_string()
+            };
+            return Some(format!(
+                "title=\"{}\" artists=\"{}\" bpm={} dur={:.2}s",
+                song.title,
+                song.artists,
+                bpm,
+                song.duration_ms as f64 / 1000.0
+            ));
+        }
+    }
+    None
 }
 
 /// One custom song as the UI text hooks see it. `slot` is the live kind-15
@@ -367,16 +499,16 @@ const UI_TEXT_ID_BASE: u32 = 9_900_000;
 /// Snapshot of the loaded library for the UI text pool. Called once after the
 /// library is parsed; the strings are stable for the process lifetime.
 pub(crate) fn ui_songs() -> Vec<UiSong> {
-    let Some(library) = LIBRARY.get().and_then(|library| library.as_ref()) else {
+    let Some(libraries) = LIBRARIES.get().and_then(|libraries| libraries.as_ref()) else {
         return Vec::new();
     };
-    library
-        .songs
-        .iter()
-        .enumerate()
-        .map(|(index, song)| {
+    let mut out = Vec::new();
+    let mut index = 0usize;
+    for library in libraries {
+        for song in &library.songs {
             let text_id = UI_TEXT_ID_BASE + index as u32;
-            UiSong {
+            index += 1;
+            out.push(UiSong {
                 // The builder and the game format these keys with uppercase
                 // suffixes (`_SLOT`, `S`, `A`). joaat() lowercases for native
                 // names, so use the exact variant here.
@@ -386,9 +518,10 @@ pub(crate) fn ui_songs() -> Vec<UiSong> {
                 artist_label: joaat_exact(&format!("{text_id}A")),
                 title: song.title.clone(),
                 artist: song.artists.clone(),
-            }
-        })
-        .collect()
+            });
+        }
+    }
+    out
 }
 
 /// Game allocator `0x144F97130(size) -> pointer`; the table builder uses the
@@ -606,7 +739,7 @@ fn install_f166(
     // names and cannot break a stock sound.
     let mut paths = Vec::with_capacity(lib.songs.len());
     for song in &lib.songs {
-        let path = CString::new(format!("Core.RadioStation.flash_fm\\{}", song.name))
+        let path = CString::new(format!("{}\\{}", lib.namespace, song.name))
             .map_err(|_| Outcome::Fatal)?;
         paths.push(path);
     }
@@ -639,15 +772,11 @@ fn install_f166(
             songs,
             songs,
             songs * 2,
-            CUSTOM_NAME_BASE,
+            lib.songs.first().map_or(0, |song| song.name_id),
             paths[0].to_string_lossy()
         ));
         return Ok(Vec::new());
     }
-    if CUSTOM_NAMES.get().is_none() {
-        let _ = CUSTOM_NAMES.set(paths.clone());
-    }
-
     let mut new_data = vec![0u8; new_data_size];
     let mut new_table = vec![0u8; new_count * 10];
     let mut new_alt = vec![0u8; new_alt_count * 8];
@@ -664,7 +793,7 @@ fn install_f166(
         let provider_offset = data_size + i * F166_RECORD_LEN;
         let wave_offset = provider_offset + 25;
         let new_wave_row = count + i;
-        let name_id = CUSTOM_NAME_BASE.wrapping_add(i as u32);
+        let name_id = song.name_id;
         let wave_key = joaat_exact(&song.name);
 
         let mut new_provider = provider;
@@ -735,13 +864,14 @@ fn install_f166(
     log(&format!(
         "[library] family-166 installed: data=0x{new_data_ptr:x} (0x{new_data_size:x}) \
          table=0x{new_table_ptr:x} rows={new_count} alt=0x{new_alt_ptr:x} ({new_alt_count}) \
-         names={name_count} first_id=0x{CUSTOM_NAME_BASE:08x} first_path={:?}",
+         names={name_count} first_id=0x{:08x} first_path={:?}",
+        lib.songs.first().map_or(0, |song| song.name_id),
         paths[0].to_string_lossy()
     ));
     Ok(providers)
 }
 
-fn install(lib: &Library, dry: bool) -> Outcome {
+fn install(index: usize, lib: &Library, dry: bool) -> Outcome {
     let Some(cat) = find_category() else {
         return Outcome::Retry;
     };
@@ -795,11 +925,14 @@ fn install(lib: &Library, dry: bool) -> Outcome {
         return Outcome::Fatal;
     }
 
-    if PLANNED.swap(1, Ordering::AcqRel) == 0 {
+    let planned = PLANNED.fetch_or(1usize << index.min(63), Ordering::AcqRel) & (1usize << index.min(63)) == 0;
+    if planned {
         log(&format!(
-            "[library] {}: cat=0x{cat:x} data=0x{data_base:x} size=0x{data_size:x} \
+            "[library] {}: station=0x{:08x} namespace={} cat=0x{cat:x} data=0x{data_base:x} size=0x{data_size:x} \
              table=0x{table:x} rows={count} capacity={capacity} alt={alt_count}@0x{alt_table:x}",
-            if dry { "dry run" } else { "install" }
+            if dry { "dry run" } else { "install" },
+            lib.station,
+            lib.namespace,
         ));
         log(&format!(
             "[library] {}: data 0x{data_base:x}+0x{data_size:x} -> +0x{new_data_size:x} (+{}); \
@@ -884,13 +1017,22 @@ fn install(lib: &Library, dry: bool) -> Outcome {
             "[library] template ref 0x{template_ref:08x} does not resolve in any manager base"
         ));
     }
-    let providers = if let Some(plan) = F166_PROVIDERS.get() {
-        plan.clone()
+    let cached = F166_PROVIDERS
+        .get()
+        .and_then(|plans| plans.lock().ok().and_then(|plans| plans.get(index).cloned().flatten()));
+    let providers = if let Some(plan) = cached {
+        plan
     } else {
         match install_f166(lib, template_ref, &stock_table, dry) {
             Ok(plan) => {
                 if !dry {
-                    let _ = F166_PROVIDERS.set(plan.clone());
+                    if let Some(plans) = F166_PROVIDERS.get() {
+                        if let Ok(mut plans) = plans.lock() {
+                            if let Some(slot) = plans.get_mut(index) {
+                                *slot = Some(plan.clone());
+                            }
+                        }
+                    }
                 }
                 plan
             }
@@ -971,9 +1113,14 @@ fn install(lib: &Library, dry: bool) -> Outcome {
         log("[library] category fields are not writable");
         return Outcome::Fatal;
     }
-    CUSTOM_DATA_START.store(new_data_ptr + data_size, Ordering::Release);
+    let _ = CUSTOM_DATA_START.compare_exchange(
+        0,
+        new_data_ptr + data_size,
+        Ordering::AcqRel,
+        Ordering::Relaxed,
+    );
     CUSTOM_DATA_END.store(new_data_ptr + new_data_size, Ordering::Release);
-    CUSTOM_ROW_BASE.store(count, Ordering::Release);
+    let _ = CUSTOM_ROW_BASE.compare_exchange(0, count, Ordering::AcqRel, Ordering::Relaxed);
     log(&format!(
         "[library] installed: data=0x{new_data_ptr:x} (0x{new_data_size:x}) \
          table=0x{new_table_ptr:x} rows={new_count} template b=0x{:08x} tag={} \
@@ -1398,86 +1545,100 @@ pub(crate) fn start() {
 
 fn progress() -> bool {
     let Some(cfg) = CONFIG.get() else { return false };
-    if !cfg.library_enable {
-        return false;
-    }
-    if INSTALL_STATE.load(Ordering::Acquire) == 3 {
+    if !cfg.library_enable || DONE.load(Ordering::Acquire) == 1 {
         return false;
     }
     let base = crate::base();
     if base < 0x1_0000 {
         return true;
     }
-    let lib = LIBRARY.get_or_init(|| load(cfg));
-    let Some(lib) = lib.as_ref() else { return false };
+    let libraries = LIBRARIES.get_or_init(|| load(cfg));
+    let Some(libraries) = libraries.as_ref() else { return false };
+    let _ = F166_PROVIDERS.get_or_init(|| Mutex::new(vec![None; libraries.len()]));
     crate::ui::prepare();
-    if lib.station != cfg.library_station {
-        log(&format!(
-            "[library] file targets station 0x{:08x}, config targets 0x{:08x}",
-            lib.station, cfg.library_station
-        ));
-        return false;
-    }
 
-    // Station init runs once, early (before the row resolver finishes), and it
-    // is what makes the stock rows meaningful: every stock track it registers
-    // resolved through this table. Wait for that init, then copy. Registration
-    // before init would be discarded when init builds the track map.
-    let Some(station) = find_station(base, lib.station) else {
-        return true;
-    };
-    let trackmap = mem::u32(station + STATION_TRACKMAP_COUNT).unwrap_or(0);
-    if trackmap == 0 {
-        return true;
-    }
+    while NEXT_LIB.load(Ordering::Acquire) < libraries.len() {
+        let index = NEXT_LIB.load(Ordering::Acquire);
+        let lib = &libraries[index];
 
-    if INSTALL_STATE.load(Ordering::Acquire) == 0 {
-        match install(lib, cfg.library_dry_run) {
-            Outcome::Done if cfg.library_dry_run => {
-                INSTALL_STATE.store(1, Ordering::Release);
-                return false;
-            }
-            Outcome::Done => INSTALL_STATE.store(2, Ordering::Release),
-            Outcome::Retry => return true,
-            Outcome::Fatal => {
-                INSTALL_STATE.store(3, Ordering::Release);
-                return false;
+        // Station init runs once, early (before the row resolver finishes), and
+        // it is what makes the stock rows meaningful: every stock track it
+        // registers resolved through this table. Wait for that init, then copy.
+        let Some(station) = find_station(base, lib.station) else {
+            return true;
+        };
+        let trackmap = mem::u32(station + STATION_TRACKMAP_COUNT).unwrap_or(0);
+        if trackmap == 0 {
+            return true;
+        }
+
+        if PHASE.load(Ordering::Acquire) == 0 {
+            match install(index, lib, cfg.library_dry_run) {
+                Outcome::Done if cfg.library_dry_run => {
+                    NEXT_LIB.store(index + 1, Ordering::Release);
+                    continue;
+                }
+                Outcome::Done => PHASE.store(1, Ordering::Release),
+                Outcome::Retry => return true,
+                Outcome::Fatal => {
+                    log(&format!(
+                        "[library] fatal install failure on station 0x{:08x}; stopping all libraries",
+                        lib.station
+                    ));
+                    DONE.store(1, Ordering::Release);
+                    return false;
+                }
             }
         }
+
+        if PHASE.load(Ordering::Acquire) != 1 {
+            return false;
+        }
+        let bit = 1usize << index.min(63);
+        if REGISTER_LOGGED.fetch_or(bit, Ordering::AcqRel) & bit == 0 {
+            log(&format!(
+                "[library] station 0x{station:x} initialized (trackmap count={trackmap}); registering {}",
+                lib.namespace
+            ));
+        }
+        if !register_library(lib, station) {
+            return true;
+        }
+        PHASE.store(0, Ordering::Release);
+        NEXT_LIB.store(index + 1, Ordering::Release);
     }
-    if INSTALL_STATE.load(Ordering::Acquire) != 2 || REGISTERED.load(Ordering::Acquire) != 0 {
-        return false;
-    }
-    if PLANNED.swap(2, Ordering::AcqRel) == 1 {
-        log(&format!(
-            "[library] station 0x{station:x} initialized (trackmap count={trackmap}); registering"
-        ));
-    }
+    log(&format!(
+        "[library] all {} station libraries installed",
+        libraries.len()
+    ));
+    DONE.store(1, Ordering::Release);
+    false
+}
+
+fn register_library(lib: &Library, station: usize) -> bool {
     // Only register songs that have a loose AWC. A registered bank without a
     // file would make the streamer request a missing `songN.awc`.
-    let dir = resolve_path(if cfg.serve_playlist_dir.is_empty() {
-        &cfg.library_awc_dir
-    } else {
-        &cfg.serve_playlist_dir
-    });
     let available: Vec<&Song> = lib
         .songs
         .iter()
-        .filter(|s| dir.join(format!("{}.awc", s.name)).is_file())
+        .filter(|song| awc_path(&song.name).is_some())
         .collect();
     if available.len() < lib.songs.len() {
         log(&format!(
-            "[library] {}/{} songs have a loose AWC in {}",
+            "[library] {}/{} songs have a loose AWC for station 0x{:08x}",
             available.len(),
             lib.songs.len(),
-            dir.display()
+            lib.station
         ));
     }
     if available.is_empty() {
-        log("[library] no loose AWC files; nothing registered");
-        return false;
+        log(&format!(
+            "[library] no loose AWC files for station 0x{:08x}; nothing registered",
+            lib.station
+        ));
+        return true;
     }
-    let Some(manager) = get_manager() else { return true };
+    let Some(manager) = get_manager() else { return false };
     let mut ok = 0usize;
     let mut first_record = 0usize;
     for song in &available {
@@ -1505,8 +1666,7 @@ fn progress() -> bool {
         available.last().map_or("?", |s| s.name.as_str()),
         available.last().map_or(0, |s| s.duration_ms),
     ));
-    REGISTERED.store(ok.max(1), Ordering::Release);
-    false
+    true
 }
 
 fn get_manager() -> Option<usize> {

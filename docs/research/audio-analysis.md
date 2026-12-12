@@ -540,7 +540,24 @@ ONNX model behind a non-default feature:
   Mid-Level Tempo Representation", *ICASSP 2010*.
 * EBU R128 / ITU-R BS.1770 loudness standard.
 
-## 10. Confidence
+## 11. Loudness reference for preparation
+
+`tools/prepare_audio.py` does not target a streaming preset. It measures the
+decoded native reference under `samples/native_ref/**/*.wav` with ffmpeg's
+`loudnorm` filter and uses the median integrated loudness as the target. The
+single available reference (`go_easy.wav`) measures **-8.85 LUFS** integrated
+and **+0.45 dBTP** peak, so the prepare step defaults to -8.85 LUFS with a
+0 dBTP limit. The limit matters: a track with dense peaks may land one or two
+decibels below the target after limiting, which is expected and still much
+closer to the native level than a -14/-16 LUFS streaming target.
+
+This is a whole-track loudness match, not sample-accurate level matching. The
+game still applies its own station/program gain; matching the native master
+level keeps the custom track in the same perceptual range and avoids the
+"quiet custom song" problem. Add more native WAVs to the reference folder and
+the median follows them automatically.
+
+## 12. Confidence
 
 | Claim | Confidence |
 |---|---|

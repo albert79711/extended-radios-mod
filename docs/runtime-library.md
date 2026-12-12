@@ -9,13 +9,16 @@ and wrapper record, appended to the live audio-config tables. No RPF is
 written, no stock song is replaced, and no donor carrier is involved.
 
 ```
-library.bin (tail records + handle rows + wrapper handles)
+<station>/library.bin (tail records + handle rows + wrapper handles)
   -> category 0 data region  (records at stock_size + offset)
   -> category 0 row table    (10-byte {key, ref, tag} rows)
-  -> Flash FM track map      (AddTrack per wrapper handle)
+  -> that station's track map (AddTrack per wrapper handle)
 ```
 
-The AWC is a loose file served by the existing device-open hook.
+Each library file names its own station and virtual namespace. The DLL loads
+all files under `library/`, installs them in sorted path order, and registers
+each song against its file's station. The AWC is a loose file served by the
+existing device-open hook.
 
 ## Why the runtime table
 
@@ -315,30 +318,40 @@ The AWC must declare the channel id derived from its own leaf,
 
 ## Building `library.bin`
 
-For a normal user-library build, use the orchestrator. It expects
-`<target>/flash_fm/<name>.mp3` plus optional `<name>.meta`, encodes every song
-at 120k CBR, and writes the complete bundle:
+For a normal user-library build, prepare a clone of the source tree first:
+
+```sh
+python3 tools/prepare_audio.py ~/Music/gta-radio ~/Music/gta-radio-prepared
+```
+
+That trims silence, applies a clamped fade-out, normalises to the native
+reference loudness (by default the median of `samples/native_ref/**/*.wav`),
+writes 48 kHz stereo files, copies existing `.meta` files and analyzes only the
+ones that are missing. The source tree is never modified.
+
+Then build from the prepared tree:
 
 ```sh
 python3 tools/build_bundle.py \
-    --target ~/Music/gta-radio \
+    --target ~/Music/gta-radio-prepared \
     --game-dir ~/Games/GTA6 \
     --out ~/gta-radio-bundle
-# optional: --keep-build, --no-decode, --dll, --ini, --station, --bitrate
+# optional: --keep-build, --no-decode, --dll, --ini, --station-folder, --station
 ```
+
+The target may contain several station folders (`flash_fm`, `cocoteo_fm`,
+`gloriana_blues`, ...). The builder writes `<station>/<leaf>.awc` under the
+target and `<station>/library.bin` beside them, then assembles the per-station
+bundle.
 
 With `--game-dir`, the tool extracts `audio.rpf` root entry 14 (the nested
 audio-config archive), then inner entries 6/15 for `family86.bin` /
-`family166.bin`. It needs the matching `game_scarlett_master.exe` because the
-directories are encrypted. The executable is copied to a private temporary
-path, then extracted through `tools/gta6x_extract.py`, which validates the
-executable's cipher-table and payload-profile fingerprints but ignores the
-volatile ctime/mtime identity check that gta6x's CLI applies. That path is
-`%TEMP%` on Windows and `/tmp` (or a user-cache fallback) elsewhere;
-`--temp-dir` overrides it. If the stock resources are already decoded, use
-`--stock-dir` instead (no gta6x or executable). `--audio-rpf` + `--exe` is the
-explicit form. gta6x is MIT-licensed and could be vendored, but the executable
-is still needed for the encrypted directories.
+`family166.bin`, using the native `tools/rpf_audio.py` reader. It needs the
+matching `game_scarlett_master.exe` because the directories are encrypted, but
+it does not copy the executable; it reads the cipher material in place. The
+legacy `--gta6x-dir` / `GTA6X_DIR` backend still copies the executable for
+gta6x's stat-identity check. If the stock resources are already decoded, use
+`--stock-dir` instead.
 
 It also validates AWC descriptors, channel ids, packet sizes, marker counts and
 the `library.bin` header, then writes `manifest.json` and `report.txt`.
@@ -362,16 +375,24 @@ python3 tools/build_runtime_library.py \
     --family86 /tmp/library/family86_custom.bin \
     --manifest /tmp/library/manifest.json \
     --stock family86.bin \
+    --namespace Core.RadioStation.flash_fm \
     --out /tmp/library/library.bin
 ```
 
-The 100-song library now appends **600 rows**, not 400: four rows per song
-(wrapper, bank, slot, provider) plus two cloned kind-7 identity rows. The bank's
-`+0x60/+0x64` tag list must point at those per-song rows, otherwise
-`0x1140C40` treats every donor-cloned song as the same artist and the selector
-skips the custom pool after the first custom play (see
-`docs/disasm-scheduler.md` §5.6). `library.bin` is generated locally and is not
-tracked: it contains cloned config records.
+For a multi-station build, the builder calls this once per station with
+`--data-shift` and `--row-shift` equal to the tails already appended. The
+runtime installs the files in the same sorted order, so the live category's
+data size and row count match each file's shifted base. Do not mix library
+files built in separate runs: their shifts assume the same preceding set.
+
+Each song appends four rows (wrapper, bank, slot, provider) plus one cloned
+kind-7 identity row per artist tag. A single-artist song is therefore five
+rows; the bank record is truncated to `100 + 8*tag_count` bytes so the indexed
+extent and the tag count agree. The bank's `+0x60/+0x64` tag list must point at
+those per-song rows, otherwise `0x1140C40` treats every donor-cloned song as the
+same artist and the selector skips the custom pool after the first custom play
+(see `docs/disasm-scheduler.md` §5.6). `library.bin` is generated locally and is
+not tracked: it contains cloned config records.
 
 ### Per-song identity sidecar
 
@@ -449,8 +470,8 @@ Copy `probe/dist-library/` into the game's `mods` folder:
 ```
 extended-radios-probe.dll
 extended-radios.ini
-extended-radios/library.bin
-extended-radios/songs/song1.awc ...
+extended-radios/<station>/library.bin
+extended-radios/<station>/song1.awc ...
 ```
 
 `extended-radios.ini` ships with `library_dry_run=off`. Set it to `on` for a

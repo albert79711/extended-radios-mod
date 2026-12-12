@@ -261,7 +261,8 @@ Keep `gta6x` extraction in Python until the RPF9 reader is either vendored
 Do not port these just to remove Python:
 
 - The audio analyzer and marker heuristics (BPM ambiguity, beat sections,
-  energy, intro/outro, loudness). They are the active roadmap work.
+  energy, intro/outro, loudness) and the `prepare_audio.py` trim/fade/normalize
+  pass. They are the active roadmap work.
 - Loudness normalization and true-peak limiting (M6).
 - `radio_meta.py` schema evolution and `.meta` merge rules until schema v2 is
   frozen.

@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Build a complete loose-file radio bundle from a folder of songs.
+"""Build a complete loose-file radio bundle from a prepared music tree.
 
-Input layout (the station folder is selected automatically):
+Input layout (one folder per station):
 
     music/
       flash_fm/
         Midnight Drive.mp3
         Midnight Drive.meta
+      cocoteo_fm/
+        ...
+      gloriana_blues/
         ...
 
 `<name>.meta` is the per-file JSON sidecar documented in docs/song-meta.md.
@@ -14,11 +17,16 @@ The file stem becomes the stable AWC leaf after ASCII sanitizing; the sidecar
 supplies title/artist/BPM/beats/energy/intro/outro/DJ. A missing sidecar uses
 the filename as the title and "Unknown" as the artist.
 
+`tools/prepare_audio.py` produces this tree from an untouched source tree:
+trim, fade, loudness-match to the native references, and analyze missing
+sidecars. The builder writes `<station>/<leaf>.awc` under the target and one
+`<station>/library.bin` beside them.
+
 Every song is encoded at **120 kbps hard CBR** for all lengths. That is the
 known-good loose-AWC profile: 128k CBR is silent above ~160 s, while 120k has
 been verified through 308.6 s / 11 blocks.
 
-The tool also builds the family-86/166 records and `library.bin`, then
+The tool also builds the family-86/166 records and the runtime libraries, then
 optionally copies the probe DLL/config and writes a bundle report. It does not
 modify any RPF and does not include stock config/audio in the repository.
 
@@ -39,8 +47,8 @@ Example, straight from an installed game dump:
     # bundle/
     #   extended-radios-probe.dll
     #   extended-radios.ini
-    #   extended-radios/library.bin
-    #   extended-radios/songs/<leaf>.awc
+    #   extended-radios/<station>/library.bin
+    #   extended-radios/<station>/<leaf>.awc
     #   manifest.json
     #   report.txt
     #   README.txt
@@ -68,10 +76,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 import awc_mux  # noqa: E402
+import build_runtime_library  # noqa: E402
 import make_awc_from_audio  # noqa: E402
 import radio_meta  # noqa: E402
 import rpf_audio  # noqa: E402
-from family86_clone import joaat  # noqa: E402
+from family86_clone import Resource, joaat  # noqa: E402
 from make_test_awc import RATE, load_opus  # noqa: E402
 
 AUDIO_SUFFIXES = {".mp3", ".flac", ".wav", ".ogg", ".opus", ".m4a", ".aac"}
@@ -127,18 +136,164 @@ def probe_duration(path: Path) -> float:
         ) from exc
 
 
-def find_station_dir(target: Path, station_folder: str) -> Path:
-    nested = target / station_folder
-    if nested.is_dir():
-        return nested
-    if any(p.suffix.lower() in AUDIO_SUFFIXES for p in target.iterdir() if p.is_file()):
-        return target
-    raise SystemExit(
-        f"{target} has no {station_folder}/ folder and no audio files at its root"
+STATION_MAP_PATH = ROOT / "catalog/station_folders.json"
+
+
+def station_slug(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+
+
+def load_station_map(extra: str | None) -> dict[str, dict]:
+    stations: dict[str, dict] = {}
+    if STATION_MAP_PATH.is_file():
+        raw = json.loads(STATION_MAP_PATH.read_text())
+        for folder, row in raw.get("stations", {}).items():
+            stations[station_slug(folder)] = dict(row)
+    if extra:
+        path = Path(extra).expanduser()
+        try:
+            raw = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError) as exc:
+            raise SystemExit(f"cannot read station map {path}: {exc}") from exc
+        rows = raw.get("stations", raw)
+        for folder, row in rows.items():
+            if isinstance(row, str):
+                row = {"hash": row}
+            stations[station_slug(folder)] = dict(row)
+    return stations
+
+
+def resolve_station(
+    folder: str,
+    station_dir: Path,
+    args: argparse.Namespace,
+    station_map: dict[str, dict],
+    single: bool,
+) -> dict:
+    """Resolve folder -> station hash, display name and virtual namespace."""
+    row = dict(station_map.get(station_slug(folder), {}))
+    override = station_dir / "station.json"
+    if override.is_file():
+        try:
+            data = json.loads(override.read_text())
+        except (OSError, json.JSONDecodeError) as exc:
+            raise SystemExit(f"bad {override}: {exc}") from exc
+        if not isinstance(data, dict):
+            raise SystemExit(f"{override} must contain a JSON object")
+        row.update(data)
+
+    station = args.station if single and args.station else row.get("hash")
+    if not station:
+        # Fall back to a name lookup (the user may use the display name as the
+        # folder, e.g. "Back Country Radio").
+        for candidate in station_map.values():
+            if station_slug(candidate.get("name", "")) == station_slug(folder):
+                station = candidate.get("hash")
+                row = {**candidate, **row}
+                break
+    if not station:
+        raise SystemExit(
+            f"unknown station folder {folder!r}; add {station_dir / 'station.json'} "
+            "with {\"hash\": \"0x...\", \"namespace\": \"Core.RadioStation....\"} "
+            "or pass --station"
+        )
+    try:
+        value = int(str(station), 0)
+    except ValueError as exc:
+        raise SystemExit(f"bad station hash {station!r} for {folder}") from exc
+    namespace = row.get("namespace") or f"Core.RadioStation.{folder}"
+    return {
+        "folder": folder,
+        "dir": station_dir,
+        "hash": f"0x{value:08x}",
+        "name": row.get("name") or folder.replace("_", " ").title(),
+        "namespace": namespace,
+        "kind": row.get("kind") or "unknown",
+    }
+
+
+def discover_stations(target: Path, args: argparse.Namespace) -> tuple[list[dict], bool]:
+    """Return station descriptors and whether the source tree is flat."""
+    station_map = load_station_map(args.station_map)
+    root_audio = any(
+        path.is_file() and path.suffix.lower() in AUDIO_SUFFIXES for path in target.iterdir()
     )
+    single = bool(args.station_folder) or root_audio
+
+    if args.station_folder:
+        folder_dir = target / args.station_folder
+        nested_audio = folder_dir.is_dir() and any(
+            path.is_file() and path.suffix.lower() in AUDIO_SUFFIXES
+            for path in folder_dir.iterdir()
+        )
+        flat = not nested_audio
+        if flat and not root_audio:
+            raise SystemExit(
+                f"{target} has no {args.station_folder}/ folder with audio and no audio at its root"
+            )
+        station_dir = target if flat else folder_dir
+        station = resolve_station(args.station_folder, station_dir, args, station_map, True)
+        if station["kind"] == "talk" and not args.allow_talk:
+            raise SystemExit(
+                f"{args.station_folder} is a talk station; its music group is not 0xB2. "
+                "Pass --allow-talk only for an explicit experiment."
+            )
+        return [station], flat
+    if root_audio:
+        folder = args.station_folder or DEFAULT_STATION_FOLDER
+        station = resolve_station(folder, target, args, station_map, True)
+        if station["kind"] == "talk" and not args.allow_talk:
+            raise SystemExit(
+                f"{folder} is a talk station; its music group is not 0xB2. "
+                "Pass --allow-talk only for an explicit experiment."
+            )
+        return [station], True
+
+    candidates: list[tuple[str, Path]] = []
+    for path in sorted(target.iterdir(), key=lambda p: p.name.lower()):
+        if not path.is_dir() or path.name.startswith("."):
+            continue
+        if any(p.suffix.lower() in AUDIO_SUFFIXES for p in path.iterdir() if p.is_file()):
+            candidates.append((path.name, path))
+    if not candidates:
+        raise SystemExit(f"no station folders with audio found under {target}")
+
+    stations: list[dict] = []
+    seen: dict[str, str] = {}
+    for folder, path in candidates:
+        try:
+            station = resolve_station(folder, path, args, station_map, False)
+        except SystemExit as exc:
+            # Ignore non-station folders such as "source" when the map knows
+            # nothing about them; a folder with station.json still resolves.
+            if (path / "station.json").is_file():
+                raise
+            log(f"  skip {folder}: {exc}")
+            continue
+        if station["hash"] in seen:
+            raise SystemExit(
+                f"{folder} and {seen[station['hash']]} both map to {station['hash']}"
+            )
+        if station["kind"] == "talk" and not args.allow_talk:
+            log(f"  skip {folder}: talk station; its music group is not 0xB2")
+            continue
+        if station["kind"] == "premixed":
+            log(f"  note: {folder} is premixed; testing an extra music wrapper there is experimental")
+        seen[station["hash"]] = folder
+        stations.append(station)
+    if not stations:
+        raise SystemExit(f"no recognised station folders under {target}")
+    return stations, False
 
 
-def collect_songs(station_dir: Path, target: Path) -> list[dict]:
+
+def collect_songs(
+    station_dir: Path,
+    target: Path,
+    used: set[str] | None = None,
+    leaf_prefix: str | None = None,
+) -> list[dict]:
     files = sorted(
         (p for p in station_dir.iterdir() if p.is_file() and p.suffix.lower() in AUDIO_SUFFIXES),
         key=lambda p: p.name.lower(),
@@ -148,10 +303,12 @@ def collect_songs(station_dir: Path, target: Path) -> list[dict]:
     if len(files) > MAX_SONGS:
         raise SystemExit(f"{len(files)} songs exceeds the {MAX_SONGS}-song library limit")
 
-    used: set[str] = set()
+    used = used if used is not None else set()
     songs: list[dict] = []
     for path in files:
         leaf = sanitize_leaf(path.stem)
+        if leaf in used and leaf_prefix:
+            leaf = sanitize_leaf(f"{leaf_prefix}_{path.stem}")
         base = leaf
         n = 2
         while leaf in used:
@@ -395,7 +552,7 @@ def run(cmd: list[str], what: str, cwd: Path | None = None) -> None:
         raise SystemExit(f"{what} failed with exit code {proc.returncode}")
 
 
-def copy_runtime(out: Path, station: str, args: argparse.Namespace) -> list[str]:
+def copy_runtime(out: Path, stations: list[dict], args: argparse.Namespace) -> list[str]:
     warnings: list[str] = []
     dll = Path(args.dll).expanduser() if args.dll else (
         ROOT / "probe/target/x86_64-pc-windows-msvc/release/extended_radios_probe.dll"
@@ -410,11 +567,11 @@ def copy_runtime(out: Path, station: str, args: argparse.Namespace) -> list[str]
     ini = Path(args.ini).expanduser() if args.ini else ROOT / "probe/config-library.ini"
     if ini.is_file():
         text = ini.read_text()
-        text = re.sub(
-            r"(?m)^library_station\s*=.*$",
-            f"library_station={station}",
-            text,
-        )
+        text = re.sub(r"(?m)^library_station\s*=.*\n?", "", text)
+        # Do not bake relative paths into the INI. The DLL resolves the
+        # defaults beside itself, which is what the AWC serve hook needs.
+        text = re.sub(r"(?m)^library_dir\s*=.*\n?", "", text)
+        text = re.sub(r"(?m)^library_awc_dir\s*=.*\n?", "", text)
         (out / "extended-radios.ini").write_text(text)
     else:
         warnings.append(f"config ini not found ({ini}); copy extended-radios.ini manually")
@@ -424,43 +581,49 @@ def copy_runtime(out: Path, station: str, args: argparse.Namespace) -> list[str]
 def write_report(
     out: Path,
     target: Path,
-    station: str,
     bitrate: int,
-    songs: list[dict],
-    manifest: dict,
+    stations: list[dict],
     warnings: list[str],
 ) -> None:
     lines = [
         "Extended Radios bundle report",
         f"generated: {dt.datetime.now().isoformat(timespec='seconds')}",
         f"input: {target}",
-        f"station: {station}",
+        f"stations: {len(stations)}",
         f"bitrate: {bitrate} bps hard CBR",
-        f"songs: {len(songs)}",
         "",
-        f"{'leaf':24} {'title':24} {'artist':22} {'bpm':>5} {'dur':>8} {'blocks':>6} {'bytes':>9} {'beats':>6}",
-        "-" * 118,
     ]
     total_bytes = 0
     total_seconds = 0.0
-    by_name = {song["name"]: song for song in manifest.get("songs", [])}
-    for song in songs:
-        info = song["info"]
-        total_bytes += info["bytes"]
-        total_seconds += info["duration_s"]
-        title = song.get("title") or song["leaf"]
-        artist = song.get("artist") or "Unknown"
-        bpm = f"{song['bpm']:.1f}" if song.get("bpm") else "?"
-        lines.append(
-            f"{song['leaf'][:24]:24} {title[:24]:24} {artist[:22]:22} {bpm:>5} "
-            f"{info['duration_s']:8.2f} {info['blocks']:6d} {info['bytes']:9d} "
-            f"{info['markers'].get('BEAT', 0):6d}"
-        )
+    total_songs = 0
+    for station in stations:
+        songs = station["songs"]
+        total_songs += len(songs)
+        lines += [
+            f"== {station['name']} ({station['folder']})  {station['hash']}",
+            f"   namespace: {station['namespace']}",
+            f"   library:   {station['library_bytes']} bytes, {station['library_rows']} rows",
+            "",
+            f"{'leaf':24} {'title':24} {'artist':22} {'bpm':>5} {'dur':>8} {'blocks':>6} {'bytes':>9} {'beats':>6}",
+            "-" * 118,
+        ]
+        for song in songs:
+            info = song["info"]
+            total_bytes += info["bytes"]
+            total_seconds += info["duration_s"]
+            title = song.get("title") or song["leaf"]
+            artist = song.get("artist") or "Unknown"
+            bpm = f"{song['bpm']:.1f}" if song.get("bpm") else "?"
+            lines.append(
+                f"{song['leaf'][:24]:24} {title[:24]:24} {artist[:22]:22} {bpm:>5} "
+                f"{info['duration_s']:8.2f} {info['blocks']:6d} {info['bytes']:9d} "
+                f"{info['markers'].get('BEAT', 0):6d}"
+            )
+        lines.append("")
     lines += [
-        "",
+        f"total songs: {total_songs}",
         f"total audio: {total_seconds/3600:.2f} h",
         f"total AWC: {total_bytes/1024/1024:.1f} MiB",
-        f"library rows: {manifest.get('build', {}).get('library_rows', '?')}",
         f"bundle dir: {out}",
     ]
     if warnings:
@@ -468,24 +631,33 @@ def write_report(
         lines += [f"- {warning}" for warning in warnings]
     (out / "report.txt").write_text("\n".join(lines) + "\n")
 
+    station_lines = "\n".join(
+        f"  {station['name']}: {station['folder']} ({station['hash']}), "
+        f"{len(station['songs'])} songs"
+        for station in stations
+    )
     readme = f"""Extended Radios generated bundle
 
 Copy the contents of this folder into the game's `mods` folder:
 
   extended-radios-probe.dll
   extended-radios.ini
-  extended-radios/library.bin
-  extended-radios/songs/<leaf>.awc
+  extended-radios/<station>/library.bin
+  extended-radios/<station>/<leaf>.awc
 
-Station: {station}
-Songs: {len(songs)}
+Stations:
+{station_lines}
+
+Songs: {total_songs}
 Profile: {bitrate} bps hard CBR (all lengths)
 
-The library appends clean custom records; stock Flash FM songs remain. Tune to
-Flash FM after loading a save. The sidecar title/artist/BPM are in library.bin
-v2 and the AWC 0xBD marker stream. See report.txt for per-song details.
+The libraries append clean custom records; stock songs remain. Tune to any
+listed station after loading a save. The sidecar title/artist/BPM are in the
+per-station library files and the AWC 0xBD marker stream. See report.txt for
+per-song details.
 """
     (out / "README.txt").write_text(readme)
+
 
 
 def find_gta6x(explicit: str | None) -> Path | None:
@@ -674,12 +846,249 @@ def extract_stock(args: argparse.Namespace, out: Path) -> tuple[Path, Path]:
     return family86, family166
 
 
+def library_header(path: Path) -> dict:
+    raw = path.read_bytes()
+    if raw[:4] != b"ERLX" or len(raw) < 0x38:
+        raise SystemExit(f"{path} is not an ERLX library")
+    fields = struct.unpack_from("<4sIIIIIIIIIIIII", raw, 0)
+    (
+        _magic,
+        _version,
+        station,
+        songs,
+        data_len,
+        rows,
+        template,
+        names_len,
+        rows_off,
+        data_off,
+        names_off,
+        stock_data,
+        stock_rows,
+        namespace_len,
+    ) = fields
+    return {
+        "station": station,
+        "songs": songs,
+        "data_len": data_len,
+        "rows": rows,
+        "template": template,
+        "names_len": names_len,
+        "rows_off": rows_off,
+        "data_off": data_off,
+        "names_off": names_off,
+        "stock_data": stock_data,
+        "stock_rows": stock_rows,
+        "namespace_len": namespace_len,
+    }
+
+
+def verify_library(
+    path: Path,
+    station: str,
+    expected_data: int,
+    expected_rows: int,
+) -> dict:
+    info = library_header(path)
+    if info["station"] != int(station, 0):
+        raise SystemExit(f"{path}: station 0x{info['station']:08x} != {station}")
+    if info["stock_data"] != expected_data:
+        raise SystemExit(
+            f"{path}: stock_data {info['stock_data']} != expected {expected_data}"
+        )
+    if info["stock_rows"] != expected_rows:
+        raise SystemExit(f"{path}: stock_rows {info['stock_rows']} != expected {expected_rows}")
+    raw = path.read_bytes()
+    rows_off = info["rows_off"]
+    for index in range(info["rows"]):
+        at = rows_off + index * 10
+        b = struct.unpack_from("<I", raw, at + 4)[0]
+        tag = struct.unpack_from("<H", raw, at + 8)[0]
+        if tag == 2 and not (expected_data <= b < expected_data + info["data_len"]):
+            raise SystemExit(
+                f"{path}: row {index} points at 0x{b:x}, outside "
+                f"0x{expected_data:x}..0x{expected_data + info['data_len']:x}"
+            )
+    for index in range(info["songs"]):
+        handle = struct.unpack_from("<I", raw, 0x38 + index * 40)[0]
+        row = handle & 0x7FFFF
+        if not (expected_rows <= row < expected_rows + info["rows"]):
+            raise SystemExit(
+                f"{path}: song {index} handle row {row} outside "
+                f"{expected_rows}..{expected_rows + info['rows']}"
+            )
+    return info
+
+
+def build_station(
+    station: dict,
+    args: argparse.Namespace,
+    stock86: Path,
+    stock166: Path,
+    used_leaves: set[str],
+    data_shift: int,
+    row_shift: int,
+) -> tuple[dict, int, int]:
+    folder = station["folder"]
+    station_dir: Path = station["dir"]
+    log(f"[station] {station['name']} ({folder}) -> {station['hash']}")
+
+    songs = collect_songs(station_dir, args.out_target, used_leaves, folder)
+    log(f"  {len(songs)} songs, bitrate={args.bitrate} CBR")
+    build_dir = args.out / "build" / folder
+    build_dir.mkdir(parents=True, exist_ok=True)
+    batch_path = build_dir / "meta.json"
+    write_batch(batch_path, station["hash"], songs)
+    metas = radio_meta.load(batch_path)
+
+    awc_dir = args.awc_root / folder
+    awc_dir.mkdir(parents=True, exist_ok=True)
+    local_warnings: list[str] = []
+    tasks = []
+    for index, song in enumerate(songs, start=1):
+        meta = radio_meta.get(metas, song["leaf"])
+        awc_path = awc_dir / f"{song['leaf']}.awc"
+        tasks.append((index, song, meta, awc_path, args.bitrate, args.encoder))
+
+    has_libopus = False
+    if args.encoder in ("auto", "libopus"):
+        try:
+            load_opus()
+            has_libopus = True
+        except (OSError, AttributeError) as exc:
+            if args.encoder == "libopus":
+                raise SystemExit(f"libopus requested but not available: {exc}") from exc
+    jobs = args.jobs if args.jobs > 0 else min(16, os.cpu_count() or 1)
+    jobs = max(1, min(jobs, len(tasks)))
+    if has_libopus and jobs > 1:
+        log("  libopus ctypes encoder is single-threaded; using 1 job")
+        jobs = 1
+    if jobs > 1:
+        log(f"  {jobs} parallel encodes")
+
+    if jobs == 1:
+        results = map(encode_task, tasks)
+        executor = None
+    else:
+        executor = ThreadPoolExecutor(max_workers=jobs)
+        results = executor.map(encode_task, tasks)
+    try:
+        for index, duration, size, task_warnings in results:
+            song = songs[index - 1]
+            meta = radio_meta.get(metas, song["leaf"])
+            song["encoded_duration_s"] = duration
+            song["entry"]["duration_ms"] = int(round(duration * 1000))
+            song["awc_path"] = awc_dir / f"{song['leaf']}.awc"
+            song["title"] = meta.title
+            song["artist"] = ", ".join(meta.artists)
+            song["bpm"] = meta.bpm
+            local_warnings.extend(task_warnings)
+            log(
+                f"  [{index}/{len(songs)}] {song['leaf']} -> {duration:.2f}s, "
+                f"{size/1024/1024:.2f} MiB"
+            )
+    finally:
+        if executor is not None:
+            executor.shutdown(wait=True, cancel_futures=True)
+
+    # The encoded duration is authoritative: write the batch the config and
+    # library builders consume after all audio has been rounded to 20 ms frames.
+    write_batch(batch_path, station["hash"], songs)
+
+    log("  building family-86/166 records")
+    lib_dir = build_dir / "library"
+    run(
+        [
+            sys.executable,
+            "tools/build_custom_library.py",
+            "--family86",
+            str(stock86),
+            "--family166",
+            str(stock166),
+            "--station",
+            station["hash"],
+            "--count",
+            str(len(songs)),
+            "--meta",
+            str(batch_path),
+            "--out-dir",
+            str(lib_dir),
+        ],
+        f"{folder} family-86/166 library",
+    )
+    manifest = json.loads((lib_dir / "manifest.json").read_text())
+
+    custom = (lib_dir / "family86_custom.bin").read_bytes()
+    stock = stock86.read_bytes()
+    stock_res = Resource.parse(stock)
+    blob, summary = build_runtime_library.build(
+        custom,
+        stock,
+        manifest,
+        build_runtime_library.DEFAULT_PROVIDER,
+        namespace=station["namespace"],
+        data_shift=data_shift,
+        row_shift=row_shift,
+    )
+    library_path = args.library_root / folder / "library.bin"
+    library_path.parent.mkdir(parents=True, exist_ok=True)
+    library_path.write_bytes(blob)
+    expected_data = stock_res.data_size + data_shift
+    expected_rows = len(stock_res.rows) + row_shift
+    info = verify_library(
+        library_path,
+        station["hash"],
+        expected_data,
+        expected_rows,
+    )
+    log(
+        f"  library: {len(blob)} bytes, {info['songs']} songs, "
+        f"{info['rows']} rows, data +{info['data_len']} @ +0x{data_shift:x}"
+    )
+
+    log("  validating")
+    for song in songs:
+        song_info, song_warnings = validate_song(
+            song["awc_path"], song["leaf"], song["encoded_duration_s"], not args.no_decode
+        )
+        song["info"] = song_info
+        local_warnings.extend(song_warnings)
+
+    station_result = {
+        **station,
+        "songs": songs,
+        "manifest": manifest,
+        "library": info,
+        "library_path": str(library_path),
+        "library_rows": info["rows"],
+        "library_bytes": len(blob),
+        "awc_dir": awc_dir,
+        "rows": info["rows"],
+        "warnings": local_warnings,
+    }
+    return station_result, summary["data_len"], summary["row_count"]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--target", required=True, help="folder containing <station>/<name>.mp3 + .meta")
+    ap.add_argument("--target", required=True, help="prepared tree with <station>/<audio> + .meta")
     ap.add_argument("--out", required=True, help="output bundle folder")
-    ap.add_argument("--station-folder", default=DEFAULT_STATION_FOLDER)
-    ap.add_argument("--station", default=DEFAULT_STATION, help="station hash, default Flash FM")
+    ap.add_argument("--station-folder", help="build one station folder (or a flat tree)")
+    ap.add_argument("--station", help="override the station hash for a single station")
+    ap.add_argument(
+        "--allow-talk",
+        action="store_true",
+        help="attempt talk stations too (their music group is not 0xB2; experimental)",
+    )
+    ap.add_argument(
+        "--station-map",
+        help="extra JSON map of folder -> {hash, namespace, name}",
+    )
+    ap.add_argument("--awc-dir", help="where to write <station>/<leaf>.awc (default: target)")
+    ap.add_argument(
+        "--library-dir",
+        help="where to write <station>/library.bin (default: target)",
+    )
     ap.add_argument("--stock-dir", help="folder with already-decoded family86.bin and family166.bin")
     ap.add_argument("--family86", help="decoded family-86 resource")
     ap.add_argument("--family166", help="decoded family-166 resource")
@@ -720,19 +1129,30 @@ def main() -> int:
         raise SystemExit("--bitrate must be between 1 and 192000")
     if args.jobs < 0:
         raise SystemExit("--jobs must be 0 (auto) or positive")
-    station = args.station
-    try:
-        int(station, 0)
-    except ValueError as exc:
-        raise SystemExit(f"bad --station {station!r}") from exc
-    station = f"0x{int(station, 0):08x}"
+    if args.station:
+        try:
+            int(args.station, 0)
+        except ValueError as exc:
+            raise SystemExit(f"bad --station {args.station!r}") from exc
+        args.station = f"0x{int(args.station, 0):08x}"
 
-    target = Path(args.target).expanduser().resolve()
-    out = Path(args.out).expanduser().resolve()
-    if not target.is_dir():
-        raise SystemExit(f"target folder not found: {target}")
-    if out == target or target in out.parents:
+    args.out_target = Path(args.target).expanduser().resolve()
+    args.out = Path(args.out).expanduser().resolve()
+    if not args.out_target.is_dir():
+        raise SystemExit(f"target folder not found: {args.out_target}")
+    if args.out == args.out_target or args.out_target in args.out.parents:
         raise SystemExit("--out must be outside the input folder")
+
+    args.awc_root = (
+        Path(args.awc_dir).expanduser().resolve() if args.awc_dir else args.out_target
+    )
+    args.library_root = (
+        Path(args.library_dir).expanduser().resolve()
+        if args.library_dir
+        else args.out_target
+    )
+    args.awc_root.mkdir(parents=True, exist_ok=True)
+    args.library_root.mkdir(parents=True, exist_ok=True)
 
     stock86 = Path(args.family86).expanduser() if args.family86 else None
     stock166 = Path(args.family166).expanduser() if args.family166 else None
@@ -741,177 +1161,134 @@ def main() -> int:
         stock86 = stock86 or stock_dir / "family86.bin"
         stock166 = stock166 or stock_dir / "family166.bin"
     if not stock86 or not stock86.is_file() or not stock166 or not stock166.is_file():
-        stock86, stock166 = extract_stock(args, out)
+        stock86, stock166 = extract_stock(args, args.out)
     stock86 = stock86.resolve()
     stock166 = stock166.resolve()
 
-    station_dir = find_station_dir(target, args.station_folder)
-    log(f"[1/6] scanning {station_dir}")
-    songs = collect_songs(station_dir, target)
-    log(f"      {len(songs)} songs, bitrate={args.bitrate} CBR")
+    stations, _flat = discover_stations(args.out_target, args)
+    log(f"[1/6] scanning {len(stations)} station folders")
 
-    build = out / "build"
-    bundle = out / BUNDLE_DIR
-    songs_dir = bundle / "songs"
+    build = args.out / "build"
+    bundle = args.out / BUNDLE_DIR
     bundle.mkdir(parents=True, exist_ok=True)
-    shutil.rmtree(songs_dir, ignore_errors=True)
-    songs_dir.mkdir(parents=True, exist_ok=True)
+    # Generated layout is one folder per radio station, with that station's
+    # library.bin beside its AWCs. Remove the old songs/ and library/ grouping
+    # (and any stale station output) before assembling.
+    shutil.rmtree(bundle / "songs", ignore_errors=True)
+    shutil.rmtree(bundle / "library", ignore_errors=True)
+    (bundle / "library.bin").unlink(missing_ok=True)
+    for station in stations:
+        shutil.rmtree(bundle / station["folder"], ignore_errors=True)
     build.mkdir(parents=True, exist_ok=True)
-
-    batch_path = build / "meta.json"
-    write_batch(batch_path, station, songs)
-    metas = radio_meta.load(batch_path)
 
     warnings: list[str] = []
     if args.bitrate != DEFAULT_BITRATE:
         warnings.append(
             f"non-default bitrate {args.bitrate}; 120000 CBR is the validated loose-AWC profile"
         )
-    log("[2/6] encoding AWCs")
-    tasks = []
-    for index, song in enumerate(songs, start=1):
-        meta = radio_meta.get(metas, song["leaf"])
-        awc_path = songs_dir / f"{song['leaf']}.awc"
-        tasks.append((index, song, meta, awc_path, args.bitrate, args.encoder))
-    has_libopus = False
-    if args.encoder in ("auto", "libopus"):
+
+    used_leaves: set[str] = set()
+    data_shift = 0
+    row_shift = 0
+    station_results: list[dict] = []
+    log("[2/6] encoding AWCs, building records and per-station libraries")
+    for station in stations:
         try:
-            load_opus()
-            has_libopus = True
-        except (OSError, AttributeError) as exc:
-            if args.encoder == "libopus":
-                raise SystemExit(f"libopus requested but not available: {exc}") from exc
-    jobs = args.jobs if args.jobs > 0 else min(16, os.cpu_count() or 1)
-    jobs = max(1, min(jobs, len(tasks)))
-    if has_libopus and jobs > 1:
-        log("      libopus ctypes encoder is single-threaded; using 1 job")
-        jobs = 1
-    if jobs > 1:
-        log(f"      {jobs} parallel encodes")
-    if jobs == 1:
-        results = map(encode_task, tasks)
-        executor = None
-    else:
-        executor = ThreadPoolExecutor(max_workers=jobs)
-        results = executor.map(encode_task, tasks)
-    try:
-        for index, duration, size, task_warnings in results:
-            song = songs[index - 1]
-            meta = radio_meta.get(metas, song["leaf"])
-            song["encoded_duration_s"] = duration
-            song["entry"]["duration_ms"] = int(round(duration * 1000))
-            song["awc_path"] = songs_dir / f"{song['leaf']}.awc"
-            song["title"] = meta.title
-            song["artist"] = ", ".join(meta.artists)
-            song["bpm"] = meta.bpm
-            warnings.extend(task_warnings)
-            log(
-                f"  [{index}/{len(songs)}] {song['leaf']} -> {duration:.2f}s, "
-                f"{size/1024/1024:.2f} MiB"
+            result, data_delta, row_delta = build_station(
+                station,
+                args,
+                stock86,
+                stock166,
+                used_leaves,
+                data_shift,
+                row_shift,
             )
-    finally:
-        if executor is not None:
-            executor.shutdown(wait=True, cancel_futures=True)
+        except SystemExit:
+            raise
+        except Exception as exc:  # noqa: BLE001 - one station must not hide the rest
+            raise SystemExit(f"{station['folder']}: {exc}") from exc
+        station_results.append(result)
+        warnings.extend(result["warnings"])
+        data_shift += data_delta
+        row_shift += row_delta
 
-    # The encoded duration is authoritative: write the batch the config and
-    # library builders consume after all audio has been rounded to 20 ms frames.
-    write_batch(batch_path, station, songs)
+    log("[3/6] assembling bundle")
+    all_manifest_songs: list[dict] = []
+    for station in station_results:
+        folder = station["folder"]
+        station_out = bundle / folder
+        station_out.mkdir(parents=True, exist_ok=True)
+        for song in station["songs"]:
+            shutil.copy2(song["awc_path"], station_out / song["awc_path"].name)
+        shutil.copy2(station["library_path"], station_out / "library.bin")
+        info_by_leaf = {song["leaf"]: song["info"] for song in station["songs"]}
+        source_by_leaf = {song["leaf"]: song["entry"]["source"] for song in station["songs"]}
+        for song in station["manifest"].get("songs", []):
+            leaf = song.get("name")
+            if leaf in info_by_leaf:
+                song["awc_info"] = info_by_leaf[leaf]
+                song["source"] = source_by_leaf[leaf]
+            song["station"] = station["hash"]
+            song["station_folder"] = folder
+            all_manifest_songs.append(song)
 
-    log("[3/6] building family-86/166 records and library.bin")
-    lib_dir = build / "library"
-    run(
-        [
-            sys.executable,
-            "tools/build_custom_library.py",
-            "--family86",
-            str(stock86),
-            "--family166",
-            str(stock166),
-            "--station",
-            station,
-            "--count",
-            str(len(songs)),
-            "--meta",
-            str(batch_path),
-            "--out-dir",
-            str(lib_dir),
-        ],
-        "family-86/166 library",
-    )
-    library_bin = lib_dir / "library.bin"
-    run(
-        [
-            sys.executable,
-            "tools/build_runtime_library.py",
-            "--family86",
-            str(lib_dir / "family86_custom.bin"),
-            "--manifest",
-            str(lib_dir / "manifest.json"),
-            "--stock",
-            str(stock86),
-            "--out",
-            str(library_bin),
-        ],
-        "runtime library.bin",
-    )
-    shutil.copy2(library_bin, bundle / "library.bin")
-    manifest = json.loads((lib_dir / "manifest.json").read_text())
-    expected_rows = sum(
-        4 + len(song.get("family86", {}).get("kind7_rows", []))
-        for song in manifest.get("songs", [])
-    )
-
-    log("[4/6] validating")
-    for song in songs:
-        info, song_warnings = validate_song(
-            song["awc_path"], song["leaf"], song["encoded_duration_s"], not args.no_decode
-        )
-        song["info"] = info
-        warnings.extend(song_warnings)
-    raw = library_bin.read_bytes()
-    if raw[:4] != b"ERLX" or len(raw) < 0x38:
-        raise SystemExit("library.bin is not an ERLX file")
-    fields = struct.unpack_from("<4sIIIIIIIIIIIII", raw, 0)
-    library_station, library_songs, library_rows = fields[2], fields[3], fields[5]
-    if library_station != int(station, 0):
-        warnings.append(
-            f"library.bin station 0x{library_station:08x} != requested {station}"
-        )
-    if library_songs != len(songs):
-        warnings.append(f"library.bin has {library_songs} songs, expected {len(songs)}")
-    if library_rows != expected_rows:
-        warnings.append(f"library.bin has {library_rows} rows, expected {expected_rows}")
+    log("[4/6] validating libraries")
+    data_cursor = Resource.parse(stock86.read_bytes()).data_size
+    row_cursor = len(Resource.parse(stock86.read_bytes()).rows)
+    for station in station_results:
+        info = station["library"]
+        if info["stock_data"] != data_cursor:
+            raise SystemExit(
+                f"{station['folder']}: library data base 0x{info['stock_data']:x} "
+                f"!= expected 0x{data_cursor:x}"
+            )
+        if info["stock_rows"] != row_cursor:
+            raise SystemExit(
+                f"{station['folder']}: library row base {info['stock_rows']} "
+                f"!= expected {row_cursor}"
+            )
+        data_cursor += info["data_len"]
+        row_cursor += info["rows"]
+    log(f"  cumulative: data 0x{data_cursor:x}, rows {row_cursor}")
 
     log("[5/6] writing bundle files")
-    runtime_warnings = copy_runtime(out, station, args)
+    runtime_warnings = copy_runtime(args.out, station_results, args)
     warnings.extend(runtime_warnings)
-    info_by_leaf = {song["leaf"]: song["info"] for song in songs}
-    source_by_leaf = {song["leaf"]: song["entry"]["source"] for song in songs}
-    for song in manifest.get("songs", []):
-        leaf = song.get("name")
-        if leaf in info_by_leaf:
-            song["awc_info"] = info_by_leaf[leaf]
-            song["source"] = source_by_leaf[leaf]
-    manifest["build"] = {
-        "generated": dt.datetime.now().isoformat(timespec="seconds"),
-        "target": str(target),
-        "station": station,
-        "bitrate": args.bitrate,
-        "songs": len(songs),
-        "library_rows": library_rows,
-        "library_bytes": len(raw),
-        "warnings": warnings,
+    manifest_out = {
+        "stations": [
+            {
+                "folder": station["folder"],
+                "name": station["name"],
+                "hash": station["hash"],
+                "namespace": station["namespace"],
+                "songs": len(station["songs"]),
+                "library": station["library"],
+            }
+            for station in station_results
+        ],
+        "songs": all_manifest_songs,
+        "build": {
+            "generated": dt.datetime.now().isoformat(timespec="seconds"),
+            "target": str(args.out_target),
+            "bitrate": args.bitrate,
+            "stations": len(station_results),
+            "songs": len(all_manifest_songs),
+            "library_rows": sum(station["library_rows"] for station in station_results),
+            "warnings": warnings,
+        },
     }
-    (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    write_report(out, target, station, args.bitrate, songs, manifest, warnings)
+    (args.out / "manifest.json").write_text(json.dumps(manifest_out, indent=2) + "\n")
+    write_report(args.out, args.out_target, args.bitrate, station_results, warnings)
 
     if not args.keep_build:
         shutil.rmtree(build, ignore_errors=True)
 
     log("[6/6] done")
-    log(f"  bundle: {out}")
-    log(f"  songs:  {len(songs)}")
-    log(f"  AWC:    {sum(song['info']['bytes'] for song in songs)/1024/1024:.1f} MiB")
+    log(f"  bundle: {args.out}")
+    log(f"  stations: {len(station_results)}")
+    log(f"  songs:  {len(all_manifest_songs)}")
+    total_bytes = sum(song["info"]["bytes"] for station in station_results for song in station["songs"])
+    log(f"  AWC:    {total_bytes/1024/1024:.1f} MiB")
     if warnings:
         log(f"  warnings: {len(warnings)} (see report.txt)")
         for warning in warnings[:8]:

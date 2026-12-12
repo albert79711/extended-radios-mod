@@ -2697,15 +2697,27 @@ fn bank_key(path: &str) -> String {
 
 fn playlist_scan(dir: &str) -> Vec<String> {
     let mut files = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(dir) {
+    let mut add = |dir: &std::path::Path| {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let is_awc = path
+                    .extension()
+                    .map(|ext| ext.to_string_lossy().eq_ignore_ascii_case("awc"))
+                    .unwrap_or(false);
+                if is_awc {
+                    files.push(path.display().to_string());
+                }
+            }
+        }
+    };
+    let root = std::path::Path::new(dir);
+    add(root);
+    if let Ok(entries) = std::fs::read_dir(root) {
         for entry in entries.flatten() {
             let path = entry.path();
-            let is_awc = path
-                .extension()
-                .map(|ext| ext.to_string_lossy().eq_ignore_ascii_case("awc"))
-                .unwrap_or(false);
-            if is_awc {
-                files.push(path.display().to_string());
+            if path.is_dir() {
+                add(&path);
             }
         }
     }
@@ -2782,8 +2794,24 @@ fn is_donor_leaf(config: &crate::Config, leaf: &str) -> bool {
 /// Prefer a file generated specifically for this donor leaf
 /// (`<playlist_dir>\<leaf>.awc`), so its AWC already declares the right id.
 fn playlist_leaf_file(dir: &str, leaf: &str) -> Option<String> {
-    let path = std::path::Path::new(dir).join(format!("{leaf}.awc"));
-    path.is_file().then(|| path.display().to_string())
+    let root = std::path::Path::new(dir);
+    let flat = root.join(format!("{leaf}.awc"));
+    if flat.is_file() {
+        return Some(flat.display().to_string());
+    }
+    if let Ok(entries) = std::fs::read_dir(root) {
+        let mut entries: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+        entries.sort();
+        for entry in entries {
+            if entry.is_dir() {
+                let nested = entry.join(format!("{leaf}.awc"));
+                if nested.is_file() {
+                    return Some(nested.display().to_string());
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Wraps the streaming bank reader's device open (`call 0x142A89670`). The

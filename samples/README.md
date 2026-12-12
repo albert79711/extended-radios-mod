@@ -31,7 +31,16 @@ python3 tools/update_sample_meta.py samples/flash_fm \
   --bpm 120 --intro 0.5 --outro 56.5 --energy 0,19,38 --dj 10,30
 ```
 
-Use a real analyzer later for musical BPM/beat sections.
+Use a real analyzer later for musical BPM/beat sections. To build a prepared
+clone from a multi-station source tree (trim, fade, native loudness match, and
+missing sidecars), run:
+
+```sh
+python3 tools/prepare_audio.py samples /tmp/opencode/prepared-samples \
+  --only flash_fm
+```
+
+`samples/native_ref/*.wav` is the loudness reference used by default.
 
 Build the deployable bundle with:
 

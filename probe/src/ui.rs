@@ -31,7 +31,6 @@ const RVA_ARTIST_TEXT: usize = 0x04C0_BD00;
 /// `entity[2] -> station hash` (the same helper the getter uses).
 const RVA_STATION_OF: usize = 0x04C0_8790;
 const RVA_DICT_LOOKUP: usize = 0x004F_FE10;
-const LIBRARY_STATION: u32 = 0x8929_0E4E;
 const PROGRAM_CURRENT_TRACK: usize = 0x2F8;
 
 /// `0x4C0BBD0` / `0x4C0BD00`: push rsi; sub rsp,0x50; mov rax,[rcx]; ...
@@ -253,10 +252,10 @@ fn station_of(entity: *const u64) -> u32 {
 }
 
 /// The station timeline is shared, so the active program's current slot is the
-/// right answer for every entity tuned to this station. Only the library
-/// station can hold our custom songs.
+/// right answer for every entity tuned to this station. Only stations with a
+/// custom library can hold our songs.
 fn active_slot(station: u32) -> u32 {
-    if station != LIBRARY_STATION {
+    if !library::station_has_songs(station) {
         return 0;
     }
     let Some(station) = station_object(station) else {

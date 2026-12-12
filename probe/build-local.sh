@@ -83,14 +83,6 @@ if [[ ! -f "$root/stock/family86.bin" || ! -f "$root/stock/family166.bin" ]]; th
     fi
 fi
 
-gta6x_args=()
-for candidate in "$root/../base_game_binaries/explorer" "$root/explorer"; do
-    if [[ -d "$candidate/gta6x" ]]; then
-        gta6x_args=(--gta6x-dir "$candidate")
-        break
-    fi
-done
-
 # The working tree is generated. Remove it first so stale songs cannot survive a
 # smaller sample set.
 rm -rf "$out"
@@ -98,11 +90,14 @@ rm -rf "$out"
 python3 "$root/tools/build_bundle.py" \
     --target "$samples" \
     --out "$out" \
+    --station-folder flash_fm \
+    --station 0x89290e4e \
+    --awc-dir "$out/build/awc" \
+    --library-dir "$out/build/library" \
     "${stock_args[@]}" \
     --dll "$dll" \
     --ini "$ini" \
     --jobs "$jobs" \
-    "${gta6x_args[@]}" \
     "${decode_args[@]}"
 
 echo

@@ -292,9 +292,14 @@ def build_family86(
         tag_keys.append(new_tag_key)
 
     struct.pack_into("<I", bank, 0x60, len(tag_rows))
+    # The indexed extent of a kind-12 bank is exactly 100 + 8*tag_count bytes.
+    # The donor may carry two tag slots; truncating here keeps the record
+    # extent consistent when a custom song has a single artist tag.
+    tag_table = bytearray(len(tag_rows) * 8)
     for i, tag_row in enumerate(tag_rows):
-        struct.pack_into("<I", bank, 0x64 + i * 8, tag_row)
-        struct.pack_into("<I", bank, 0x68 + i * 8, 0)
+        struct.pack_into("<I", tag_table, i * 8, tag_row)
+        struct.pack_into("<I", tag_table, i * 8 + 4, 0)
+    bank = bytearray(bank[:100]) + tag_table
 
     station_at, station_count = find_station(res, station_key)
     station_src = data[station_at : station_at + _station_len(res, station_at)]

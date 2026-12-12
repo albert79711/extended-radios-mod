@@ -13,7 +13,14 @@ This tool reads that pair and writes `library.bin` next to the AWC files:
         --family86 /tmp/library/family86_custom.bin \
         --manifest /tmp/library/manifest.json \
         --stock /tmp/family86.bin \
+        --namespace "Core.RadioStation.flash_fm" \
         --out /tmp/library/library.bin
+
+For a multi-station bundle, build the station libraries in a fixed order and
+pass the cumulative `--data-shift` / `--row-shift` from the earlier stations.
+The header's stock base then matches the live category after the prior
+libraries are installed, and every row/handle points at the right appended
+slot.
 
 The appended wrapper/slot words are rewritten from serialized row ordinals to
 the runtime handle form `0x00200000 | row` (manager 2, category 0), which is
@@ -44,7 +51,7 @@ File format (little endian), version 2:
     0x28  u32 names_off
     0x2C  u32 stock_data_size
     0x30  u32 stock_rows
-    0x34  u32 reserved
+    0x34  u32 namespace_len      bytes at names_off before song text
     0x38  song[song_count]: 40 bytes each
             0x00 u32 handle
             0x04 u32 duration_ms
@@ -88,7 +95,16 @@ def pack_handle(row: int) -> int:
     return HANDLE_PREFIX | row
 
 
-def build(custom: bytes, stock: bytes, manifest: dict, template_key: int) -> tuple[bytes, dict]:
+def build(
+    custom: bytes,
+    stock: bytes,
+    manifest: dict,
+    template_key: int,
+    *,
+    namespace: str = "Core.RadioStation.flash_fm",
+    data_shift: int = 0,
+    row_shift: int = 0,
+) -> tuple[bytes, dict]:
     resource = Resource.parse(custom)
     stock_resource = Resource.parse(stock)
     stock_size = stock_resource.data_size
@@ -102,7 +118,7 @@ def build(custom: bytes, stock: bytes, manifest: dict, template_key: int) -> tup
 
     rows = bytearray()
     table = bytearray()
-    names = bytearray()
+    names = bytearray(namespace.encode("ascii", "replace"))
     all_tag_keys: set[int] = set()
 
     for song in songs:
@@ -143,9 +159,9 @@ def build(custom: bytes, stock: bytes, manifest: dict, template_key: int) -> tup
         # The loader rewrites listed reference words in place from row ordinals
         # to full handles. Do it here because the DLL copies this blob raw.
         struct.pack_into("<I", appended, wrapper_rel + 8, pack_handle(group_row))
-        struct.pack_into("<I", appended, wrapper_rel + 76, pack_handle(slot_row))
-        struct.pack_into("<I", appended, slot_rel + 12, pack_handle(provider_row))
-        struct.pack_into("<I", appended, slot_rel + 16, pack_handle(bank_row))
+        struct.pack_into("<I", appended, wrapper_rel + 76, pack_handle(slot_row + row_shift))
+        struct.pack_into("<I", appended, slot_rel + 12, pack_handle(provider_row + row_shift))
+        struct.pack_into("<I", appended, slot_rel + 16, pack_handle(bank_row + row_shift))
         # Each song owns its kind-7 tags. Sharing the donor's tags makes the
         # scheduler's anti-repeat history treat all custom songs as one
         # identity and reject them after the first custom play.
@@ -156,7 +172,7 @@ def build(custom: bytes, stock: bytes, manifest: dict, template_key: int) -> tup
             tag_rel = tag_off - stock_size
             if tag_rel < 0 or tag_rel + 0x4C > len(appended):
                 raise ValueError(f"{name}: kind-7 record exceeds the appended tail")
-            struct.pack_into("<I", appended, bank_rel + 0x64 + i * 8, pack_handle(tag_row))
+            struct.pack_into("<I", appended, bank_rel + 0x64 + i * 8, pack_handle(tag_row + row_shift))
             struct.pack_into("<I", appended, bank_rel + 0x68 + i * 8, 0)
             struct.pack_into("<I", appended, tag_rel + 0x48, pack_handle(tag_link))
 
@@ -166,7 +182,7 @@ def build(custom: bytes, stock: bytes, manifest: dict, template_key: int) -> tup
             (slot_row, slot_off),
         ):
             key = resource.rows[row][0]
-            rows += struct.pack("<IIH", key, offset, 2)
+            rows += struct.pack("<IIH", key, offset + data_shift, 2)
         key = resource.rows[provider_row][0]
         # b/c are filled from the live stock provider row by the DLL.
         rows += struct.pack("<IIH", key, 0, 1)
@@ -175,7 +191,7 @@ def build(custom: bytes, stock: bytes, manifest: dict, template_key: int) -> tup
             if key in all_tag_keys:
                 raise ValueError(f"{name}: duplicate kind-7 identity key 0x{key:08x}")
             all_tag_keys.add(key)
-            rows += struct.pack("<IIH", key, tag_off, 2)
+            rows += struct.pack("<IIH", key, tag_off + data_shift, 2)
 
         name_text = name.encode("ascii", "replace")
         # Prefer the manifest's display fields, then recover the identity that
@@ -205,7 +221,7 @@ def build(custom: bytes, stock: bytes, manifest: dict, template_key: int) -> tup
         names += artist_text + b"\0"
         table += struct.pack(
             "<IIIIIIIIII",
-            pack_handle(wrapper_row),
+            pack_handle(wrapper_row + row_shift),
             int(song["duration_ms"]),
             name_at,
             len(name_text),
@@ -234,9 +250,9 @@ def build(custom: bytes, stock: bytes, manifest: dict, template_key: int) -> tup
         rows_off,
         data_off,
         names_off,
-        stock_size,
-        len(stock_resource.rows),
-        0,
+        stock_size + data_shift,
+        len(stock_resource.rows) + row_shift,
+        len(namespace.encode("ascii", "replace")),
     ))
     assert len(out) == header_len
     out += table
@@ -253,11 +269,14 @@ def build(custom: bytes, stock: bytes, manifest: dict, template_key: int) -> tup
         "bytes": len(out),
         "first_wrapper_row": int(songs[0]["family86"]["wrapper_row"]),
         "last_wrapper_row": int(songs[-1]["family86"]["wrapper_row"]),
-        "first_handle": f"0x{pack_handle(int(songs[0]['family86']['wrapper_row'])):08x}",
-        "last_handle": f"0x{pack_handle(int(songs[-1]['family86']['wrapper_row'])):08x}",
-        "stock_data_size": stock_size,
-        "stock_rows": len(stock_resource.rows),
+        "first_handle": f"0x{pack_handle(int(songs[0]['family86']['wrapper_row']) + row_shift):08x}",
+        "last_handle": f"0x{pack_handle(int(songs[-1]['family86']['wrapper_row']) + row_shift):08x}",
+        "stock_data_size": stock_size + data_shift,
+        "stock_rows": len(stock_resource.rows) + row_shift,
         "template_key": f"0x{template_key:08x}",
+        "namespace": namespace,
+        "data_shift": data_shift,
+        "row_shift": row_shift,
     }
     return bytes(out), summary
 
@@ -270,12 +289,31 @@ def main() -> int:
     ap.add_argument("--out", required=True, help="output library.bin")
     ap.add_argument("--provider", default=f"0x{DEFAULT_PROVIDER:08x}",
                     help="stock family-166 provider key used as the row template")
+    ap.add_argument("--namespace", default="Core.RadioStation.flash_fm",
+                    help="virtual path namespace stored in the library")
+    ap.add_argument("--data-shift", type=int, default=0,
+                    help="data bytes already appended by earlier libraries")
+    ap.add_argument("--row-shift", type=int, default=0,
+                    help="custom rows already appended by earlier libraries")
     args = ap.parse_args()
+
+    if args.data_shift < 0 or args.row_shift < 0:
+        raise SystemExit("--data-shift/--row-shift cannot be negative")
+    if not args.namespace.strip():
+        raise SystemExit("--namespace cannot be empty")
 
     custom = Path(args.family86).read_bytes()
     stock = Path(args.stock).read_bytes()
     manifest = json.loads(Path(args.manifest).read_text())
-    data, summary = build(custom, stock, manifest, int(args.provider, 0))
+    data, summary = build(
+        custom,
+        stock,
+        manifest,
+        int(args.provider, 0),
+        namespace=args.namespace,
+        data_shift=args.data_shift,
+        row_shift=args.row_shift,
+    )
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(data)

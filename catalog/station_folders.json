@@ -1,0 +1,174 @@
+{
+ "format": "extended-radios.station-folders/1",
+ "source": "gta6x/data/radio_catalog.json + catalog/radio_stations.json",
+ "stations": {
+  "afrobank_fm": {
+   "name": "AfroBank FM",
+   "hash": "0xf3992334",
+   "key": "radio_afrobank_fm",
+   "namespace": "Core.RadioStation.afrobank_fm",
+   "kind": "music"
+  },
+  "back_country": {
+   "name": "Back Country Radio",
+   "hash": "0xf2082835",
+   "key": "radio_back_country",
+   "namespace": "Core.RadioStation.back_country",
+   "kind": "music"
+  },
+  "circoloco": {
+   "name": "CircoLoco Records Radio",
+   "hash": "0xe3d4f136",
+   "key": "radio_circoloco",
+   "namespace": "Core.RadioStation.circoloco",
+   "kind": "music"
+  },
+  "cocoteo_fm": {
+   "name": "Cocoteo FM",
+   "hash": "0xa9a65866",
+   "key": "radio_cocoteo_fm",
+   "namespace": "Core.RadioStation.cocoteo_fm",
+   "kind": "music"
+  },
+  "dirty_south_classics": {
+   "name": "Dirty South Classics",
+   "hash": "0xcbc02b72",
+   "key": "radio_dirty_south_classics",
+   "namespace": "Core.RadioStation.dirty_south_classics",
+   "kind": "music"
+  },
+  "emotion": {
+   "name": "Emotion 98.3",
+   "hash": "0x6c585bec",
+   "key": "radio_emotion",
+   "namespace": "Core.RadioStation.emotion",
+   "kind": "music"
+  },
+  "flash_fm": {
+   "name": "Flash FM",
+   "hash": "0x89290e4e",
+   "key": "radio_flash_fm",
+   "namespace": "Core.RadioStation.flash_fm",
+   "kind": "music"
+  },
+  "gloriana_blues": {
+   "name": "Gloriana Blues Radio",
+   "hash": "0xbd3ee99f",
+   "key": "radio_gloriana_blues",
+   "namespace": "Core.RadioStation.gloriana_blues",
+   "kind": "music"
+  },
+  "honey_fm": {
+   "name": "Honey FM",
+   "hash": "0xbd4f1e73",
+   "key": "radio_honey_fm",
+   "namespace": "Core.RadioStation.honey_fm",
+   "kind": "music"
+  },
+  "kaleidoscope_fm": {
+   "name": "Kaleidoscope FM",
+   "hash": "0xef31c3e4",
+   "key": "radio_kaleidoscope_fm",
+   "namespace": "Core.RadioStation.kaleidoscope_fm",
+   "kind": "music"
+  },
+  "leonida_jazz_radio": {
+   "name": "Leonida Jazz Radio",
+   "hash": "0x0d1d1def",
+   "key": "radio_leonida_jazz_radio",
+   "namespace": "Core.RadioStation.leonida_jazz_radio",
+   "kind": "music"
+  },
+  "mudclub": {
+   "name": "Mud Club",
+   "hash": "0xfd094486",
+   "key": "radio_mudclub",
+   "namespace": "Core.RadioStation.mudclub",
+   "kind": "music"
+  },
+  "la_ola": {
+   "name": "Radio La Ola",
+   "hash": "0x1e46dd6f",
+   "key": "radio_la_ola",
+   "namespace": "Core.RadioStation.la_ola",
+   "kind": "music"
+  },
+  "on_u": {
+   "name": "Radio On-U",
+   "hash": "0x2d31ab60",
+   "key": "radio_on_u",
+   "namespace": "Core.RadioStation.on_u",
+   "kind": "premixed"
+  },
+  "stockyard_fm": {
+   "name": "Stockyard FM",
+   "hash": "0xcbecb4f9",
+   "key": "radio_stockyard_fm",
+   "namespace": "Core.RadioStation.stockyard_fm",
+   "kind": "music"
+  },
+  "symphony_fm": {
+   "name": "Symphony FM",
+   "hash": "0x52d5c2c4",
+   "key": "radio_symphony_fm",
+   "namespace": "Core.RadioStation.symphony_fm",
+   "kind": "music"
+  },
+  "the_chamber": {
+   "name": "The Chamber 106.6",
+   "hash": "0x5869fb39",
+   "key": "radio_the_chamber",
+   "namespace": "Core.RadioStation.the_chamber",
+   "kind": "music"
+  },
+  "the_vault": {
+   "name": "The Vault Radio",
+   "hash": "0x914c61b6",
+   "key": "radio_the_vault",
+   "namespace": "Core.RadioStation.the_vault",
+   "kind": "premixed"
+  },
+  "the_wipe": {
+   "name": "The Wipe",
+   "hash": "0xcbca9aa8",
+   "key": "radio_the_wipe",
+   "namespace": "Core.RadioStation.the_wipe",
+   "kind": "talk"
+  },
+  "v_rock": {
+   "name": "V-Rock",
+   "hash": "0xc93a6878",
+   "key": "radio_v_rock",
+   "namespace": "Core.RadioStation.v_rock",
+   "kind": "music"
+  },
+  "vcrr": {
+   "name": "VCRR",
+   "hash": "0xa7e557a1",
+   "key": "radio_vcrr",
+   "namespace": "Core.RadioStation.vcrr",
+   "kind": "music"
+  },
+  "vice_city_fm": {
+   "name": "Vice City FM",
+   "hash": "0xf7aa5da0",
+   "key": "radio_vice_city_fm",
+   "namespace": "Core.RadioStation.vice_city_fm",
+   "kind": "music"
+  },
+  "wktt": {
+   "name": "WKTT",
+   "hash": "0x8aa15692",
+   "key": "radio_wktt",
+   "namespace": "Core.RadioStation.wktt",
+   "kind": "talk"
+  },
+  "wwfm": {
+   "name": "Worldwide FM",
+   "hash": "0xacbc6409",
+   "key": "radio_wwfm",
+   "namespace": "Core.RadioStation.wwfm",
+   "kind": "premixed"
+  }
+ }
+}

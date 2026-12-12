@@ -187,7 +187,9 @@ python3 tools/build_bundle.py \
 It sanitizes each file stem into the stable AWC leaf, merges the per-file
 `.meta` sidecars, encodes **120 kbps hard CBR for every length**, builds the
 family-86/166 records and `library.bin`, validates the containers and markers,
-and writes a bundle plus `manifest.json` / `report.txt`.
+and writes a bundle plus `manifest.json` / `report.txt`. Encoding uses the
+ctypes libopus when it is installed and otherwise ffmpeg's libopus; force the
+portable route with `--encoder ffmpeg`.
 
 `--game-dir` lets the tool extract the stock config itself: it decodes
 `audio.rpf` root entry 14 (the nested audio-config archive), then inner entries

@@ -10,7 +10,9 @@ container duration therefore comes from the source audio, not a fixed value.
 
 `--seconds` is the container length: the source is truncated, or padded with
 silence when it is shorter. Omit it to use the source duration rounded down to
-a whole 20 ms frame. ffmpeg must be on PATH; libopus is loaded with ctypes.
+a whole 20 ms frame. ffmpeg must be on PATH. libopus is loaded with ctypes when
+available; otherwise the tool falls back to ffmpeg's libopus encoder (or use
+`--encoder ffmpeg` explicitly).
 """
 from __future__ import annotations
 
@@ -25,6 +27,7 @@ from make_test_awc import FRAME, RATE, load_opus
 
 OPUS_SET_BITRATE_REQUEST = 4002
 OPUS_SET_VBR_REQUEST = 4006
+_WARNED_LIBOPUS = False
 
 
 def decode_to_pcm(path: str, seconds: float | None) -> tuple[bytes, float]:
@@ -48,8 +51,8 @@ def decode_to_pcm(path: str, seconds: float | None) -> tuple[bytes, float]:
     return data, frames / RATE
 
 
-def encode_packets(pcm: bytes, *, bitrate: int, vbr: int = 1) -> list[bytes]:
-    """Encode interleaved stereo s16 at 48 kHz into 20 ms Opus packets."""
+def encode_packets_libopus(pcm: bytes, *, bitrate: int, vbr: int = 1) -> list[bytes]:
+    """Encode with the local libopus through ctypes."""
     frames = len(pcm) // (2 * 2)
     frames -= frames % FRAME
     lib = load_opus()
@@ -80,6 +83,113 @@ def encode_packets(pcm: bytes, *, bitrate: int, vbr: int = 1) -> list[bytes]:
         lib.opus_encoder_destroy(enc)
 
 
+def _ogg_packets(data: bytes) -> list[bytes]:
+    """Collect packet payloads from a single-logical-stream Ogg file."""
+    packets: list[bytes] = []
+    partial = bytearray()
+    at = 0
+    while at + 27 <= len(data) and data[at : at + 4] == b"OggS":
+        segments = data[at + 26]
+        table_at = at + 27
+        if table_at + segments > len(data):
+            break
+        table = data[table_at : table_at + segments]
+        body_at = table_at + segments
+        body_len = sum(table)
+        if body_at + body_len > len(data):
+            break
+        pos = body_at
+        for segment in table:
+            partial += data[pos : pos + segment]
+            pos += segment
+            if segment < 255:
+                packets.append(bytes(partial))
+                partial.clear()
+        at = body_at + body_len
+    return packets
+
+
+def encode_packets_ffmpeg(pcm: bytes, *, bitrate: int, vbr: int = 0) -> list[bytes]:
+    """Encode through ffmpeg's libopus when the standalone library is absent.
+
+    ffmpeg emits Ogg Opus; the AWC needs the raw audio packets, so the wrapper
+    strips the OpusHead/OpusTags packets and keeps the 20 ms audio packets.
+    """
+    frames = len(pcm) // (2 * 2)
+    frames -= frames % FRAME
+    expected = frames // FRAME
+    command = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "s16le",
+        "-ar",
+        str(RATE),
+        "-ac",
+        "2",
+        "-i",
+        "pipe:0",
+        "-c:a",
+        "libopus",
+        "-b:a",
+        str(bitrate),
+        "-vbr",
+        "off" if not vbr else "on",
+        "-frame_duration",
+        "20",
+        "-application",
+        "audio",
+        "-compression_level",
+        "10",
+        "-f",
+        "ogg",
+        "pipe:1",
+    ]
+    proc = subprocess.run(command, input=pcm, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if proc.returncode != 0:
+        detail = proc.stderr.decode("utf-8", "replace").strip()
+        raise RuntimeError(f"ffmpeg libopus encode failed: {detail or proc.returncode}")
+    packets = _ogg_packets(proc.stdout)
+    if packets and packets[0].startswith(b"OpusHead"):
+        packets = packets[1:]
+    if packets and packets[0].startswith(b"OpusTags"):
+        packets = packets[1:]
+    if len(packets) < expected:
+        raise RuntimeError(
+            f"ffmpeg returned {len(packets)} Opus packets, expected {expected}"
+        )
+    # libopus can emit one encoder-delay packet beyond the input frames.
+    packets = packets[:expected]
+    return packets
+
+
+def encode_packets(
+    pcm: bytes, *, bitrate: int, vbr: int = 1, encoder: str = "auto"
+) -> list[bytes]:
+    """Encode interleaved stereo s16 at 48 kHz into 20 ms Opus packets.
+
+    `auto` uses the faster ctypes libopus when available and otherwise falls
+    back to ffmpeg's libopus. `ffmpeg` forces the portable route.
+    """
+    global _WARNED_LIBOPUS
+    if encoder not in ("auto", "libopus", "ffmpeg"):
+        raise ValueError(f"unknown Opus encoder {encoder!r}")
+    if encoder in ("auto", "libopus"):
+        try:
+            return encode_packets_libopus(pcm, bitrate=bitrate, vbr=vbr)
+        except (OSError, AttributeError) as exc:
+            if encoder == "libopus":
+                raise
+            if not _WARNED_LIBOPUS:
+                _WARNED_LIBOPUS = True
+                print(
+                    f"warning: libopus is unavailable ({exc}); using ffmpeg's libopus",
+                    file=sys.stderr,
+                )
+    return encode_packets_ffmpeg(pcm, bitrate=bitrate, vbr=vbr)
+
+
 def build(
     path: str,
     name: str,
@@ -96,9 +206,10 @@ def build(
     outro_s: float | None = None,
     dj_s: list[float] | None = None,
     beat_offset_s: float = 0.0,
+    encoder: str = "auto",
 ) -> tuple[bytes, float]:
     pcm, _decoded_seconds = decode_to_pcm(path, seconds)
-    packets = encode_packets(pcm, bitrate=bitrate, vbr=vbr)
+    packets = encode_packets(pcm, bitrate=bitrate, vbr=vbr, encoder=encoder)
     frames = len(pcm) // (2 * 2)
     frames -= frames % FRAME
     channel_id = awc_mux.joaat(name) & 0x1FFFFFFF
@@ -178,6 +289,12 @@ def main() -> int:
         default=0.0,
         help="seconds added to every beat position (downbeat offset)",
     )
+    ap.add_argument(
+        "--encoder",
+        choices=("auto", "libopus", "ffmpeg"),
+        default="auto",
+        help="Opus encoder: auto tries libopus, then ffmpeg's libopus",
+    )
     args = ap.parse_args()
     extra = tuple(int(x, 0) for x in args.extra.split(","))
     meta = None
@@ -218,6 +335,7 @@ def main() -> int:
         outro_s=outro_s,
         dj_s=dj_s,
         beat_offset_s=args.beat_offset,
+        encoder=args.encoder,
     )
     with open(args.out, "wb") as handle:
         handle.write(blob)

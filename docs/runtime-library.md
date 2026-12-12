@@ -342,6 +342,9 @@ is still needed for the encrypted directories.
 
 It also validates AWC descriptors, channel ids, packet sizes, marker counts and
 the `library.bin` header, then writes `manifest.json` and `report.txt`.
+Encoding uses the ctypes libopus when present; otherwise it falls back to
+ffmpeg's libopus (or `--encoder ffmpeg`). The first/last-packet decode check is
+skipped with one warning if libopus is not installed.
 
 The lower-level commands remain useful for experiments:
 

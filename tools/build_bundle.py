@@ -78,6 +78,7 @@ DEFAULT_STATION_FOLDER = "flash_fm"
 DEFAULT_BITRATE = 120_000
 MAX_SONGS = 500
 BUNDLE_DIR = "extended-radios"
+_DECODE_UNAVAILABLE = False
 
 MARKER_NAMES = {
     awc_mux.TAG_TRACKID: "TRACKID",
@@ -211,7 +212,9 @@ def write_batch(path: Path, station: str, songs: list[dict]) -> dict:
     return batch
 
 
-def encode_song(song: dict, meta: radio_meta.SongMeta, out_path: Path, bitrate: int) -> tuple[float, int]:
+def encode_song(
+    song: dict, meta: radio_meta.SongMeta, out_path: Path, bitrate: int, encoder: str
+) -> tuple[float, int]:
     seconds = (meta.duration_ms / 1000.0) if meta.duration_ms else None
     blob, duration = make_awc_from_audio.build(
         str(song["audio"]),
@@ -226,6 +229,7 @@ def encode_song(song: dict, meta: radio_meta.SongMeta, out_path: Path, bitrate: 
         outro_s=meta.outro_s,
         dj_s=meta.dj_s,
         beat_offset_s=0.0,
+        encoder=encoder,
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(blob)
@@ -311,6 +315,7 @@ def decode_peaks(packets: list[bytes]) -> tuple[float, int]:
 
 
 def validate_song(path: Path, leaf: str, expected_seconds: float, decode: bool) -> tuple[dict, list[str]]:
+    global _DECODE_UNAVAILABLE
     warnings: list[str] = []
     info = awc_info(path)
     info["duration_s"] = info["samples"] / 2 / info["rate"]
@@ -342,11 +347,21 @@ def validate_song(path: Path, leaf: str, expected_seconds: float, decode: bool) 
             warnings.append(f"{leaf}: no 300-byte CBR packets (sizes={sizes})")
         if decode and packets:
             sample = packets[:50] + packets[-50:]
-            rms, peak = decode_peaks(sample)
-            info["decode_rms"] = round(rms, 1)
-            info["decode_peak"] = peak
-            if peak == 0:
-                warnings.append(f"{leaf}: first/last packets decode to silence")
+            try:
+                rms, peak = decode_peaks(sample)
+            except (OSError, AttributeError) as exc:
+                info["decode_skipped"] = str(exc)
+                if not _DECODE_UNAVAILABLE:
+                    _DECODE_UNAVAILABLE = True
+                    warnings.append(
+                        "decode check skipped: libopus is unavailable "
+                        "(ffmpeg encoding still works)"
+                    )
+            else:
+                info["decode_rms"] = round(rms, 1)
+                info["decode_peak"] = peak
+                if peak == 0:
+                    warnings.append(f"{leaf}: first/last packets decode to silence")
     except Exception as exc:  # noqa: BLE001 - validation is best-effort
         warnings.append(f"{leaf}: AWC parse/decode failed: {exc}")
     return info, warnings
@@ -654,6 +669,12 @@ def main() -> int:
         "--temp-dir",
         help="writable local temp folder for the stable exe copy (default: %%TEMP%% / /tmp)",
     )
+    ap.add_argument(
+        "--encoder",
+        choices=("auto", "libopus", "ffmpeg"),
+        default="auto",
+        help="Opus encoder: auto tries libopus, then ffmpeg's libopus",
+    )
     ap.add_argument("--bitrate", type=int, default=DEFAULT_BITRATE)
     ap.add_argument("--dll", help="probe DLL to copy into the bundle")
     ap.add_argument("--ini", help="config INI to copy into the bundle")
@@ -714,7 +735,7 @@ def main() -> int:
     for index, song in enumerate(songs, start=1):
         meta = radio_meta.get(metas, song["leaf"])
         awc_path = songs_dir / f"{song['leaf']}.awc"
-        duration, size = encode_song(song, meta, awc_path, args.bitrate)
+        duration, size = encode_song(song, meta, awc_path, args.bitrate, args.encoder)
         song["encoded_duration_s"] = duration
         song["entry"]["duration_ms"] = int(round(duration * 1000))
         song["awc_path"] = awc_path

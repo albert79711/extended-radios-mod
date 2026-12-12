@@ -27,8 +27,33 @@ FRAME = 960  # 20 ms
 
 
 def load_opus() -> ctypes.CDLL:
-    name = ctypes.util.find_library("opus") or "libopus.so.0"
-    lib = ctypes.CDLL(name)
+    candidates: list[str] = []
+    found = ctypes.util.find_library("opus")
+    if found:
+        candidates.append(found)
+    # Windows/MSYS2/DLL names first, then the Unix names.
+    candidates += [
+        "libopus-0.dll",
+        "opus.dll",
+        "libopus.dll",
+        "libopus.so.0",
+        "libopus.dylib",
+        "opus",
+    ]
+    lib = None
+    last: OSError | None = None
+    for name in dict.fromkeys(candidates):
+        try:
+            lib = ctypes.CDLL(name)
+            break
+        except OSError as exc:
+            last = exc
+    if lib is None:
+        raise OSError(
+            "libopus not found (tried "
+            + ", ".join(dict.fromkeys(candidates))
+            + "); ffmpeg's libopus fallback will be used"
+        ) from last
     lib.opus_encoder_create.restype = ctypes.c_void_p
     lib.opus_encoder_create.argtypes = [
         ctypes.c_int,

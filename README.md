@@ -193,12 +193,13 @@ and writes a bundle plus `manifest.json` / `report.txt`.
 `audio.rpf` root entry 14 (the nested audio-config archive), then inner entries
 6 (`family86.bin`) and 15 (`family166.bin`) with gta6x. If you already have
 those files, use `--stock-dir` instead; `--audio-rpf` + `--exe` is the explicit
-form. The tool copies the cipher executable to a private temporary path before
-calling gta6x, because gta6x rejects an executable whose stat identity changes
-while it opens (common with symlinks, FUSE/Windows-backed paths and scanners).
-On Windows that is `%TEMP%`; on Linux `/tmp`, with a user-cache fallback. Pass
-`--temp-dir` to choose another local folder. The copy is deleted after
-extraction.
+form. The tool copies the cipher executable to a private local temporary path,
+then calls `tools/gta6x_extract.py`. That wrapper uses gta6x's cipher-table and
+payload-profile fingerprints to validate the executable **bytes**, while
+ignoring volatile ctime/mtime metadata that gta6x's CLI rejects on symlinked,
+FUSE/Windows-backed or scanned paths. On Windows the temp path is `%TEMP%`; on
+Linux `/tmp`, with a user-cache fallback. Pass `--temp-dir` to choose another
+local folder. The copy is deleted after extraction.
 
 Auto-extraction needs gta6x (the RPF9/zlib decoder) and the matching game
 executable. gta6x is MIT-licensed and could be vendored as a minimal subset,

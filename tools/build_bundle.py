@@ -577,25 +577,28 @@ def extract_stock(args: argparse.Namespace, out: Path) -> tuple[Path, Path]:
                 temp.cleanup()
             raise
 
+        helper = ROOT / "tools/gta6x_extract.py"
+
+        def extract(archive: Path, entry: int, output: Path, what: str) -> None:
+            command = [
+                sys.executable,
+                str(helper),
+                "--archive",
+                str(archive),
+                "--entry",
+                str(entry),
+                "--output",
+                str(output),
+                "--exe",
+                str(stable_exe),
+            ]
+            if gta6x_dir is not None:
+                command += ["--gta6x-dir", str(gta6x_dir)]
+            run(command, what, cwd=ROOT)
+
         try:
             log(f"[stock] extracting audio.rpf root entry 14 (audio-config archive)")
-            run(
-                [
-                    sys.executable,
-                    "-m",
-                    "gta6x",
-                    "rpf9",
-                    str(audio_rpf),
-                    "--exe",
-                    str(stable_exe),
-                    "--extract",
-                    "14",
-                    "--output",
-                    str(audio14),
-                ],
-                "audio.rpf -> audio14.rpf",
-                cwd=gta6x_dir,
-            )
+            extract(audio_rpf, 14, audio14, "audio.rpf -> audio14.rpf")
             if not audio14.is_file() or audio14.stat().st_size == 0:
                 raise SystemExit("gta6x did not produce audio14.rpf")
             for entry, destination, what in (
@@ -603,22 +606,11 @@ def extract_stock(args: argparse.Namespace, out: Path) -> tuple[Path, Path]:
                 (15, family166, "family-166"),
             ):
                 log(f"[stock] extracting inner entry {entry} ({what})")
-                run(
-                    [
-                        sys.executable,
-                        "-m",
-                        "gta6x",
-                        "rpf9",
-                        str(audio14),
-                        "--exe",
-                        str(stable_exe),
-                        "--extract",
-                        str(entry),
-                        "--output",
-                        str(destination),
-                    ],
+                extract(
+                    audio14,
+                    entry,
+                    destination,
                     f"audio14.rpf -> {destination.name}",
-                    cwd=gta6x_dir,
                 )
             # The 19.5 MB nested archive is only an intermediate; the two decoded
             # resources are enough for the builders.

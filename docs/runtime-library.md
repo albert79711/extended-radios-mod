@@ -332,10 +332,12 @@ audio-config archive), then inner entries 6/15 for `family86.bin` /
 `family166.bin`. It needs the matching `game_scarlett_master.exe` because the
 directories are encrypted. The executable is copied to a private temporary
 path before gta6x runs, avoiding gta6x's stable-source check on symlinked or
-FUSE/Windows-backed paths. If the stock resources are already decoded, use
-`--stock-dir` instead (no gta6x or executable). `--audio-rpf` + `--exe` is the
-explicit form. gta6x is MIT-licensed and could be vendored, but the executable
-is still needed for the encrypted directories.
+FUSE/Windows-backed paths. That path is `%TEMP%` on Windows and `/tmp` (or a
+user-cache fallback) elsewhere; `--temp-dir` overrides it. If the stock
+resources are already decoded, use `--stock-dir` instead (no gta6x or
+executable). `--audio-rpf` + `--exe` is the explicit form. gta6x is
+MIT-licensed and could be vendored, but the executable is still needed for the
+encrypted directories.
 
 It also validates AWC descriptors, channel ids, packet sizes, marker counts and
 the `library.bin` header, then writes `manifest.json` and `report.txt`.

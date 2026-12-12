@@ -196,7 +196,9 @@ those files, use `--stock-dir` instead; `--audio-rpf` + `--exe` is the explicit
 form. The tool copies the cipher executable to a private temporary path before
 calling gta6x, because gta6x rejects an executable whose stat identity changes
 while it opens (common with symlinks, FUSE/Windows-backed paths and scanners).
-The copy is deleted after extraction.
+On Windows that is `%TEMP%`; on Linux `/tmp`, with a user-cache fallback. Pass
+`--temp-dir` to choose another local folder. The copy is deleted after
+extraction.
 
 Auto-extraction needs gta6x (the RPF9/zlib decoder) and the matching game
 executable. gta6x is MIT-licensed and could be vendored as a minimal subset,

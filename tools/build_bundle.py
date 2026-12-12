@@ -489,6 +489,28 @@ def find_gta6x(explicit: str | None) -> Path | None:
     )
 
 
+def temporary_parent(explicit: str | None) -> Path:
+    """A writable local temp directory (Windows %TEMP%, Unix /tmp, or --temp-dir)."""
+    candidates: list[Path] = []
+    if explicit:
+        candidates.append(Path(explicit).expanduser())
+    system = Path(tempfile.gettempdir())
+    candidates.append(system)
+    # Windows: %TEMP%; Unix: /tmp; if neither exists, use the user's cache.
+    candidates.append(Path.home() / ".cache" / "extended-radios")
+    for candidate in candidates:
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            continue
+        if candidate.is_dir():
+            return candidate.resolve()
+    raise SystemExit(
+        "no writable temporary directory; pass --temp-dir with a local folder "
+        "(not the Windows-backed/FUSE game or output mount)"
+    )
+
+
 def extract_stock(args: argparse.Namespace, out: Path) -> tuple[Path, Path]:
     """Decode family-86/166 from the stock audio.rpf with gta6x.
 
@@ -539,10 +561,12 @@ def extract_stock(args: argparse.Namespace, out: Path) -> tuple[Path, Path]:
         stable_exe = exe
         temp = None
         try:
-            # Prefer the system temporary directory: the output may live on the
-            # same Windows-backed/FUSE mount as the game, where a scanner can
-            # still move ctime while gta6x opens the copy.
-            temp = tempfile.TemporaryDirectory(prefix="er-stock-", dir=tempfile.gettempdir())
+            # Use a local temp directory: the output may live on the same
+            # Windows-backed/FUSE mount as the game, where a scanner can still
+            # move ctime while gta6x opens the copy. On Windows this is %TEMP%.
+            temp = tempfile.TemporaryDirectory(
+                prefix="er-stock-", dir=str(temporary_parent(args.temp_dir))
+            )
             stable_exe = Path(temp.name) / "game_scarlett_master.exe"
             log(f"[stock] copying the cipher executable to {stable_exe}")
             shutil.copy2(exe, stable_exe)
@@ -633,6 +657,10 @@ def main() -> int:
     ap.add_argument(
         "--gta6x-dir",
         help="gta6x checkout (else GTA6X_DIR, a nearby checkout, or an installed package)",
+    )
+    ap.add_argument(
+        "--temp-dir",
+        help="writable local temp folder for the stable exe copy (default: %%TEMP%% / /tmp)",
     )
     ap.add_argument("--bitrate", type=int, default=DEFAULT_BITRATE)
     ap.add_argument("--dll", help="probe DLL to copy into the bundle")

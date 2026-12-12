@@ -1,20 +1,23 @@
 //! Radio-wheel song/artist text for the custom library.
 //!
-//! The wheel does not look up the family-86 bank name. It asks the two native
-//! getters `0x4C0BBD0` (song) and `0x4C0BD00` (artist); both call
-//! `0x2462C30(program)` to get a numeric text id, format it as `%dS` / `%dA`,
-//! and hash that string through the text dictionary (`0x4FFE10`). Stock songs
-//! resolve because the game ships a dictionary entry for the id.
+//! The wheel does not look up the family-86 bank name. The native handlers
+//! `0x4C0BBD0` (song) and `0x4C0BD00` (artist) ask the game for the active
+//! program's numeric text id, format it as `%dS` / `%dA`, and resolve the
+//! resulting label hash through the text dictionary (`0x4FFE10`). Stock songs
+//! work because the game ships a dictionary entry for that id.
 //!
-//! We give every custom program a synthetic text id and serve the matching
-//! `joaat("<id>S")` / `joaat("<id>A")` dictionary entries from the sidecar
-//! title/artist. The active program's current slot hash (program+0x2F8 -> +8)
-//! identifies the song, so the answer stays per entity: cars, NPC cars and
-//! world radios all get the song that is actually playing at their station.
+//! We hook the two getters directly. For an entity whose active slot is one of
+//! our custom slots, we return `joaat("<text-id>S")` / `joaat("<text-id>A")`;
+//! every other entity goes to the original getter untouched. The dictionary
+//! hook serves the matching title/artist from `library.bin` v2.
+//!
+//! `0x4C088C0(entity)` returns the live kind-15 slot hash, so the answer stays
+//! per entity: cars, NPC cars and world radios playing different stations all
+//! resolve correctly. No global "current song" state is involved.
 //!
 //! The fake text object is the native `{vtable, const char *text}` model. We
-//! copy the vtable from a real dictionary result and point +8 at our own text
-//! buffer. No dictionary is written or extended.
+//! copy the vtable/encoding from a real stock text object and point +8 at our
+//! own buffer. No dictionary is written or extended.
 
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::OnceLock;
@@ -22,12 +25,16 @@ use std::sync::OnceLock;
 use crate::hook::{hook_entry_call, Patch};
 use crate::{library, log, mem};
 
-const RVA_TRACK_TEXT_ID: usize = 0x0246_2C30;
+const RVA_SONG_TEXT: usize = 0x04C0_BBD0;
+const RVA_ARTIST_TEXT: usize = 0x04C0_BD00;
+const RVA_ACTIVE_SLOT: usize = 0x04C0_88C0;
 const RVA_DICT_LOOKUP: usize = 0x004F_FE10;
-const PROGRAM_CURRENT_TRACK: usize = 0x2F8;
 
-/// `0x2462C30`: push rsi; sub rsp,0x20; mov rax,[rcx]
-const PROLOGUE_TRACK_TEXT: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x01];
+/// `0x4C0BBD0` / `0x4C0BD00`: push rsi; sub rsp,0x50; mov rax,[rcx]; ...
+const PROLOGUE_GETTER: &[u8] = &[
+    0x56, 0x48, 0x83, 0xEC, 0x50, 0x48, 0x8B, 0x01, 0x48, 0x8B, 0x49, 0x08, 0x48, 0x89, 0x44,
+    0x24, 0x28,
+];
 /// `0x4FFE10`: push rsi; sub rsp,0x20; mov eax,ecx; not eax; test eax,0x3fffff
 const PROLOGUE_DICT: &[u8] = &[
     0x56, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xC8, 0xF7, 0xD0, 0xA9, 0xFF, 0xFF, 0x3F, 0x00,
@@ -36,10 +43,13 @@ const PROLOGUE_DICT: &[u8] = &[
 const OBJECT: usize = 0x10;
 const BUFFER: usize = 0x200;
 
-type TrackTextFn = unsafe extern "C" fn(usize) -> u32;
+type GetterFn = unsafe extern "C" fn(*const u64) -> u32;
+type ActiveSlotFn = unsafe extern "C" fn(*const u64) -> u32;
 type DictLookupFn = unsafe extern "C" fn(u32, u32) -> usize;
 
-static TRACK_TEXT_ORIG: AtomicUsize = AtomicUsize::new(0);
+static SONG_ORIG: AtomicUsize = AtomicUsize::new(0);
+static ARTIST_ORIG: AtomicUsize = AtomicUsize::new(0);
+static ACTIVE_SLOT: AtomicUsize = AtomicUsize::new(0);
 static DICT_ORIG: AtomicUsize = AtomicUsize::new(0);
 
 /// 0 = no pool, 1 = pool allocated, 2 = fake objects initialized.
@@ -47,6 +57,8 @@ static POOL_STATE: AtomicU8 = AtomicU8::new(0);
 static TEMPLATE_VTABLE: AtomicUsize = AtomicUsize::new(0);
 static TEMPLATE_KIND: AtomicU8 = AtomicU8::new(0);
 static LOGGED_SERVES: AtomicUsize = AtomicUsize::new(0);
+static LOGGED_GETTERS: AtomicUsize = AtomicUsize::new(0);
+static LOGGED_LOOKUPS: AtomicUsize = AtomicUsize::new(0);
 
 struct Label {
     hash: u32,
@@ -55,7 +67,8 @@ struct Label {
 
 struct Entry {
     slot: u32,
-    text_id: u32,
+    title_label: u32,
+    artist_label: u32,
     title_object: usize,
     artist_object: usize,
     title_buffer: usize,
@@ -108,7 +121,8 @@ pub(crate) fn prepare() {
         });
         entries.push(Entry {
             slot: song.slot,
-            text_id: song.text_id,
+            title_label: song.title_label,
+            artist_label: song.artist_label,
             title_object,
             artist_object,
             title_buffer,
@@ -129,19 +143,33 @@ pub(crate) fn prepare() {
     }
 }
 
-/// Install the two text hooks. Returns patches for the caller's `write_live`.
+/// Install the song/artist getters and the dictionary hook. Returns patches
+/// for the caller's `write_live`.
 pub(crate) fn patches(base: usize) -> (Vec<Patch>, Vec<String>) {
     let mut patches = Vec::new();
     let mut notes = Vec::new();
 
     match hook_entry_call(
-        base + RVA_TRACK_TEXT_ID,
-        PROLOGUE_TRACK_TEXT,
-        track_text_detour as *const () as usize,
-        "radio track text id",
+        base + RVA_SONG_TEXT,
+        PROLOGUE_GETTER,
+        song_detour as *const () as usize,
+        "radio song text getter",
     ) {
         Ok((patch, original)) => {
-            TRACK_TEXT_ORIG.store(original, Ordering::Release);
+            SONG_ORIG.store(original, Ordering::Release);
+            patches.push(patch);
+        }
+        Err(error) => notes.push(error),
+    }
+
+    match hook_entry_call(
+        base + RVA_ARTIST_TEXT,
+        PROLOGUE_GETTER,
+        artist_detour as *const () as usize,
+        "radio artist text getter",
+    ) {
+        Ok((patch, original)) => {
+            ARTIST_ORIG.store(original, Ordering::Release);
             patches.push(patch);
         }
         Err(error) => notes.push(error),
@@ -160,27 +188,80 @@ pub(crate) fn patches(base: usize) -> (Vec<Patch>, Vec<String>) {
         Err(error) => notes.push(error),
     }
 
-    if patches.len() == 2 {
-        log("[ui] song/artist text hooks installed (text-id + dictionary)");
+    ACTIVE_SLOT.store(base + RVA_ACTIVE_SLOT, Ordering::Release);
+
+    if patches.len() == 3 {
+        log("[ui] song/artist text hooks installed (getters + dictionary)");
     }
     (patches, notes)
 }
 
-unsafe extern "C" fn track_text_detour(program: usize) -> u32 {
-    if let Some(text_id) = custom_text_id(program) {
-        return text_id;
-    }
-    let original = TRACK_TEXT_ORIG.load(Ordering::Acquire);
+unsafe extern "C" fn song_detour(entity: *const u64) -> u32 {
+    answer(false, entity)
+}
+
+unsafe extern "C" fn artist_detour(entity: *const u64) -> u32 {
+    answer(true, entity)
+}
+
+fn answer(artist: bool, entity: *const u64) -> u32 {
+    let original = if artist {
+        ARTIST_ORIG.load(Ordering::Acquire)
+    } else {
+        SONG_ORIG.load(Ordering::Acquire)
+    };
     if original == 0 {
         return 0;
     }
-    let call: TrackTextFn = unsafe { std::mem::transmute(original) };
-    unsafe { call(program) }
+    let call: GetterFn = unsafe { std::mem::transmute(original) };
+    let stock = unsafe { call(entity) };
+
+    let slot = if entity.is_null() {
+        0
+    } else {
+        active_slot(entity)
+    };
+    let custom = custom_label(slot, artist);
+    if LOGGED_GETTERS.fetch_add(1, Ordering::Relaxed) < 64 {
+        log(&format!(
+            "[ui] getter {} entity=0x{:x} slot=0x{slot:08x} custom={}",
+            if artist { "artist" } else { "song" },
+            entity as usize,
+            custom
+                .map(|label| format!("0x{label:08x}"))
+                .unwrap_or_else(|| "-".into())
+        ));
+    }
+    custom.unwrap_or(stock)
+}
+
+fn active_slot(entity: *const u64) -> u32 {
+    let address = ACTIVE_SLOT.load(Ordering::Acquire);
+    if address == 0 {
+        return 0;
+    }
+    let call: ActiveSlotFn = unsafe { std::mem::transmute(address) };
+    unsafe { call(entity) }
+}
+
+fn custom_label(slot: u32, artist: bool) -> Option<u32> {
+    if slot == 0 {
+        return None;
+    }
+    let pool = POOL.get()?;
+    let entry = pool.entries.iter().find(|entry| entry.slot == slot)?;
+    Some(if artist {
+        entry.artist_label
+    } else {
+        entry.title_label
+    })
 }
 
 unsafe extern "C" fn dict_detour(dictionary: u32, hash: u32) -> usize {
+    let mut custom_label = false;
     if let Some(pool) = POOL.get() {
         if let Ok(index) = pool.labels.binary_search_by_key(&hash, |label| label.hash) {
+            custom_label = true;
             if ensure_text(pool, dictionary) {
                 if LOGGED_SERVES.fetch_add(1, Ordering::Relaxed) < 8 {
                     log(&format!("[ui] served custom text label=0x{hash:08x}"));
@@ -188,6 +269,12 @@ unsafe extern "C" fn dict_detour(dictionary: u32, hash: u32) -> usize {
                 return pool.labels[index].object;
             }
         }
+    }
+    if LOGGED_LOOKUPS.fetch_add(1, Ordering::Relaxed) < 64 {
+        log(&format!(
+            "[ui] dict hash=0x{hash:08x} custom={custom_label} template={}",
+            TEMPLATE_VTABLE.load(Ordering::Acquire) != 0
+        ));
     }
 
     let original = DICT_ORIG.load(Ordering::Acquire);
@@ -202,32 +289,20 @@ unsafe extern "C" fn dict_detour(dictionary: u32, hash: u32) -> usize {
     answer
 }
 
-fn custom_text_id(program: usize) -> Option<u32> {
-    let pool = POOL.get()?;
-    if program < 0x1_0000 {
-        return None;
-    }
-    let track = mem::u64(program + PROGRAM_CURRENT_TRACK)? as usize;
-    if track < 0x1_0000 {
-        return None;
-    }
-    let slot = mem::u32(track + 8)?;
-    pool.entries
-        .iter()
-        .find(|entry| entry.slot == slot)
-        .map(|entry| entry.text_id)
-}
-
 /// The first stock dictionary answer gives us a real object with the native
 /// vtable and text encoding. Until that happens our label answers 0; the wheel
 /// asks again on the next frame, so a single blank frame is the only cost.
-fn ensure_text(pool: &Pool, _dictionary: u32) -> bool {
+fn ensure_text(_pool: &Pool, _dictionary: u32) -> bool {
     if POOL_STATE.load(Ordering::Acquire) == 2 {
         return true;
     }
     if TEMPLATE_VTABLE.load(Ordering::Acquire) == 0 {
         return false;
     }
+    let pool = match POOL.get() {
+        Some(pool) => pool,
+        None => return false,
+    };
     if POOL_STATE
         .compare_exchange(1, 2, Ordering::AcqRel, Ordering::Acquire)
         .is_ok()

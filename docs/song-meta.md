@@ -191,16 +191,33 @@ They call `0x02462C30(program)` for a numeric text id, format it as `"%dS"` /
 naming scheme, not a sound-id helper. The game then resolves that hash through
 the dictionary lookup `0x04FFE10`.
 
-`probe/src/ui.rs` now gives each custom slot a synthetic text id and serves the
-matching dictionary labels from `library.bin` v2. The active program's current
-slot hash (`program+0x2F8` -> `+8`) selects the song, so the answer stays
-per entity (player car, NPC cars and world radios can differ) instead of using
-one global "current song". The marker/energy timelines and the UI strings are
-therefore two separate injection points:
+`probe/src/ui.rs` hooks the two getters directly. For an entity whose live
+slot hash (`0x04C088C0(entity)`) is one of our custom slots, it returns the
+song's synthetic `S`/`A` label; stock answers pass through unchanged. The
+dictionary hook then serves the matching title/artist from `library.bin` v2.
+Because the decision is per entity, player cars, NPC cars and world radios can
+each resolve the song they are actually playing; there is no global "current
+song". The marker/energy timelines and the UI strings are therefore two
+separate injection points:
 
 * numeric mood/beat markers -> embedded once in each AWC `0xBD` chunk;
-* title/artist strings -> the UI text-id + dictionary hooks.
+* title/artist strings -> the song/artist getter + dictionary hooks.
 
 The `.meta`/batch metadata is the builder source. `library.bin` v2 carries the
 normalized strings and BPM for the DLL; the AWC remains the engine's source for
 the beat/energy timelines.
+
+### Marker parser diagnostics
+
+The engine entry is `0x18718E0` (the loop at `0x1871D19` is inside it). The
+probe now logs the first calls:
+
+```
+[markers] parse program=0x... slot=0x... gate3a0=... gate3a1=... gate3a2=... carrier=0x... marker=0x...
+```
+
+`gate3a0` gates the whole parser; `gate3a1`/`gate3a2` gate `TRACKID`/`BEAT`.
+`marker` is `[program+0x318]->+0x48`, the loaded `0xBD` buffer. A zero marker
+pointer or a nonzero `gate3a0` means the engine did not build the timelines even
+though `[meta] markers` shows the file contains them. That separates "the AWC
+has markers" from "the engine read them".

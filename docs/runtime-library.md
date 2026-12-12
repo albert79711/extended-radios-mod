@@ -368,7 +368,7 @@ identity. The mapping is:
 | BPM / beats / energy / intro / outro | AWC `0xBD` markers, parsed once at load by `0x1871D19` | **none** — the parser fills the shared per-track timelines |
 | duration / channel / stream name | family-166 provider + wave | **none** — native provider lookup |
 | scheduler identity / anti-repeat | family-86 bank + kind-7 tags | **none** — native history gate |
-| title / artist strings | `library.bin` v2 | `probe/src/ui.rs`: `0x2462C30` text id + `0x4FFE10` dictionary |
+| title / artist strings | `library.bin` v2 | `probe/src/ui.rs`: `0x4C0BBD0`/`0x4C0BD00` getters + `0x4FFE10` dictionary |
 
 The marker data deliberately does **not** get a hook per consumer. It is
 embedded in the AWC, and the engine's one parser builds the mood timeline
@@ -497,11 +497,12 @@ hooks and the family-166 install remain.
    simpler.
 2. Install the custom provider/wave tail (or override duration + AWC name), so
    `GetTrackDuration` and the AWC stream use the manifest and `songN.awc`.
-3. Title/artist: `probe/src/ui.rs` now hooks `0x02462C30` (active program ->
-   numeric text id) and `0x04FFE10` (dictionary lookup). The custom slot hash
-   from `program+0x2F8` selects the per-song label; the labels are served from
-   `library.bin` v2. Live wheel test is the remaining verification. This is a
-   separate path from the AWC `0xBD` markers; the marker timelines need no
-   hook. See [`research/native-text-hooks.md`](research/native-text-hooks.md).
+3. Title/artist: `probe/src/ui.rs` hooks the native getters `0x04C0BBD0` /
+   `0x04C0BD00` plus the dictionary lookup `0x04FFE10`. It calls
+   `0x04C088C0(entity)` for the live slot hash and returns the per-song label
+   when that slot is custom; every stock answer passes through. The labels are
+   served from `library.bin` v2. Live wheel test is the remaining verification.
+   This is a separate path from the AWC `0xBD` markers; the marker timelines
+   need no hook. See [`research/native-text-hooks.md`](research/native-text-hooks.md).
 4. Optional stock-song removal.
 5. Generate AWCs for the full library and scale-test table growth/selection.

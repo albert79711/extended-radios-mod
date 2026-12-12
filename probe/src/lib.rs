@@ -185,6 +185,10 @@ pub struct Config {
     pub library_station: u32,
     /// Log the planned sizes/rows but do not write any memory.
     pub library_dry_run: bool,
+    /// Experimental: replace the custom track's compiled `0xBD` bank child with
+    /// the DLL's sparse section array before the native marker parser runs.
+    /// Off by default; the vector bridge remains the fallback.
+    pub marker_bank_write: bool,
 }
 
 impl Default for Config {
@@ -240,6 +244,7 @@ impl Default for Config {
             library_awc_dir: String::new(),
             library_station: 0x8929_0E4E,
             library_dry_run: false,
+            marker_bank_write: false,
         }
     }
 }
@@ -645,6 +650,8 @@ fn load_config() -> Config {
             "library_awc_dir" => c.library_awc_dir = v.to_string(),
             "library_dry_run" if on => c.library_dry_run = true,
             "library_dry_run" if off => c.library_dry_run = false,
+            "marker_bank_write" if on => c.marker_bank_write = true,
+            "marker_bank_write" if off => c.marker_bank_write = false,
             "library_station" => {
                 let t = v.trim_start_matches("0x").trim_start_matches("0X");
                 if let Ok(x) = u32::from_str_radix(t, 16) {

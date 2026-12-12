@@ -36,9 +36,10 @@ python3 tools/make_samples.py \
   --count 199 --out samples/flash_fm
 ```
 
-Each sample sidecar gives a unique title, artist `ArctSound`, 120 BPM and a
-`HIGH` energy marker at 0 s, so the log is easy to follow and the mood path is
-easy to stress.
+Each sample sidecar gets a unique title, artist `ArctSound`, a generic 120 BPM
+profile, a LOW/MEDIUM/HIGH energy curve, and intro/outro/DJ markers. The
+generic profile is intentional; use `tools/update_sample_meta.py` to rewrite
+existing sidecars after a sample set is generated.
 
 ## Install
 
@@ -158,6 +159,18 @@ installation for two minutes. Send the `[install]` lines if it still ends with z
 - `[update]` is the current track when the **player's** station changes it.
 - `[lookup]` (optional) is the audio-config record lookup of type `0x1C`.
 - `[submix]` (optional) is a radio submix volume change.
+- `[markers]` is the marker parser prelude. `resolve` shows the two metadata
+  bank indices; `(-1,-1)` is the early-out that leaves a custom track with no
+  mood/beat timelines. `bank` shows the resolved `"markers"` child, its event
+  count and the first event tags/values. `mood_head`/`beat_head` dump the first
+  native timeline entries, which fixes the position unit (the beat consumer
+  compares against milliseconds). `bankwrite` means the parser detour recognized a custom slot in `library.bin`,
+  copied the loose AWC's non-BEAT markers into the compiled `0xBD` child, and
+  wrote native-shaped 64-beat BEAT sections before calling the original parser.
+  `native` logs the mood/beat timelines the native parser built; `vector skipped`
+  means the old fallback did not run. `inject` only appears when the bank write
+  fails or `marker_bank_write=off`. Stock songs never match a library slot and
+  are untouched.
 
 ## Config
 
@@ -175,6 +188,7 @@ trace_track_lookup=off
 trace_submixes=off
 redump_seconds=0
 max_lines=200000
+marker_bank_write=on   ; native bank overlay; off falls back to the vector bridge
 ```
 
 `trace_update` now logs only the local player's station. Set `trace_update_all=on` only for a

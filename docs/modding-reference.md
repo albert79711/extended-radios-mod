@@ -505,7 +505,12 @@ possibly modulated by station mood or a per-track energy/tempo field. It was not
 the ad/DJ segments in the same session.
 
 The song AWC has a `0xbd` marker stream of 16-byte records
-`{tag, f32 value, position_frames, 0}`. All 800 song AWCs in the package carry it, with these tags:
+`{tag, f32 value, position_frames, 0}`. All 800 song AWCs in the package carry it, with these tags.
+**Important:** the live loose-AWC path (`0xFC1B0`) does not parse `ADAT`, so it
+never feeds this chunk to the marker parser. The parser resolves a compiled
+`joaat("markers")` child from an audio metadata record instead; see
+`docs/song-meta.md` for the full prelude and the early-out that leaves custom
+tracks with empty timelines.
 
 | Tag | Hash | Meaning |
 |---|---|---|
@@ -530,11 +535,11 @@ BEAT   -> 0x187202c, appends a beat position to a second timeline
 ```
 
 `0x1872150` builds a 12-byte-entry timeline (start, end, level) in the object at
-`+0xa8/+0xac/+0xb0`; the beat positions go to `+0xc8/+0xcc/+0xd0`. This is per-track **mood/energy
-metadata**, not station metadata. It is the strongest candidate for the different additive dance
-animations observed on different songs: the LOW/MEDIUM/HIGH sections change over the song, and the
-BEAT timeline supplies the rhythm. The BEAT float value is not used by this parser, only its
-position.
+`+0xa8/+0xac/+0xb0`; the beat positions go to `+0xc8/+0xcc/+0xd0`. This is per-track **mood/intensity
+metadata**, not station metadata. It is a strong candidate for the different additive dance
+animations observed on different songs, but the downstream consumer has not been xref'd yet; the
+BEAT timeline is equally plausible as the rhythm driver. The BEAT float value is not used by this
+parser, only its position.
 
 Examples from the live run:
 

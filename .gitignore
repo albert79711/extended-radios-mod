@@ -42,3 +42,7 @@ stock/
 # archived and generated bundles
 probe/archive/
 probe/dist/
+
+# parity/reference bundles (generated, local audio)
+probe/dist-parity/
+probe/dist-native/

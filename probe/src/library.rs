@@ -20,6 +20,7 @@
 //! unchanged, so every cached absolute pointer into the old data region stays
 //! valid. New handles (`0x00200000 | row`) then resolve through the new table.
 
+use std::collections::HashSet;
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -263,6 +264,16 @@ fn load(cfg: &crate::Config) -> Option<Library> {
         library.rows.len() / 10,
         library.template_key,
     ));
+    let marker_slots: HashSet<u32> = library
+        .songs
+        .iter()
+        .map(|song| joaat_exact(&format!("{}_SLOT", song.name)))
+        .collect();
+    log(&format!(
+        "[library] marker slots {}/{} unique",
+        marker_slots.len(),
+        library.songs.len()
+    ));
     for song in library.songs.iter().take(20) {
         log(&format!(
             "[meta] {} -> title=\"{}\" artists=\"{}\" bpm={} dur={:.2}s",
@@ -284,6 +295,34 @@ fn load(cfg: &crate::Config) -> Option<Library> {
         ));
     }
     Some(library)
+}
+
+/// The live program's `track+8` carries the slot key (`joaat("<name>_SLOT")`).
+/// Return the custom song's BPM and duration so the marker parser detour can
+/// build a native-shaped beat timeline for it.
+pub(crate) fn marker_grid(slot: u32) -> Option<(String, u32, u32)> {
+    let library = LIBRARY.get()?.as_ref()?;
+    let song = library
+        .songs
+        .iter()
+        .find(|song| joaat_exact(&format!("{}_SLOT", song.name)) == slot)?;
+    Some((song.name.clone(), song.bpm_milli, song.duration_ms))
+}
+
+/// Loose AWC path for one custom leaf. Prefers `library_awc_dir`, then the
+/// legacy `serve_playlist_dir`. Used by the bank overlay to copy the AWC's own
+/// `0xBD` marker bytes into the compiled child.
+pub(crate) fn awc_path(name: &str) -> Option<String> {
+    let cfg = CONFIG.get()?;
+    let dir = if !cfg.library_awc_dir.is_empty() {
+        resolve_path(&cfg.library_awc_dir)
+    } else if !cfg.serve_playlist_dir.is_empty() {
+        resolve_path(&cfg.serve_playlist_dir)
+    } else {
+        return None;
+    };
+    let path = dir.join(format!("{name}.awc"));
+    path.is_file().then(|| path.to_string_lossy().into_owned())
 }
 
 /// Compact display identity for one loaded song, used when the AWC path or the

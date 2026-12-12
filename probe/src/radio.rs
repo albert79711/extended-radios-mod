@@ -133,6 +133,33 @@ pub const RVA_SCHED_BANK_HISTORY_CALL: usize = 0x0114_0AA9;
 /// Track marker parser (`0x18718E0`): reads `[track+0x318]->+0x48` and walks
 /// the AWC `0xBD` records into the mood/beat timelines. Diagnostic entry hook.
 pub const RVA_MARKER_PARSE: usize = 0x0187_18E0;
+/// The marker parser resolves `joaat("markers")` from a type-8 audio metadata
+/// record, not from the AWC `0xBD` chunk directly (the live loose-AWC path
+/// bypasses the ADAT parser). These helpers reproduce its first steps so the
+/// log can show why a custom track takes the early-out at `0x1871C09`.
+pub const RVA_TRACK_HANDLE_KEY: usize = 0x04DD_3330;
+pub const RVA_METADATA_OBJECT: usize = 0x00E1_0050;
+pub const RVA_OBJECT_BY_KEY: usize = 0x08EC_090;
+/// `0x144ED7230(raw_type8, out) -> parsed cursor`: the same parser the marker
+/// prelude runs before reading the marker-bank index at `cursor+4`.
+pub const RVA_METADATA_PARSE: usize = 0x04ED_7230;
+pub const RVA_MARKER_REF: usize = 0x04FF_FA90;
+pub const RVA_MARKER_CHILD: usize = 0x012D_8280;
+pub const RVA_MARKER_TIMEBASE: usize = 0x04F1_3090;
+/// Compiled metadata bank registry: `[0x14A9246E8 + slot*0x868]`, where the
+/// slot is the signed `u16` at `marker+0xB4`. Each bank's `+0x08` is its data
+/// block. `0x141F133F0(block+0x30, index)` returns the 8-byte child records for
+/// one stream id; the tag byte is the low byte of the requested hash (`0xBD`
+/// for markers, `0x76` for format/timebase).
+pub const RVA_METADATA_BANK_TABLE: usize = 0x0A92_46E8;
+pub const RVA_METADATA_CHILD_RECORDS: usize = 0x04F1_33F0;
+pub const RVA_METADATA_CHILD_SELECT: usize = 0x04F1_3310;
+pub const METADATA_BANK_STRIDE: usize = 0x868;
+/// `0x141F745B0(&vector, capacity)`: grows an 8-byte-element vector. The beat
+/// timeline lives at `program+0xC8` as `{capacity, count, data}` and the native
+/// `BEAT` handler uses exactly this helper, so the detour can append sections
+/// through the title's own allocator.
+pub const RVA_VECTOR_GROW8: usize = 0x01F7_45B0;
 const ENTRY_MARKER_PARSE: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54];
 
 type GetPlayerStationFn = unsafe extern "C" fn(usize) -> usize;
@@ -245,6 +272,7 @@ static SEEN_AWC_STREAMS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static HOOK_ADAT_PARSE: AtomicU64 = AtomicU64::new(0);
 static HOOK_MARKER_PARSE: AtomicU64 = AtomicU64::new(0);
 static MARKER_PARSE_ORIG: AtomicUsize = AtomicUsize::new(0);
+static MARKER_INJECTED: AtomicU64 = AtomicU64::new(0);
 static SEEN_ADAT_PARSE: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
 /// `(hash, caller)` pairs already logged by the hash→key lookup.
 static SEEN_LOOKUP_HASHES: Mutex<Option<HashSet<(u32, u64)>>> = Mutex::new(None);
@@ -1118,8 +1146,18 @@ pub fn heartbeat(base: usize) -> String {
     let played = time_played(base, hash);
     let duration = track_duration(base, hash);
     let remaining = time_remaining(base, hash);
+    // `0x245B240` writes the live beat clock to program+0x360/+0x364/+0x36C.
+    let (beat_bpm, beat_phase, beat_index) = if program > 0x10000 {
+        (
+            f32_at(program + 0x360).unwrap_or(0.0),
+            f32_at(program + 0x364).unwrap_or(0.0),
+            u32_at(program + 0x36C).unwrap_or(0),
+        )
+    } else {
+        (0.0, 0.0, 0)
+    };
     format!(
-        "[tick] init={} station_init={} update={} add={} awc={} find={} adat={} stream={} skipped={} player=0x{station:x} station={hash_label} program=0x{program:x} track=0x{track:x} pos={played:.1}s dur={duration:.1}s remain={remaining:.1}s slot8=0x{slot8:08x}",
+        "[tick] init={} station_init={} update={} add={} awc={} find={} adat={} stream={} skipped={} player=0x{station:x} station={hash_label} program=0x{program:x} track=0x{track:x} pos={played:.1}s dur={duration:.1}s remain={remaining:.1}s slot8=0x{slot8:08x} beat_bpm={beat_bpm:.3} beat_phase={beat_phase:.3} beat_index={beat_index}",
         HOOK_INIT_STATIONS.load(Ordering::Relaxed),
         HOOK_STATION_INIT.load(Ordering::Relaxed),
         HOOK_STATION_UPDATE.load(Ordering::Relaxed),
@@ -1806,9 +1844,8 @@ fn awc_marker_summary(buffer: usize, limit: usize) -> Option<String> {
     Some(awc_marker_summary_bytes(&markers))
 }
 
-/// Same as `awc_marker_summary`, but reads only the header and marker chunk
-/// from a loose file on disk. Used by the playlist serve hook.
-fn awc_marker_summary_file(path: &str, file_size: u64) -> Option<String> {
+/// Reads the raw `0xBD` marker chunk from a loose AWC file.
+fn awc_marker_bytes_file(path: &str, file_size: u64) -> Option<Vec<u8>> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(path).ok()?;
     let mut head = [0u8; 16];
@@ -1824,13 +1861,19 @@ fn awc_marker_summary_file(path: &str, file_size: u64) -> Option<String> {
     file.seek(SeekFrom::Start(0)).ok()?;
     file.read_exact(&mut header).ok()?;
     let (rel, size) = awc_marker_extent(&header)?;
-    if rel as u64 + size as u64 > file_size {
+    if rel as u64 + size as u64 > file_size || size == 0 || size > 0x100_000 {
         return None;
     }
     file.seek(SeekFrom::Start(rel as u64)).ok()?;
     let mut markers = vec![0u8; size];
     file.read_exact(&mut markers).ok()?;
-    Some(awc_marker_summary_bytes(&markers))
+    Some(markers)
+}
+
+/// Same as `awc_marker_summary`, but reads only the header and marker chunk
+/// from a loose file on disk. Used by the playlist serve hook.
+fn awc_marker_summary_file(path: &str, file_size: u64) -> Option<String> {
+    awc_marker_bytes_file(path, file_size).map(|markers| awc_marker_summary_bytes(&markers))
 }
 
 /// `0x142A89670` takes a 5th, stack-passed argument. The bank reader passes 0
@@ -1868,17 +1911,583 @@ fn awc_stream_ids(buffer: usize) -> Vec<u32> {
     ids
 }
 
+/// Read-only dump of the compiled metadata bank selected by `marker+0xB4`.
+///
+/// This is the structure a bank-data overlay has to clone: the bank object,
+/// its data block, the sorted 29-bit stream-id array, and the 8-byte child
+/// records. We deliberately only read; the first run tells us the block size
+/// and the exact `0xBD` record before any write path is added.
+fn marker_bank_diag(marker: usize, reference: &[u8; 8], slot: u32) {
+    let base = crate::base();
+    if base < 0x10000 || marker < 0x10000 {
+        return;
+    }
+    // `0x144FFFA90` writes `{i16 bank_slot, i16 index_word}`. The index word is
+    // the position in the sorted id array, NOT the full 32-bit stream id; the
+    // resolver and child-record helper both use this 16-bit value.
+    let bank_slot = i16::from_le_bytes([reference[0], reference[1]]);
+    let index_word = u16::from_le_bytes([reference[2], reference[3]]);
+    if bank_slot < 0 {
+        log(&format!(
+            "[bankdata] slot=0x{slot:08x} marker=0x{marker:x} bank_slot=-1"
+        ));
+        return;
+    }
+    let table = u64_at(base + RVA_METADATA_BANK_TABLE).unwrap_or(0) as usize;
+    if table < 0x10000 {
+        log(&format!(
+            "[bankdata] slot=0x{slot:08x} marker=0x{marker:x} bank_slot={bank_slot} table=0"
+        ));
+        return;
+    }
+    let bank = table + bank_slot as usize * METADATA_BANK_STRIDE;
+    let block = u64_at(bank + 8).unwrap_or(0) as usize;
+    let child_source = u64_at(block + 0x30).unwrap_or(0) as usize;
+    if block < 0x10000 || child_source < 0x10000 || index_word == 0xffff {
+        log(&format!(
+            "[bankdata] slot=0x{slot:08x} marker=0x{marker:x} bank_slot={bank_slot} table=0x{table:x} bank=0x{bank:x} block=0x{block:x} child_source=0x{child_source:x} index=0x{index_word:04x} skipped"
+        ));
+        return;
+    }
+    log(&format!(
+        "[bankdata] call slot=0x{slot:08x} bank_slot={bank_slot} index=0x{index_word:04x} block=0x{block:x} child_source=0x{child_source:x}"
+    ));
+    let records_fn: unsafe extern "C" fn(usize, i32) -> usize =
+        unsafe { std::mem::transmute(base + RVA_METADATA_CHILD_RECORDS) };
+    let records = unsafe { records_fn(block + 0x30, index_word as i32) };
+    // The resolver first reads the packed id (child count in the top 3 bits)
+    // and then scans that stream's child records for the low-byte tag.
+    let id_array = u64_at(block + 0x40).unwrap_or(0) as usize;
+    let packed_id = u32_at(id_array + index_word as usize * 4).unwrap_or(0);
+    let child_count = packed_id >> 29;
+    let select_fn: unsafe extern "C" fn(usize, i32, u32) -> i32 =
+        unsafe { std::mem::transmute(base + RVA_METADATA_CHILD_SELECT) };
+    let selected = unsafe { select_fn(block + 0x30, index_word as i32, 0xd4cb98bd) };
+    let mut selected_text = String::new();
+    if selected >= 0 && records >= 0x10000 {
+        if let Some(packed) = u64_at(records + selected as usize * 8) {
+            selected_text = format!(
+                " selected=0x{selected:x} packed=0x{packed:016x} tag=0x{:02x} off=0x{:x} size=0x{:x}",
+                (packed >> 56) & 0xff,
+                packed & 0x0fff_ffff,
+                (packed >> 28) & 0x0fff_ffff
+            );
+        }
+    }
+    let mut children = String::new();
+    if records >= 0x10000 {
+        for i in 0..12usize {
+            let Some(packed) = u64_at(records + i * 8) else {
+                break;
+            };
+            let offset = packed & 0x0fff_ffff;
+            let size = (packed >> 28) & 0x0fff_ffff;
+            let tag = (packed >> 56) & 0xff;
+            children.push_str(&format!(
+                " (i={i} tag=0x{tag:02x} off=0x{offset:x} size=0x{size:x})"
+            ));
+        }
+    }
+    log(&format!(
+        "[bankdata] slot=0x{slot:08x} marker=0x{marker:x} bank_slot={bank_slot} table=0x{table:x} bank=0x{bank:x} block=0x{block:x} index=0x{index_word:04x} packed_id=0x{packed_id:08x} child_count={child_count}{selected_text} records=0x{records:x} bank_head=[{}] block_head=[{}] children=[{children}]",
+        read_hex(bank, 0x30),
+        read_hex(block, 0x40)
+    ));
+}
+
+/// Reproduce the marker parser's prelude and return the current metadata object
+/// plus its two marker-bank ids. Used by the optional bank write path.
+fn marker_indices(program: usize) -> Option<(usize, [u32; 2])> {
+    let base = crate::base();
+    if base < 0x10000 || program < 0x10000 {
+        return None;
+    }
+    let carrier = u64_at(program + 0x318)? as usize;
+    let marker = u64_at(carrier + 0x48)? as usize;
+    let track = u64_at(program + PROGRAM_CURRENT_TRACK)? as usize;
+    if marker < 0x10000 || track < 0x10000 {
+        return None;
+    }
+    let handle = u32_at(track + 0xC)?;
+    let key_fn: unsafe extern "C" fn(u32, *mut u32) =
+        unsafe { std::mem::transmute(base + RVA_TRACK_HANDLE_KEY) };
+    let obj_fn: unsafe extern "C" fn(u32) -> usize =
+        unsafe { std::mem::transmute(base + RVA_METADATA_OBJECT) };
+    let get_fn: unsafe extern "C" fn(u32) -> usize =
+        unsafe { std::mem::transmute(base + RVA_OBJECT_BY_KEY) };
+    let parse_fn: unsafe extern "C" fn(usize, *mut u8) -> usize =
+        unsafe { std::mem::transmute(base + RVA_METADATA_PARSE) };
+    let mut key = 0u32;
+    unsafe { key_fn(handle, &mut key) };
+    let obj = unsafe { obj_fn(key) };
+    if obj < 0x10000 {
+        return None;
+    }
+    let count = u8_at(obj + 5).unwrap_or(0).min(2);
+    let mut indices = [u32::MAX; 2];
+    for i in 0..count as usize {
+        let hash = u32_at(obj + 6 + i * 4)?;
+        let mut child_key = 0u32;
+        unsafe { key_fn(hash, &mut child_key) };
+        let child = unsafe { get_fn(child_key) };
+        if child < 0x10000 || u8_at(child).unwrap_or(0) != 0x0C {
+            continue;
+        }
+        let mut parsed = [0u8; 0x100];
+        let cursor = unsafe { parse_fn(child, parsed.as_mut_ptr()) };
+        if cursor >= 0x10000 {
+            indices[i] = u32_at(cursor + 4).unwrap_or(u32::MAX);
+        }
+    }
+    Some((marker, indices))
+}
+
+/// Experimental native bank overlay: replace the selected `0xBD` child payload
+/// with the same sparse section array the vector bridge uses, then let the
+/// native parser build the timelines. Off unless `marker_bank_write=on`.
+fn write_custom_bank_events(program: usize, slot: u32) -> bool {
+    let Some((name, bpm_milli, duration_ms)) = crate::library::marker_grid(slot) else {
+        return false;
+    };
+    if duration_ms == 0 {
+        return false;
+    }
+    let Some((marker, indices)) = marker_indices(program) else {
+        log(&format!(
+            "[bankwrite] skip slot=0x{slot:08x} \"{name}\": marker prelude unavailable"
+        ));
+        return false;
+    };
+    let base = crate::base();
+    let ref_fn: unsafe extern "C" fn(*mut u8, usize, u32) -> u8 =
+        unsafe { std::mem::transmute(base + RVA_MARKER_REF) };
+    let records_fn: unsafe extern "C" fn(usize, i32) -> usize =
+        unsafe { std::mem::transmute(base + RVA_METADATA_CHILD_RECORDS) };
+    let select_fn: unsafe extern "C" fn(usize, i32, u32) -> i32 =
+        unsafe { std::mem::transmute(base + RVA_METADATA_CHILD_SELECT) };
+    // Prefer the loose AWC's own 0xBD event bytes: they already carry
+    // TRACKID/INTRO/OUTRO/energy/BEAT in the native 16-byte format. Fall back
+    // to the BPM section array only when the file or chunk is unavailable.
+    let awc_markers = crate::library::awc_path(&name).and_then(|path| {
+        let size = std::fs::metadata(&path).ok()?.len();
+        awc_marker_bytes_file(&path, size)
+    });
+    const TAG_BEAT: u32 = 0xe89a_e78c;
+    let (source, events) = match awc_markers {
+        Some(markers) => {
+            // Keep every non-BEAT event (TRACKID/INTRO/OUTRO/energy/DJ) from
+            // the AWC, but replace its full beat grid with sparse sections.
+            // The AWC stores the section count as a float in +4; the compiled
+            // parser reads it as a u32 from +0xC, so raw copying would make a
+            // 255-beat grid look like 8 beats per section (640 BPM).
+            let (sections, _) = beat_sections_for(bpm_milli, duration_ms);
+            if sections.len() < 2 {
+                return false;
+            }
+            let mut list: Vec<[u8; 16]> = Vec::new();
+            for chunk in markers.chunks_exact(16) {
+                let tag = u32::from_le_bytes(chunk[0..4].try_into().unwrap_or([0; 4]));
+                if tag == TAG_BEAT {
+                    continue;
+                }
+                let mut event = [0u8; 16];
+                event.copy_from_slice(chunk);
+                list.push(event);
+            }
+            for (position_ms, beats) in &sections {
+                let frames = (*position_ms as u64 * 48) as u32;
+                let mut event = [0u8; 16];
+                event[0..4].copy_from_slice(&TAG_BEAT.to_le_bytes());
+                event[8..12].copy_from_slice(&frames.to_le_bytes());
+                event[12..16].copy_from_slice(&beats.to_le_bytes());
+                list.push(event);
+            }
+            list.sort_by_key(|event| u32::from_le_bytes(event[8..12].try_into().unwrap_or([0; 4])));
+            ("awc+bpm", list.concat())
+        }
+        None => {
+            let (sections, _) = beat_sections_for(bpm_milli, duration_ms);
+            if sections.len() < 2 {
+                return false;
+            }
+            let mut blob = Vec::with_capacity(sections.len() * 16);
+            for (position_ms, beats) in &sections {
+                let frames = (*position_ms as u64 * 48) as u32;
+                blob.extend_from_slice(&TAG_BEAT.to_le_bytes());
+                blob.extend_from_slice(&0u32.to_le_bytes());
+                blob.extend_from_slice(&frames.to_le_bytes());
+                blob.extend_from_slice(&beats.to_le_bytes());
+            }
+            ("bpm", blob)
+        }
+    };
+    if events.is_empty() || events.len() % 16 != 0 {
+        return false;
+    }
+
+    for index in indices {
+        if index == u32::MAX {
+            continue;
+        }
+        let mut reference = [0u8; 8];
+        reference[0..4].copy_from_slice(&u32::MAX.to_le_bytes());
+        let ok = unsafe { ref_fn(reference.as_mut_ptr(), marker, index) };
+        if ok == 0 {
+            continue;
+        }
+        let bank_slot = i16::from_le_bytes([reference[0], reference[1]]);
+        let index_word = u16::from_le_bytes([reference[2], reference[3]]);
+        if bank_slot < 0 || index_word == 0xffff {
+            continue;
+        }
+        let table = u64_at(base + RVA_METADATA_BANK_TABLE).unwrap_or(0) as usize;
+        if table < 0x10000 {
+            continue;
+        }
+        let bank = table + bank_slot as usize * METADATA_BANK_STRIDE;
+        let block = u64_at(bank + 8).unwrap_or(0) as usize;
+        let child_source = u64_at(block + 0x30).unwrap_or(0) as usize;
+        if block < 0x10000 || child_source < 0x10000 {
+            continue;
+        }
+        let selected = unsafe { select_fn(block + 0x30, index_word as i32, 0xd4cb98bd) };
+        let records = unsafe { records_fn(block + 0x30, index_word as i32) };
+        if selected < 0 || records < 0x10000 {
+            continue;
+        }
+        let Some(packed) = u64_at(records + selected as usize * 8) else {
+            continue;
+        };
+        let offset = packed & 0x0fff_ffff;
+        let size = (packed >> 28) & 0x0fff_ffff;
+        let tag = (packed >> 56) & 0xff;
+        if tag != 0xbd {
+            continue;
+        }
+        if events.len() as u64 > size {
+            log(&format!(
+                "[bankwrite] skip slot=0x{slot:08x} \"{name}\": child size 0x{size:x} < events 0x{:x}",
+                events.len()
+            ));
+            return false;
+        }
+        let data = child_source + offset as usize;
+        if !mem::write_bytes(data, &events) {
+            log(&format!(
+                "[bankwrite] fail slot=0x{slot:08x} \"{name}\": child data 0x{data:x} not writable"
+            ));
+            return false;
+        }
+        let new_packed = (packed & !(0x0fff_ffffu64 << 28))
+            | ((events.len() as u64) << 28);
+        if !mem::write_u64(records + selected as usize * 8, new_packed) {
+            log(&format!(
+                "[bankwrite] fail slot=0x{slot:08x} \"{name}\": child record 0x{:x} not writable",
+                records + selected as usize * 8
+            ));
+            return false;
+        }
+        log(&format!(
+            "[bankwrite] slot=0x{slot:08x} \"{name}\" source={source} bank_slot={bank_slot} index=0x{index_word:04x} selected=0x{selected:x} data=0x{data:x} events={} bytes={} old_size=0x{size:x} new_size=0x{:x}",
+            events.len() / 16,
+            events.len(),
+            events.len()
+        ));
+        return true;
+    }
+    false
+}
+
+/// Reproduces the marker parser's prelude for one program and logs the two
+/// marker-bank indices it derives from the track's type-8 metadata record.
+/// The parser early-outs at `0x1871C09` when both indices are `0xffffffff`,
+/// which a custom record can hit when it has no marker bank child. This is
+/// diagnostic only.
+fn marker_resolution_diag(program: usize, slot: u32) {
+    let base = crate::base();
+    if base < 0x10000 {
+        return;
+    }
+    let track = u64_at(program + PROGRAM_CURRENT_TRACK).unwrap_or(0) as usize;
+    if track < 0x10000 {
+        return;
+    }
+    let handle = u32_at(track + 0xC).unwrap_or(0);
+    let key_fn: unsafe extern "C" fn(u32, *mut u32) =
+        unsafe { std::mem::transmute(base + RVA_TRACK_HANDLE_KEY) };
+    let obj_fn: unsafe extern "C" fn(u32) -> usize =
+        unsafe { std::mem::transmute(base + RVA_METADATA_OBJECT) };
+    let get_fn: unsafe extern "C" fn(u32) -> usize =
+        unsafe { std::mem::transmute(base + RVA_OBJECT_BY_KEY) };
+    let parse_fn: unsafe extern "C" fn(usize, *mut u8) -> usize =
+        unsafe { std::mem::transmute(base + RVA_METADATA_PARSE) };
+    let ref_fn: unsafe extern "C" fn(*mut u8, usize, u32) -> u8 =
+        unsafe { std::mem::transmute(base + RVA_MARKER_REF) };
+    let child_fn: unsafe extern "C" fn(*mut u8, *mut u8) =
+        unsafe { std::mem::transmute(base + RVA_MARKER_CHILD) };
+    let time_fn: unsafe extern "C" fn(*mut u8, *mut u8) -> usize =
+        unsafe { std::mem::transmute(base + RVA_MARKER_TIMEBASE) };
+
+    let mut key = 0u32;
+    unsafe { key_fn(handle, &mut key) };
+    let obj = unsafe { obj_fn(key) };
+    if obj < 0x10000 {
+        log(&format!(
+            "[markers] resolve slot=0x{slot:08x} track=0x{track:x} handle=0x{handle:08x} key=0x{key:08x} obj=0"
+        ));
+        return;
+    }
+    let head = read_hex(obj, 0x20);
+    let count = u8_at(obj + 5).unwrap_or(0);
+    let mut indices = [u32::MAX; 2];
+    let mut details = String::new();
+    for i in 0..(count.min(2) as usize) {
+        let hash = u32_at(obj + 6 + i * 4).unwrap_or(0);
+        let mut child_key = 0u32;
+        unsafe { key_fn(hash, &mut child_key) };
+        let child = unsafe { get_fn(child_key) };
+        let kind = if child >= 0x10000 {
+            u8_at(child).unwrap_or(0)
+        } else {
+            0
+        };
+        let mut parsed = [0u8; 0x100];
+        let cursor = if child >= 0x10000 && kind == 0x0C {
+            unsafe { parse_fn(child, parsed.as_mut_ptr()) }
+        } else {
+            0
+        };
+        let value = if cursor >= 0x10000 {
+            u32_at(cursor + 4).unwrap_or(u32::MAX)
+        } else {
+            u32::MAX
+        };
+        indices[i] = value;
+        details.push_str(&format!(
+            " [i={i} hash=0x{hash:08x} key=0x{child_key:08x} obj=0x{child:x} kind=0x{kind:02x} cursor=0x{cursor:x} value=0x{value:08x}]"
+        ));
+    }
+    log(&format!(
+        "[markers] resolve slot=0x{slot:08x} handle=0x{handle:08x} key=0x{key:08x} obj=0x{obj:x} count={count} idx=(0x{:08x},0x{:08x}){details} head={head}",
+        indices[0], indices[1]
+    ));
+    if indices[0] == u32::MAX && indices[1] == u32::MAX {
+        log(&format!(
+            "[markers] early-out slot=0x{slot:08x}: both bank indices 0xffffffff, native parser builds no timelines"
+        ));
+        return;
+    }
+
+    let marker = {
+        let carrier = u64_at(program + 0x318).unwrap_or(0) as usize;
+        if carrier >= 0x10000 {
+            u64_at(carrier + 0x48).unwrap_or(0) as usize
+        } else {
+            0
+        }
+    };
+    if marker < 0x10000 {
+        return;
+    }
+    for index in indices {
+        if index == u32::MAX {
+            continue;
+        }
+        let mut reference = [0u8; 8];
+        reference[0..4].copy_from_slice(&u32::MAX.to_le_bytes());
+        let ok = unsafe { ref_fn(reference.as_mut_ptr(), marker, index) };
+        if ok != 0 {
+            marker_bank_diag(marker, &reference, slot);
+        }
+        let mut out = [0u8; 16];
+        let mut timebase = [0u8; 16];
+        let mut object = 0usize;
+        let mut events = 0u32;
+        let mut data = 0u64;
+        if ok != 0 {
+            unsafe { child_fn(reference.as_mut_ptr(), out.as_mut_ptr()) };
+            events = u32_at(out.as_ptr() as usize).unwrap_or(0) >> 4;
+            data = u64_at(out.as_ptr() as usize + 8).unwrap_or(0);
+            if data >= 0x10000 {
+                object = unsafe { time_fn(reference.as_mut_ptr(), timebase.as_mut_ptr()) };
+            }
+        }
+        let rate = if object >= 0x10000 {
+            u16_at(object + 8).unwrap_or(0)
+        } else {
+            0
+        };
+        let mut event_head = String::new();
+        if data >= 0x10000 {
+            for i in 0..(events.min(6) as usize) {
+                let at = data as usize + i * 16;
+                event_head.push_str(&format!(
+                    " (tag=0x{:08x},v=0x{:08x},pos={},n={})",
+                    u32_at(at).unwrap_or(0),
+                    u32_at(at + 4).unwrap_or(0),
+                    u32_at(at + 8).unwrap_or(0) as i32,
+                    u32_at(at + 12).unwrap_or(0)
+                ));
+            }
+        }
+        log(&format!(
+            "[markers] bank slot=0x{slot:08x} index=0x{index:08x} ok={ok} ref={:08x?} events={events} data=0x{data:x} object=0x{object:x} rate={rate} head=[{event_head}]",
+            reference
+        ));
+    }
+}
+
+/// Build the `program+0xC8/+0xCC/+0xD0` beat timeline for a custom song.
+///
+/// Stock songs get their `BEAT` sections from the compiled `markers` metadata
+/// child. A loose custom AWC has no such child, and even the donor provider's
+/// child carries the donor's sections, so the parser leaves the timeline empty
+/// (or donor-shaped). The parser detour runs *before* the caller invokes
+/// `0x245B240`, so appending here is enough for the live beat consumer.
+///
+/// Native `BEAT` values are section beat counts, not zeros. A full 1-beat grid
+/// would make the consumer's phase span one beat and its 1..4 index would only
+/// toggle; this writes sparse 64-beat sections instead, which reproduces the
+/// native clock (BPM stays exact and the phase cycles 1..4 once per beat).
+/// Sparse native-shaped `BEAT` sections: `(position_ms, beats_to_next)`.
+fn beat_sections_for(bpm_milli: u32, duration_ms: u32) -> (Vec<(u32, u32)>, u32) {
+    let step = if bpm_milli > 0 {
+        60000.0 / (bpm_milli as f64 / 1000.0)
+    } else {
+        500.0
+    };
+    let total_beats = ((duration_ms as f64 / step).floor() as u32).max(1);
+    let mut sections: Vec<(u32, u32)> = Vec::new();
+    let mut beat = 0u32;
+    while beat < total_beats {
+        let value = (total_beats - beat).min(64);
+        sections.push(((beat as f64 * step).round() as u32, value));
+        beat += value;
+    }
+    // Native tracks end with a short tail record so the last real section has a
+    // next position. Keep it at the musical end rather than the file duration.
+    let end = (total_beats as f64 * step).round() as u32;
+    if sections.last().map(|entry| entry.0) != Some(end) {
+        sections.push((end, 1));
+    }
+    (sections, total_beats)
+}
+
+fn inject_custom_beats(program: usize, slot: u32) {
+    let Some((name, bpm_milli, duration_ms)) = crate::library::marker_grid(slot) else {
+        return;
+    };
+    if duration_ms == 0 {
+        log(&format!(
+            "[markers] inject skip slot=0x{slot:08x} \"{name}\": no duration"
+        ));
+        return;
+    }
+    let (sections, total_beats) = beat_sections_for(bpm_milli, duration_ms);
+    if sections.len() < 2 {
+        return;
+    }
+
+    let cap = u32_at(program + 0xC8).unwrap_or(0);
+    let needed = sections.len() as u32;
+    if cap < needed {
+        let grow: unsafe extern "C" fn(usize, u32) =
+            unsafe { std::mem::transmute(crate::base() + RVA_VECTOR_GROW8) };
+        unsafe { grow(program + 0xC8, needed) };
+    }
+    let data = u64_at(program + 0xD0).unwrap_or(0) as usize;
+    if data < 0x1_0000 {
+        log(&format!(
+            "[markers] inject skip slot=0x{slot:08x} \"{name}\": beat vector has no data"
+        ));
+        return;
+    }
+    for (index, (position, value)) in sections.iter().enumerate() {
+        if !mem::write_u32(data + index * 8, *position)
+            || !mem::write_u32(data + index * 8 + 4, *value)
+        {
+            log(&format!(
+                "[markers] inject failed slot=0x{slot:08x} \"{name}\": entry {index} not writable"
+            ));
+            return;
+        }
+    }
+    mem::write_u32(program + 0xCC, needed);
+    let count = MARKER_INJECTED.fetch_add(1, Ordering::Relaxed);
+    if count < 8 || count % 32 == 0 {
+        log(&format!(
+            "[markers] inject slot=0x{slot:08x} \"{name}\" bpm={:.3} sections={} beats={} dur={}ms head=[{}]",
+            bpm_milli as f64 / 1000.0,
+            sections.len(),
+            total_beats,
+            duration_ms,
+            sections
+                .iter()
+                .take(3)
+                .map(|(position, value)| format!("({position},{value})"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ));
+    }
+}
+
 /// `0x18718E0` is the `0xBD` marker parser. It is skipped entirely when
 /// `track+0x3A0` is nonzero; BEAT/TRACKID have their own `+0x3A2`/`+0x3A1`
-/// gates. Call the original, then log the mood/beat timeline counts it built.
+/// gates. Call the original, inject the custom beat timeline, then log the
+/// mood/beat timeline counts it built.
 unsafe extern "C" fn marker_parse_detour(program: usize) {
     let n = HOOK_MARKER_PARSE.fetch_add(1, Ordering::Relaxed);
+    if program < 0x1_0000 {
+        return;
+    }
+    let track = u64_at(program + PROGRAM_CURRENT_TRACK).unwrap_or(0) as usize;
+    let slot = if track >= 0x1_0000 {
+        u32_at(track + 8).unwrap_or(0)
+    } else {
+        0
+    };
+    let is_custom = slot != 0 && crate::library::marker_grid(slot).is_some();
+    let bank_written = is_custom
+        && CONFIG.get().is_some_and(|c| c.marker_bank_write)
+        && write_custom_bank_events(program, slot);
     let original = MARKER_PARSE_ORIG.load(Ordering::Acquire);
     if original != 0 {
         let call: unsafe extern "C" fn(usize) = unsafe { std::mem::transmute(original) };
         unsafe { call(program) };
     }
-    if n >= 16 || program < 0x1_0000 {
+    if is_custom && CONFIG.get().is_some_and(|c| c.marker_bank_write) {
+        let mood = (
+            u32_at(program + 0xA8).unwrap_or(0),
+            u32_at(program + 0xAC).unwrap_or(0),
+            u64_at(program + 0xB0).unwrap_or(0) as usize,
+        );
+        let beat = (
+            u32_at(program + 0xC8).unwrap_or(0),
+            u32_at(program + 0xCC).unwrap_or(0),
+            u64_at(program + 0xD0).unwrap_or(0) as usize,
+        );
+        let mut head = String::new();
+        if beat.2 >= 0x1_0000 {
+            for i in 0..(beat.1.min(4) as usize) {
+                head.push_str(&format!(
+                    " ({},{})",
+                    u32_at(beat.2 + i * 8).unwrap_or(0),
+                    u32_at(beat.2 + i * 8 + 4).unwrap_or(0)
+                ));
+            }
+        }
+        log(&format!(
+            "[bankwrite] native slot=0x{slot:08x} mood={mood:?} beat={beat:?} head=[{head}]"
+        ));
+    }
+    if slot != 0 && !bank_written {
+        inject_custom_beats(program, slot);
+    } else if bank_written {
+        log(&format!(
+            "[bankwrite] vector skipped slot=0x{slot:08x}: native bank timeline is authoritative"
+        ));
+    }
+    if n >= 16 && !is_custom {
         return;
     }
     let gate0 = u32_at(program + 0x3A0).unwrap_or(0);
@@ -1909,19 +2518,46 @@ unsafe extern "C" fn marker_parse_detour(program: usize) {
     } else {
         "-".into()
     };
+    // Both data fields are 64-bit pointers; reading only the low dword made the
+    // first preview read a truncated address and print zeros even when the
+    // consumer was already using the entries.
     let mood = (
         u32_at(program + 0xA8).unwrap_or(0),
         u32_at(program + 0xAC).unwrap_or(0),
-        u32_at(program + 0xB0).unwrap_or(0),
+        u64_at(program + 0xB0).unwrap_or(0) as usize,
     );
     let beat = (
         u32_at(program + 0xC8).unwrap_or(0),
         u32_at(program + 0xCC).unwrap_or(0),
-        u32_at(program + 0xD0).unwrap_or(0),
+        u64_at(program + 0xD0).unwrap_or(0) as usize,
     );
+    let mut beat_head = String::new();
+    if beat.2 >= 0x1_0000 {
+        for i in 0..(beat.1.min(4) as usize) {
+            beat_head.push_str(&format!(
+                " ({},{})",
+                u32_at(beat.2 as usize + i * 8).unwrap_or(0),
+                u32_at(beat.2 as usize + i * 8 + 4).unwrap_or(0)
+            ));
+        }
+    }
+    let mut mood_head = String::new();
+    if mood.2 >= 0x1_0000 {
+        for i in 0..(mood.1.min(3) as usize) {
+            mood_head.push_str(&format!(
+                " ({},{},{})",
+                u32_at(mood.2 as usize + i * 12).unwrap_or(0),
+                u32_at(mood.2 as usize + i * 12 + 4).unwrap_or(0),
+                u32_at(mood.2 as usize + i * 12 + 8).unwrap_or(0)
+            ));
+        }
+    }
     log(&format!(
-        "[markers] parsed program=0x{program:x} slot=0x{slot:08x} gate3a0={gate0} gate3a1={gate1} gate3a2={gate2} carrier=0x{carrier:x} marker=0x{marker:x} count={marker_count} head={marker_head} mood={mood:?} beat={beat:?}"
+        "[markers] parsed program=0x{program:x} slot=0x{slot:08x} gate3a0={gate0} gate3a1={gate1} gate3a2={gate2} carrier=0x{carrier:x} marker=0x{marker:x} count={marker_count} head={marker_head} mood={mood:?} beat={beat:?} mood_head=[{mood_head}] beat_head=[{beat_head}]"
     ));
+    if n < 8 || is_custom {
+        marker_resolution_diag(program, slot);
+    }
 }
 
 /// Runs at the resource-header parser before it walks the `ADAT` stream table.

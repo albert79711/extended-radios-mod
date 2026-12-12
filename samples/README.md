@@ -20,10 +20,18 @@ python3 tools/make_samples.py \
   --out samples/flash_fm
 ```
 
-Each sidecar gives the copy a unique title, artist `ArctSound`, 120 BPM and a
-`HIGH` energy marker at 0 s. That is deliberate: it is the simplest way to tell
-whether the per-track mood timeline reaches the animation path. Edit a sidecar
-if you want a more natural energy curve.
+Each sidecar gives the copy a unique title, artist `ArctSound`, a generic
+120 BPM profile, a LOW/MEDIUM/HIGH energy curve, and intro/outro/DJ markers.
+The generic profile is deliberate: it is the simplest way to tell whether the
+per-track mood and beat timelines reach the animation path. Rewrite existing
+sidecars without touching the audio with:
+
+```sh
+python3 tools/update_sample_meta.py samples/flash_fm \
+  --bpm 120 --intro 0.5 --outro 56.5 --energy 0,19,38 --dj 10,30
+```
+
+Use a real analyzer later for musical BPM/beat sections.
 
 Build the deployable bundle with:
 
@@ -32,3 +40,28 @@ Build the deployable bundle with:
 ```
 
 The generated bundle is `probe/dist/`; it is ignored and never committed.
+
+## Native reference
+
+`samples/native_ref/<leaf>/` holds local analysis copies of real native songs.
+They are never shipped. A reference contains the extracted `.awc`, a decoded
+`.wav`, an `.mp3`, the sidecar `.meta` (with `markers.beat_sections` and the
+expanded `markers.beats`), a raw `.native.json`, and a family-86/166
+`.config.json`.
+
+Regenerate one with:
+
+```sh
+python3 tools/extract_native_reference.py \
+  --awc samples/native_ref/go_easy/go_easy.awc \
+  --leaf go_easy --out samples/native_ref/go_easy \
+  --title "Go Easy" --artist "Dua Lipa"
+
+python3 tools/dump_native_config.py \
+  --family86 stock/family86.bin --family166 stock/family166.bin \
+  --bank-name GO_EASY --station 0x89290e4e \
+  --out samples/native_ref/go_easy/go_easy.config.json
+```
+
+The native `BEAT` record value is a section beat count, not a per-beat pulse.
+See `docs/song-meta.md` for the measured construction and the consumer math.

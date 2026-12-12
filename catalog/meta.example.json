@@ -14,6 +14,10 @@
       "duration_ms": 169220,
       "bpm": 120.0,
       "beats": [],
+      "beat_sections": [
+        { "at": 0.0, "beats": 64 },
+        { "at": 32.0, "beats": 64 }
+      ],
       "energy": [
         ["LOW", 0.0],
         ["MEDIUM", 60.0],
@@ -32,6 +36,11 @@
       "duration_ms": 169220,
       "markers": {
         "bpm": 128.0,
+        "beat_sections": [
+          { "at": 0.0, "beats": 64 },
+          { "at": 32.0, "beats": 64 },
+          { "at": 96.0, "beats": 48 }
+        ],
         "energy": [
           { "at": 0.0, "level": "LOW" },
           { "at": 32.5, "level": "MEDIUM" },

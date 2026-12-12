@@ -41,7 +41,25 @@ is a test bridge, not the end state.
 
 ## Status snapshot
 
-Proven in the title:
+### Current state (2026-12-12)
+
+- **Clean custom identity works.** `preset=library` installs cloned family-86/166 records at
+  runtime: each song has its own wrapper, bank, slot, provider/wave, duration and channel id.
+  No donor redirect and no RPF write.
+- **Native marker metadata works.** The parser detour copies the loose AWC's non-BEAT events
+  (`TRACKID`, `INTRO`, `OUTRO`, `LOW`/`MEDIUM`/`HIGH`, `DJ`) into the compiled `0xBD` bank child
+  and writes sparse BEAT sections generated from the sidecar BPM. The stock parser then builds
+  `mood`, `beat` and `TRACKID` itself; the stock consumer drives the dance.
+- **Verified in-game:** 100-song parity bundle and the rebuilt base dist with actual sample audio.
+  Custom tracks play full length, end cleanly, and the observed dance matched the sidecar clock
+  (79.996 BPM parity, 120 BPM samples).
+- **Fallback:** if the bank write cannot run, the older vector bridge still writes the beat vector
+  directly. It is skipped when the native bank write succeeds.
+- **Known limits:** sample sidecars are still generic synthetic profiles; the runtime uses
+  BPM-derived 64-beat sections, not exact per-beat analysis; diagnostics are still verbose; no RPF
+  serialization yet.
+
+Proven in the title (historical detail):
 
 - Pool handle -> wrapper -> bank chain, and the station metadata record layout
   (`0x40 + 12*count` entries + inline lookup table).
@@ -206,7 +224,7 @@ This removes the donor title/duration and the carrier ratio. See
       append-only; the runtime handle table is derived from the serialized rows on load.
 - [x] Clone wrapper/slot/bank/group records offline and append a new station entry
       (`tools/family86_clone.py`). Validated with the gta6x strict station parser.
-- [ ] **Install the cloned family-86 resource without RPF.** This is the current critical blocker.
+- [x] **Install the cloned family-86 resource without RPF.** Done in `preset=library`: copy/append the category-0 tail and swap the live table.
       Preferred: hook the config resource load/decompression and return the cloned buffer.
       Fallback: virtualize `0x144DD3330`/`0x144DD3550` and the wrapper +0x4C reference resolver.
       Probe 0.13.0 (`preset=config`) scans memory for the decoded family-86/166 buffers and
@@ -220,7 +238,7 @@ This removes the donor title/duration and the carrier ratio. See
       family-86/166 pair; gta6x resolves all 100 custom bank paths, 119 station entries, and the
       last wrapper row is well below the 19-bit handle limit.
 - [ ] Set the title/artist source (see M5) or keep it as a separate hook.
-- [ ] Test one custom song with its own leaf, correct duration and no donor identity.
+- [x] Test custom songs with their own leaf, duration and identity (parity 100 and base-dist samples).
 
 Acceptance: a custom song plays under its own bank leaf, for its own duration, with no donor name.
 
@@ -240,16 +258,16 @@ Acceptance: a custom song plays under its own bank leaf, for its own duration, w
 
 ## M5 — Metadata and UI
 
-- [ ] Find the title/artist getter and test a hook that returns `.meta` values.
-- [ ] Define the `.meta` JSON schema (already drafted): title, artist, album, duration, markers.
+- [x] Find the title/artist getter and serve `.meta` values through the text hooks.
+- [x] Define the `.meta` JSON schema: title, artist, album, duration, markers.
 - [ ] Fall back to embedded tags, then the source filename.
-- [ ] Show custom title/artist/progress in the radio wheel; keep the native host/mix intact.
+- [x] Show custom title/artist in the radio wheel; keep the native host/mix intact (progress still native).
 - [ ] Ensure the station still displays sane stock metadata for untouched songs.
 
 ## M6 — Reactions and loudness
 
-- [ ] Correlate marker energy levels with the additive dance/head-nod animations.
-- [ ] Generate energy/beat markers for user tracks; verify the reaction follows them.
+- [x] Correlate the beat timeline with the additive dance/head-nod; marker energy drives mood but is not required for the dance.
+- [x] Generate/transfer energy and beat markers for user tracks; verified the native reaction follows the injected bank clock.
 - [ ] Measure per-station native loudness (LUFS/true peak); record baselines in `docs/loudness.md`.
 - [ ] Two-pass normalize: linear gain to the station target, true-peak limit at -1 dBTP.
 - [ ] Expose `normalize=off|station|fixed`; flag sources needing more than ~6 dB of gain.
@@ -283,17 +301,21 @@ Acceptance: a custom song plays under its own bank leaf, for its own duration, w
 
 ## Next steps (leverage order)
 
-1. **Find and hook the family-86 resource load.** This is the current critical blocker. Preferred
-   hook: the resource decompressor or family-86 parser; fallback: virtual record lookups.
-2. **Clone the family-166 provider/wave record.** Gives the custom song its own duration instead of
-   the donor's.
-3. **Build the generator + manifest.** No new reverse engineering; unblocks real audio and makes
-   every later test repeatable.
-4. **Add the play counter and run a scale test.** Settles the scheduler question before investing
-   in dynamic `K`.
-5. **Hook the title/artist getter.** Can run in parallel with the loader work.
-6. **Add multi-station + stock-retention config.** Only after identity is stable.
-7. **Generate markers and normalize loudness.** Last, once the audio path is correct.
+1. **Build the offline audio analyzer.** Produce real `bpm`, `beats`/`beat_sections`, energy curve,
+   intro/outro and optional section markers from the source audio. Replace the generic sample
+   profile and report tempo ambiguity explicitly.
+2. **Use exact beat sections at runtime.** The bank overlay already accepts arbitrary compiled
+   BEAT events; feed it `markers.beat_sections`/exact beat positions instead of BPM-derived
+   64-beat sections. This covers tempo changes, pickups and non-uniform grids.
+3. **Clean up diagnostics and promote defaults.** Gate the marker/bank dumps behind a trace
+   option, keep `marker_bank_write=on` as the default, and keep the vector bridge only as a
+   fallback.
+4. **Scale and multi-station tests.** Run longer custom sets, multiple stations, and the scheduler
+   share/selection measurements. Add the play counter if still useful.
+5. **Loudness normalization.** Measure station baselines, then apply one- or two-pass gain/true-peak
+   limiting in the builder.
+6. **Future RPF serialization.** The same compiled bank child and AWC data can eventually be
+   written into the metadata resource/archive; no runtime redesign should be needed.
 
 ## Definition of done for v1
 

@@ -8,12 +8,13 @@ same build the first-person mod and the other runtime mods target. Run under lar
 host that loads `mods\*.dll`). All addresses are RVAs from the preferred image base
 `0x140000000`.
 
-> **Status:** engine work proven, mod in progress. The probe DLL shows that the title plays an
-> AWC written from a loose file in `mods\` — including a fully synthetic, self-authored one — under
-> any scheduled song's name, with no RPF changes. The chosen shipping form is runtime injection
-> plus an offline audio generator; donor carriers are an interim bridge until cloned records give
-> each song its own identity. See [`docs/roadmap.md`](docs/roadmap.md). The probe DLL and its
-> copy-to-`mods` bundle are in `probe/dist/` (source in `probe/`).
+> **Status (2026-12-12):** clean custom songs work end-to-end. The runtime library installs
+> cloned family-86/166 records with their own wrapper/bank/slot/provider identity, serves the
+> loose AWC, and writes the track's native `0xBD` marker child before the stock parser runs. The
+> native parser then builds mood/beat/TRACKID itself; the observed dance matched the sidecar BPM
+> on both parity and actual sample audio. The old donor carriers are legacy. Remaining work is
+> metadata analysis accuracy, exact beat sections, diagnostics cleanup and packaging; see
+> [`docs/roadmap.md`](docs/roadmap.md). The test bundle is `probe/dist/` (source in `probe/`).
 
 ## The short answer
 

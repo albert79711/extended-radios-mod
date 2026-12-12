@@ -193,7 +193,15 @@ and writes a bundle plus `manifest.json` / `report.txt`.
 `audio.rpf` root entry 14 (the nested audio-config archive), then inner entries
 6 (`family86.bin`) and 15 (`family166.bin`) with gta6x. If you already have
 those files, use `--stock-dir` instead; `--audio-rpf` + `--exe` is the explicit
-form.
+form. The tool copies the cipher executable to a private temporary path before
+calling gta6x, because gta6x rejects an executable whose stat identity changes
+while it opens (common with symlinks, FUSE/Windows-backed paths and scanners).
+The copy is deleted after extraction.
+
+Auto-extraction needs gta6x (the RPF9/zlib decoder) and the matching game
+executable. gta6x is MIT-licensed and could be vendored as a minimal subset,
+but the executable is still required to decrypt the archive directories.
+`--stock-dir` avoids both.
 
 The probe DLL/config are copied from `probe/target/...` and
 `probe/config-library.ini` when present, or supplied with `--dll` / `--ini`.

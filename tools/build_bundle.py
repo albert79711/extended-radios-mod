@@ -59,6 +59,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import unicodedata
 from pathlib import Path
 
@@ -531,51 +532,72 @@ def extract_stock(args: argparse.Namespace, out: Path) -> tuple[Path, Path]:
     if family86.is_file() and family166.is_file():
         log(f"  reusing decoded stock resources in {stock_dir}")
     else:
-        log(f"[stock] extracting audio.rpf root entry 14 (audio-config archive)")
-        run(
-            [
-                sys.executable,
-                "-m",
-                "gta6x",
-                "rpf9",
-                str(audio_rpf),
-                "--exe",
-                str(exe),
-                "--extract",
-                "14",
-                "--output",
-                str(audio14),
-            ],
-            "audio.rpf -> audio14.rpf",
-            cwd=gta6x_dir,
-        )
-        if not audio14.is_file() or audio14.stat().st_size == 0:
-            raise SystemExit("gta6x did not produce audio14.rpf")
-        for entry, destination, what in (
-            (6, family86, "family-86"),
-            (15, family166, "family-166"),
-        ):
-            log(f"[stock] extracting inner entry {entry} ({what})")
+        # gta6x checks that the executable's stat identity is stable between
+        # the initial stat and the open. A Windows-backed/FUSE path, a symlink
+        # or an antivirus scanner can make ctime/mtime move under that check.
+        # Decode from a private copy; it is removed with the temporary folder.
+        stable_exe = exe
+        temp = None
+        try:
+            temp = tempfile.TemporaryDirectory(prefix="er-stock-", dir=str(out / "build"))
+            stable_exe = Path(temp.name) / "game_scarlett_master.exe"
+            log(f"[stock] copying the cipher executable to a stable path")
+            shutil.copy2(exe, stable_exe)
+            if stable_exe.stat().st_size != exe.stat().st_size:
+                raise SystemExit("copied game executable is truncated")
+        except Exception:
+            if temp is not None:
+                temp.cleanup()
+            raise
+
+        try:
+            log(f"[stock] extracting audio.rpf root entry 14 (audio-config archive)")
             run(
                 [
                     sys.executable,
                     "-m",
                     "gta6x",
                     "rpf9",
-                    str(audio14),
+                    str(audio_rpf),
                     "--exe",
-                    str(exe),
+                    str(stable_exe),
                     "--extract",
-                    str(entry),
+                    "14",
                     "--output",
-                    str(destination),
+                    str(audio14),
                 ],
-                f"audio14.rpf -> {destination.name}",
+                "audio.rpf -> audio14.rpf",
                 cwd=gta6x_dir,
             )
-        # The 19.5 MB nested archive is only an intermediate; the two decoded
-        # resources are enough for the builders.
-        audio14.unlink(missing_ok=True)
+            if not audio14.is_file() or audio14.stat().st_size == 0:
+                raise SystemExit("gta6x did not produce audio14.rpf")
+            for entry, destination, what in (
+                (6, family86, "family-86"),
+                (15, family166, "family-166"),
+            ):
+                log(f"[stock] extracting inner entry {entry} ({what})")
+                run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "gta6x",
+                        "rpf9",
+                        str(audio14),
+                        "--exe",
+                        str(stable_exe),
+                        "--extract",
+                        str(entry),
+                        "--output",
+                        str(destination),
+                    ],
+                    f"audio14.rpf -> {destination.name}",
+                    cwd=gta6x_dir,
+                )
+            # The 19.5 MB nested archive is only an intermediate; the two decoded
+            # resources are enough for the builders.
+            audio14.unlink(missing_ok=True)
+        finally:
+            temp.cleanup()
 
     for path, family in ((family86, 86), (family166, 166)):
         if not path.is_file() or path.stat().st_size < 8:

@@ -163,6 +163,42 @@ It installs the clean `song1..songN` wrapper/slot/bank records into the live
 audio-config category and appends their handles to Flash FM. See
 [docs/runtime-library.md](docs/runtime-library.md).
 
+### One-command offline bundle
+
+`tools/build_bundle.py` turns a folder of user songs into a complete bundle. The
+input layout is the deployed station layout:
+
+```
+music/
+  flash_fm/
+    Midnight Drive.mp3
+    Midnight Drive.meta
+    Christmas Music.mp3
+    Christmas Music.meta
+```
+
+```sh
+python3 tools/build_bundle.py \
+  --target ~/Music/gta-radio \
+  --stock-dir ~/gta6-decoded \
+  --out ~/gta-radio-bundle
+```
+
+It sanitizes each file stem into the stable AWC leaf, merges the per-file
+`.meta` sidecars, encodes **120 kbps hard CBR for every length**, builds the
+family-86/166 records and `library.bin`, validates the containers and markers,
+and writes a bundle plus `manifest.json` / `report.txt`.
+
+Two inputs are intentionally not in the repo:
+
+- `--stock-dir` with `family86.bin` / `family166.bin` (decoded from `audio.rpf`
+  archive 14 entries 6 and 15);
+- the probe DLL/config, copied from `probe/target/...` and
+  `probe/config-library.ini` when present, or supplied with `--dll` / `--ini`.
+
+`--keep-build` keeps the intermediate family bins and batch metadata under
+`<out>/build`. `--no-decode` skips the first/last-packet Opus decode check.
+
 ## Attribution / license
 
 GPL-3.0-or-later. The hook mechanism is ported from the first-person mod / Darner (`callhook` by

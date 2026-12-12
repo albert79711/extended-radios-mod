@@ -315,6 +315,23 @@ The AWC must declare the channel id derived from its own leaf,
 
 ## Building `library.bin`
 
+For a normal user-library build, use the orchestrator. It expects
+`<target>/flash_fm/<name>.mp3` plus optional `<name>.meta`, encodes every song
+at 120k CBR, and writes the complete bundle:
+
+```sh
+python3 tools/build_bundle.py \
+    --target ~/Music/gta-radio \
+    --stock-dir ~/gta6-decoded \
+    --out ~/gta-radio-bundle
+# optional: --keep-build, --no-decode, --dll, --ini, --station, --bitrate
+```
+
+It also validates AWC descriptors, channel ids, packet sizes, marker counts and
+the `library.bin` header, then writes `manifest.json` and `report.txt`.
+
+The lower-level commands remain useful for experiments:
+
 ```sh
 python3 tools/build_custom_library.py \
     --family86 family86.bin --family166 family166.bin \

@@ -1032,11 +1032,30 @@ pub fn poll_player(base: usize) -> bool {
     let prev_station = PLAYER_STATION.load(Ordering::Acquire);
     if station == 0 {
         if prev_station != 0 {
+            let prev_hash = PLAYER_HASH.load(Ordering::Acquire);
+            let prev_track = PLAYER_TRACK.load(Ordering::Acquire);
+            let prev_slot = if prev_track > 0x10000 {
+                u32_at(prev_track + 8).unwrap_or(0)
+            } else {
+                0
+            };
+            let custom = crate::library::marker_grid(prev_slot).is_some();
+            if CONFIG.get().is_some_and(|c| c.trace_audio_chain) {
+                dump_slots(base);
+                let prev_program = PLAYER_PROGRAM.load(Ordering::Acquire);
+                if prev_program > 0x10000 {
+                    dump_audio_chain("off", prev_station, prev_program);
+                }
+            }
             PLAYER_STATION.store(0, Ordering::Release);
             PLAYER_HASH.store(0, Ordering::Release);
             PLAYER_PROGRAM.store(0, Ordering::Release);
             PLAYER_TRACK.store(0, Ordering::Release);
-            log("[player] radio off (getter returned 0)");
+            log(&format!(
+                "[player] radio off (getter returned 0); last station=0x{prev_hash:08x} \
+                 track=0x{prev_track:x} slot=0x{prev_slot:08x} custom={}",
+                if custom { "yes" } else { "no" }
+            ));
             return true;
         }
         return false;

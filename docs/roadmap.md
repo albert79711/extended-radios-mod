@@ -69,6 +69,9 @@ is a test bridge, not the end state.
 - **Known limits:** sample sidecars are still generic synthetic profiles; the runtime uses
   BPM-derived 64-beat sections, not exact per-beat analysis; diagnostics are still verbose; no RPF
   serialization yet.
+- **Open investigation:** music can stop when the player leaves a vehicle while DJ talk
+  continues; native/NPC cases still need the test matrix in
+  [`research/exit-car-audio.md`](research/exit-car-audio.md).
 
 Proven in the title (historical detail):
 

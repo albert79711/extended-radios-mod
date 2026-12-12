@@ -36,7 +36,8 @@ README are tracked.
    python3 tools/radio_builder.py
    ```
 
-   It asks for the source tree, working folder, bundle output, stock/game
+   It auto-detects `library-work/music` when it has audio, otherwise it uses
+   this template folder. It asks for the working/output folders, stock/game
    source and preparation options, then streams the prepare and build logs.
 
 4. Copy the **contents** of the generated output folder into the game's
@@ -70,6 +71,20 @@ gta6x checkout and no executable copy are needed. The legacy
 - writes a 48 kHz stereo copy in the same container format,
 - copies an existing `<stem>.meta` sidecar (refreshing only a stored duration),
 - generates a missing `.meta` with `tools/analyze_audio.py`.
+
+If NumPy is not importable in the Python running the tools, preparation still
+writes the audio and a **minimal** sidecar with title/artist/duration; the
+builder then uses its generic 120 BPM/energy fallback. Install NumPy into the
+same interpreter for real BPM/energy markers:
+
+```sh
+python3 -m pip install numpy
+# or, if python3 is a different interpreter:
+python -m pip install numpy
+```
+
+`tools/radio_builder.py` prints the exact interpreter and install command when
+it detects the mismatch.
 
 Use `--no-analyze` to leave missing sidecars absent, or `--overwrite` to
 re-prepare existing audio.

@@ -21,7 +21,9 @@ For every audio file this tool writes a prepared copy to the target tree:
 * an existing ``<stem>.meta`` is copied with its markers unchanged (a stored
   duration field is refreshed to the prepared file), and
 * when no sidecar exists, ``tools/analyze_audio.py`` writes one next to the
-  prepared audio.
+  prepared audio. If NumPy/analyzer is unavailable, a minimal sidecar with
+  title/artist/duration is written and the builder uses its generic fallback
+  markers.
 
 Existing target files and sidecars are kept unless ``--overwrite`` is passed,
 so the command is safe to re-run after adding tracks or fixing a sidecar.
@@ -55,10 +57,21 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
+ANALYZE_IMPORT_ERROR: str | None = None
 try:
     import analyze_audio  # noqa: E402
-except Exception:  # pragma: no cover - only when NumPy is missing
+except Exception as exc:  # pragma: no cover - only when NumPy is missing
     analyze_audio = None  # type: ignore[assignment]
+    ANALYZE_IMPORT_ERROR = f"{type(exc).__name__}: {exc}"
+
+
+def analyzer_help() -> str:
+    return (
+        "NumPy is not importable in the Python running this script. "
+        f"Interpreter: {sys.executable} ({sys.version.split()[0]}). "
+        f"Import error: {ANALYZE_IMPORT_ERROR or 'unknown'}. "
+        f"Install it with: {sys.executable} -m pip install numpy"
+    )
 
 AUDIO_SUFFIXES = {".mp3", ".flac", ".wav", ".ogg", ".opus", ".m4a", ".aac"}
 SAMPLE_RATE = 48_000
@@ -302,9 +315,28 @@ def copy_meta(source: Path, destination: Path) -> Path | None:
     return None
 
 
+def write_minimal_meta(source: Path, prepared: Path, note: str) -> Path:
+    """Write identity/duration without DSP markers when analysis is unavailable."""
+    tags = probe_tags(source)
+    title = tags.get("title") or tags.get("name") or source.stem.replace("_", " ").strip()
+    artist = tags.get("artist") or tags.get("album_artist") or "Unknown"
+    meta = {
+        "title": title,
+        "artist": artist,
+        "album": tags.get("album", ""),
+        "markers": {},
+        "duration_ms": int(round(probe_duration(prepared) * 1000)),
+        "source": str(source.name),
+        "analysis": {"notes": [note]},
+    }
+    target = prepared.with_suffix(".meta")
+    target.write_text(json.dumps(meta, indent=2) + "\n")
+    return target
+
+
 def write_analyzed_meta(source: Path, prepared: Path) -> Path:
     if analyze_audio is None:
-        raise PrepareError("analyze_audio.py is unavailable (NumPy required)")
+        raise PrepareError(analyzer_help())
     result = analyze_audio.analyze(
         prepared,
         include_beats=False,
@@ -411,9 +443,20 @@ def process_one(
 
     meta_target = destination.with_suffix(".meta")
     if not meta_target.exists():
-        if args.analyze:
-            write_analyzed_meta(source, destination)
-            result["meta"] = "analyzed"
+        if args.analyze and analyze_audio is not None:
+            try:
+                write_analyzed_meta(source, destination)
+                result["meta"] = "analyzed"
+            except PrepareError as exc:
+                note = f"analyzer failed: {exc}"
+                write_minimal_meta(source, destination, note)
+                result["meta"] = "minimal"
+                result["meta_error"] = note
+        elif args.analyze:
+            note = analyzer_help()
+            write_minimal_meta(source, destination, note)
+            result["meta"] = "minimal"
+            result["meta_error"] = note
         else:
             result["meta"] = "missing"
     elif refresh_meta_duration(meta_target, destination):
@@ -521,6 +564,8 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"no audio files found under {source_root}")
 
     log(f"preparing {len(work)} files from {len(folders)} station folders")
+    if args.analyze and analyze_audio is None:
+        log(f"warning: sidecar analysis disabled: {analyzer_help()}")
     if args.dry_run:
         for path, station in work:
             log(f"  would prepare {station}/{path.name}")
@@ -554,12 +599,35 @@ def main(argv: list[str] | None = None) -> int:
     skipped = sum(r.get("status") in {"exists", "skipped"} for r in results)
     failed = sum(r.get("status") == "failed" for r in results)
     analyzed = sum(r.get("meta") == "analyzed" for r in results)
+    minimal = sum(r.get("meta") == "minimal" for r in results)
+    missing_meta = sum(r.get("meta") == "missing" for r in results)
     log(
         f"done: {written} written, {skipped} existing, {failed} failed, "
-        f"{analyzed} sidecars analyzed"
+        f"{analyzed} sidecars analyzed, {minimal} minimal, {missing_meta} missing"
     )
+    if minimal:
+        log(
+            "warning: some sidecars contain identity/duration only; the builder "
+            "will use generic 120 BPM/energy markers for them"
+        )
+    if missing_meta:
+        log(
+            "warning: prepared audio is usable, but the builder will use filename/"
+            "generic markers for the missing sidecars"
+        )
+    if args.analyze and analyze_audio is None:
+        log(f"  {analyzer_help()}")
     (target_root / "prepare-report.json").write_text(
-        json.dumps({"target_lufs": target_lufs, "files": results}, indent=2) + "\n"
+        json.dumps(
+            {
+                "target_lufs": target_lufs,
+                "analyzer_available": analyze_audio is not None,
+                "analyzer_error": ANALYZE_IMPORT_ERROR,
+                "files": results,
+            },
+            indent=2,
+        )
+        + "\n"
     )
     return 1 if failed else 0
 

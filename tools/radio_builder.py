@@ -177,6 +177,18 @@ def station_audio(source: Path) -> list[tuple[str, int]]:
     return rows
 
 
+def default_source() -> Path:
+    for candidate in (
+        ROOT / "library-work" / "music",
+        ROOT / "library-template",
+        ROOT / "library" / "music",
+        ROOT / "music",
+    ):
+        if station_audio(candidate):
+            return candidate
+    return DEFAULT_SOURCE
+
+
 def find_game_dir() -> Path | None:
     candidates = [
         ROOT.parent / "base_game_binaries" / "base_game",
@@ -228,6 +240,33 @@ def choose_stock(args: argparse.Namespace, interactive: bool) -> tuple[str, Path
     if not validate_game_dir(game):
         raise SystemExit(f"{game} does not contain audio.rpf + game_scarlett_master.exe")
     return "game", game
+
+
+def numpy_status() -> tuple[bool, str]:
+    proc = subprocess.run(
+        [sys.executable, "-c", "import numpy; print(numpy.__version__)"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    detail = (proc.stdout or "").strip()
+    return proc.returncode == 0, detail
+
+
+def ensure_analyzer(interactive: bool, analyze: bool) -> bool:
+    if not analyze:
+        return True
+    available, detail = numpy_status()
+    if available:
+        dim(f"analyzer: NumPy {detail} via {sys.executable}")
+        return True
+    warn(f"NumPy is not importable in {sys.executable}")
+    if detail:
+        print(paint(DIM, f"  {detail.splitlines()[-1]}"))
+    print(f"  install it with: {sys.executable} -m pip install numpy")
+    if interactive:
+        return ask_yes_no("Continue without generating missing .meta sidecars?", default=True)
+    return True
 
 
 def run_command(title: str, command: list[object], *, dry_run: bool) -> None:
@@ -307,11 +346,26 @@ def main(argv: list[str] | None = None) -> int:
     if args.source:
         source = Path(args.source).expanduser().resolve()
     elif interactive:
-        source = ask_path("Source music tree", DEFAULT_SOURCE, must_exist=True)
+        source = ask_path("Source music tree", default_source(), must_exist=True)
     else:
-        source = DEFAULT_SOURCE
+        source = default_source()
     if not source.is_dir():
         raise SystemExit(f"source tree not found: {source}")
+
+    if not args.no_prepare and not station_audio(source):
+        print()
+        fail(f"no audio found under {source}")
+        print("  Add audio to one or more station folders, for example:")
+        print("    library-template/flash_fm/My Song.mp3")
+        print("  See library-template/README.md for the folder list.")
+        if not interactive:
+            return 2
+        while not station_audio(source):
+            if not ask_yes_no("Choose another source folder?", default=True):
+                return 2
+            source = ask_path("Source music tree", source, must_exist=True)
+    elif args.no_prepare and not station_audio(source):
+        dim("source has no audio; will use the existing prepared tree")
 
     prepared = (
         Path(args.prepared).expanduser().resolve()
@@ -388,6 +442,11 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(
             f"{prepared} has no prepared audio; run without --no-prepare or prepare it first"
         )
+
+    if do_prepare:
+        if not ensure_analyzer(interactive, analyze):
+            print("cancelled")
+            return 0
 
     print()
     print(paint(BOLD, "Plan"))

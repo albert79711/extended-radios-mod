@@ -539,9 +539,12 @@ def extract_stock(args: argparse.Namespace, out: Path) -> tuple[Path, Path]:
         stable_exe = exe
         temp = None
         try:
-            temp = tempfile.TemporaryDirectory(prefix="er-stock-", dir=str(out / "build"))
+            # Prefer the system temporary directory: the output may live on the
+            # same Windows-backed/FUSE mount as the game, where a scanner can
+            # still move ctime while gta6x opens the copy.
+            temp = tempfile.TemporaryDirectory(prefix="er-stock-", dir=tempfile.gettempdir())
             stable_exe = Path(temp.name) / "game_scarlett_master.exe"
-            log(f"[stock] copying the cipher executable to a stable path")
+            log(f"[stock] copying the cipher executable to {stable_exe}")
             shutil.copy2(exe, stable_exe)
             if stable_exe.stat().st_size != exe.stat().st_size:
                 raise SystemExit("copied game executable is truncated")

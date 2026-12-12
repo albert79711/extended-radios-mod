@@ -1,0 +1,26 @@
+[package]
+name = "extended-radios-cli"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.79"
+description = "Portable front-end scaffold for the Extended Radios offline bundle builder"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "extended-radios"
+path = "src/main.rs"
+
+# Keep this scaffold dependency-free so it builds with the local toolchain and
+# without a network round-trip. The planned crates are listed in
+# docs/portable-cli.md and can be added one feature at a time.
+[dependencies]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# This is a standalone package, not a member of a parent workspace.
+[workspace]

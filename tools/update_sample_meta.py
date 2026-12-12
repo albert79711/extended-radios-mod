@@ -19,6 +19,11 @@ Example:
     python3 tools/update_sample_meta.py samples/flash_fm \
         --bpm 120 --intro 0.5 --outro 56.5 \
         --energy 0,19,38 --dj 10,30
+
+Or apply a real analysis produced by `tools/analyze_audio.py`:
+
+    python3 tools/analyze_audio.py song.mp3 --no-beats -o /tmp/song.meta.json
+    python3 tools/update_sample_meta.py samples/flash_fm --analysis /tmp/song.meta.json
 """
 from __future__ import annotations
 
@@ -39,6 +44,10 @@ def parse_numbers(text: str) -> list[float]:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("folder", help="folder containing *.meta sidecars")
+    ap.add_argument(
+        "--analysis",
+        help="JSON fragment from tools/analyze_audio.py; use its markers instead of the generic profile",
+    )
     ap.add_argument("--bpm", type=float, default=120.0)
     ap.add_argument("--intro", type=float, default=0.5)
     ap.add_argument("--outro", type=float, default=56.5)
@@ -58,6 +67,15 @@ def main() -> int:
         raise SystemExit("--energy needs exactly three positions")
     dj_at = parse_numbers(args.dj)
 
+    analysis = None
+    if args.analysis:
+        try:
+            analysis = json.loads(Path(args.analysis).expanduser().read_text())
+        except Exception as exc:
+            raise SystemExit(f"cannot read analysis {args.analysis}: {exc}")
+        if not isinstance(analysis, dict) or not isinstance(analysis.get("markers"), dict):
+            raise SystemExit(f"{args.analysis} has no markers object")
+
     count = 0
     for path in sorted(folder.glob("*.meta")):
         try:
@@ -66,16 +84,20 @@ def main() -> int:
             print(f"skip {path.name}: {exc}")
             continue
         markers = meta.setdefault("markers", {})
-        markers["bpm"] = args.bpm
-        markers["energy"] = [
-            ["LOW", energy_at[0]],
-            ["MEDIUM", energy_at[1]],
-            ["HIGH", energy_at[2]],
-        ]
-        markers["intro"] = args.intro
-        markers["outro"] = args.outro
-        if dj_at:
-            markers["dj"] = dj_at
+        if analysis is not None:
+            markers.clear()
+            markers.update(analysis["markers"])
+        else:
+            markers["bpm"] = args.bpm
+            markers["energy"] = [
+                ["LOW", energy_at[0]],
+                ["MEDIUM", energy_at[1]],
+                ["HIGH", energy_at[2]],
+            ]
+            markers["intro"] = args.intro
+            markers["outro"] = args.outro
+            if dj_at:
+                markers["dj"] = dj_at
         path.write_text(json.dumps(meta, indent=2) + "\n")
         count += 1
     print(f"updated {count} sidecars in {folder}")

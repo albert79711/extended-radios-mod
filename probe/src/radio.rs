@@ -1896,6 +1896,19 @@ unsafe extern "C" fn marker_parse_detour(program: usize) {
     } else {
         0
     };
+    // The stock loader fills this marker object; `0x144FFFA90` reads its
+    // 16-bit count at +0xB4. A loose AWC with an empty object has count 0 and
+    // the parser builds no timelines even though the file's 0xBD chunk exists.
+    let marker_count = if marker >= 0x1_0000 {
+        mem::u16(marker + 0xB4).unwrap_or(0)
+    } else {
+        0
+    };
+    let marker_head = if marker >= 0x1_0000 {
+        read_hex(marker, 0x20)
+    } else {
+        "-".into()
+    };
     let mood = (
         u32_at(program + 0xA8).unwrap_or(0),
         u32_at(program + 0xAC).unwrap_or(0),
@@ -1907,7 +1920,7 @@ unsafe extern "C" fn marker_parse_detour(program: usize) {
         u32_at(program + 0xD0).unwrap_or(0),
     );
     log(&format!(
-        "[markers] parsed program=0x{program:x} slot=0x{slot:08x} gate3a0={gate0} gate3a1={gate1} gate3a2={gate2} carrier=0x{carrier:x} marker=0x{marker:x} mood={mood:?} beat={beat:?}"
+        "[markers] parsed program=0x{program:x} slot=0x{slot:08x} gate3a0={gate0} gate3a1={gate1} gate3a2={gate2} carrier=0x{carrier:x} marker=0x{marker:x} count={marker_count} head={marker_head} mood={mood:?} beat={beat:?}"
     ));
 }
 

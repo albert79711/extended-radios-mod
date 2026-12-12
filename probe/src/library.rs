@@ -338,10 +338,13 @@ pub(crate) fn ui_songs() -> Vec<UiSong> {
         .map(|(index, song)| {
             let text_id = UI_TEXT_ID_BASE + index as u32;
             UiSong {
-                slot: joaat(&format!("{}_SLOT", song.name)),
+                // The builder and the game format these keys with uppercase
+                // suffixes (`_SLOT`, `S`, `A`). joaat() lowercases for native
+                // names, so use the exact variant here.
+                slot: joaat_exact(&format!("{}_SLOT", song.name)),
                 text_id,
-                title_label: joaat(&format!("{text_id}S")),
-                artist_label: joaat(&format!("{text_id}A")),
+                title_label: joaat_exact(&format!("{text_id}S")),
+                artist_label: joaat_exact(&format!("{text_id}A")),
                 title: song.title.clone(),
                 artist: song.artists.clone(),
             }
@@ -444,6 +447,21 @@ fn joaat(name: &str) -> u32 {
     for byte in name.bytes() {
         let c = byte.to_ascii_lowercase();
         hash = hash.wrapping_add(c as u32);
+        hash = hash.wrapping_add(hash << 10);
+        hash ^= hash >> 6;
+    }
+    hash = hash.wrapping_add(hash << 3);
+    hash ^= hash >> 11;
+    hash = hash.wrapping_add(hash << 15);
+    hash
+}
+
+/// Exact Jenkins hash. `joaat` lowercases for the game's native names; config
+/// keys and text labels are hashed as written (e.g. `name_SLOT`, `123S`).
+fn joaat_exact(name: &str) -> u32 {
+    let mut hash = 0u32;
+    for byte in name.bytes() {
+        hash = hash.wrapping_add(byte as u32);
         hash = hash.wrapping_add(hash << 10);
         hash ^= hash >> 6;
     }
@@ -608,7 +626,7 @@ fn install_f166(
         let wave_offset = provider_offset + 25;
         let new_wave_row = count + i;
         let name_id = CUSTOM_NAME_BASE.wrapping_add(i as u32);
-        let wave_key = joaat(&song.name);
+        let wave_key = joaat_exact(&song.name);
 
         let mut new_provider = provider;
         new_provider[15..19].copy_from_slice(&song.duration_ms.to_le_bytes());

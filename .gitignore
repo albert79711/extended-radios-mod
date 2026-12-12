@@ -45,6 +45,7 @@ library-work/
 # usage template: keep the station skeleton, ignore user audio and sidecars
 /library-template/*/*
 !/library-template/*/.gitkeep
+/library/music/*
 
 # archived and generated bundles
 probe/archive/
@@ -53,3 +54,4 @@ probe/dist/
 # parity/reference bundles (generated, local audio)
 probe/dist-parity/
 probe/dist-native/
+

@@ -1226,3 +1226,39 @@ the current DLL and the same AWC, and (c) the current DLL plus a freshly built
 v2 library and the same AWC. The 120k 169 s AWC with the same container and
 the same 461-packet tail plays. Treat 128k CBR >160 s as unsupported for loose
 AWCs; use 120k CBR (or VBR) for natural 169 s.
+
+## 16. 120k/308.6 s works: the loose ceiling is above 5 minutes (2026-12-12)
+
+`dist-real-308-120k` is the first natural track above the 169 s / 6-block
+tests: **308.6 s, 11 blocks, 300-byte packets, 5,322,240 bytes**, 100 copies in
+the library. The live run played one copy to its natural end:
+
+```
+02:27:35.852  [player] current slot=... slot_hash=0x42a2f967
+              dur=308.60s remain=308.37s
+02:32:42.679  [tick] pos=307.1s dur=308.6s remain=1.5s slot8=0x42a2f967
+02:32:44.286  [update] previous leaf="?" slot=0x42a2f967 airtime=308.4s
+02:32:45.188  [player] current slot=... dur=308.60s remain=308.42s
+```
+
+The following custom was already 27.8 s in by 02:33:12.775, so the hand-off and
+the next long track are both clean. The AWC was served with the expected size
+`0x513600` and the v2 library logged `721` beats and the full 727-event marker
+set for every copy.
+
+The first ~18 s after tuning still shows the initial-tuning re-draw: custom
+snippets of 3.6 s (`song35`) and 3.7 s (`song58`) before the station settles on
+a native `mine_o_mine` (183.19 s). That is the random-start/jumpback artifact,
+not a long-track failure; once a normal selection starts, the long file plays.
+
+Together with §14–§15 the policy is:
+
+| Duration | Profile | Evidence |
+|---|---|---|
+| <= 160 s | 128k CBR | 128k/160 s full play |
+| > 160 s | 120k CBR | 120k/169 s and 120k/308.6 s full plays |
+| any | never 128k CBR > 160 s | 128k/169 s silent |
+
+The 96k and 80k 308.6 s bundles remain as lower-size fallbacks, but 120k is the
+default long-track profile. This also means the loose path is not limited by
+`0x80000` block count or a 2–3 MB size cap; 11 blocks and 5.3 MB are fine.

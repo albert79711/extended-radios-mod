@@ -194,7 +194,8 @@ def main() -> int:
     dj_s = meta.dj_s if meta else None
     # Known loose-AWC limit: 128 kbps hard CBR beyond ~160 s is silent even
     # though the container and 320-byte packets are valid; the 120 kbps stream
-    # with the same block layout plays. Warn so a long natural track does not
+    # with the same block layout plays. 120k has since been validated through
+    # 308.6 s / 11 blocks / 5.3 MB. Warn so a long natural track does not
     # silently produce an unplayable cache file.
     if args.cbr and args.bitrate > 120000 and seconds and seconds > 160.0:
         print(

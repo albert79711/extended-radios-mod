@@ -19,7 +19,7 @@ bundles; some contain stock audio and must not be shipped.
 | `dist-real-169-120k` | 169.22 s natural track | 6 | 120 kbps CBR, stock `0x80000` | **Works.** 100 copies; 300-byte packets, 30.48 s blocks, file 2,917,900 bytes — structurally identical to 128k. Full plays after the initial ending loop. |
 | `dist-real-128k-145` | 145 s natural track | 5 | 128 kbps CBR, stock `0x80000` | **Works.** 100 copies; 320-byte packets, ~2.5 MB. Full play `airtime=143.9 s`, no ending loop. |
 | `dist-real-128k-160` | 160 s natural track | 6 | 128 kbps CBR, stock `0x80000` | **Works.** 100 copies; 320-byte packets, 2,759,900 bytes. Full play `airtime=160.0 s`. The 128k/169 s silence is confined to the final 9.22 s. |
-| `dist-real-308-120k` | 308.6 s natural track | 11 | 120 kbps CBR, stock `0x80000` | **Long-track probe (ready).** 100 copies; 300-byte packets, file 5,322,240 bytes. First >300 s test. |
+| `dist-real-308-120k` | 308.6 s natural track | 11 | 120 kbps CBR, stock `0x80000` | **Works.** 100 copies; 300-byte packets, file 5,322,240 bytes. Full natural play `airtime=308.4 s` at 02:32:44, followed immediately by the next custom. See the 308.6 s section below. |
 | `dist-real-308-96k` | 308.6 s natural track | 8 | 96 kbps CBR, stock `0x80000` | **Long-track fallback (ready).** 100 copies; 240-byte packets, file 3,993,076 bytes. |
 | `dist-real-308-80k` | 308.6 s natural track | 7 | 80 kbps CBR, stock `0x80000` | **Long-track fallback (ready).** 100 copies; 200-byte packets, file 3,198,448 bytes. |
 | `dist-real-169` | 169.22 s natural track | 6 | 128 kbps VBR | **CBR probe (refreshed).** 100 copies; mixed 305–321-byte packets, file 2,971,148 bytes. If it plays, hard-CBR 128k packetization is the issue. |
@@ -172,5 +172,38 @@ and `OUTRO` event. The last 10 s of song1/song50/song100 decodes non-silent
 The library titles are all `CHRISTMAS_MUSIC`, artist `GR0ZA`, BPM 140. This is
 an identity test as well as a duration test: whichever `songN` is drawn should
 log the same display identity, while the internal leaf and channel id stay
-unique. The first live run decides the long-track policy; 96k is the first
-fallback if 120k/11 blocks is silent.
+unique.
+
+### Result: 120k / 11 blocks works
+
+The 02:23–02:33 run played the 120k bundle end to end:
+
+```
+02:27:35.852  [player] current slot=... slot_hash=0x42a2f967 dur=308.60s remain=308.37s
+02:32:42.679  [tick]     ... pos=307.1s dur=308.6s remain=1.5s slot8=0x42a2f967
+02:32:44.286  [update]   previous leaf="?" slot=0x42a2f967 airtime=308.4s
+02:32:45.188  [player]   current slot=... dur=308.60s remain=308.42s   (next custom)
+02:33:12.775  [tick]     ... pos=27.8s ... slot8=0xc58e4156
+```
+
+So the loose-file path plays **11 blocks / 5,322,240 bytes / 308.6 s** without
+silence or truncation, and the next custom starts immediately. This lifts the
+tested loose-AWC ceiling from the 169 s / 6-block builds to a full 5.1-minute
+track at 120 kbps CBR.
+
+The first ~18 s after tuning still shows the known initial-tuning re-draw: two
+custom snippets of 3.6 s and 3.7 s (`song35`, `song58`) before the station
+settles on a native `mine_o_mine` (183.19 s), exactly the random-start/jumpback
+shape seen before. Once a track starts normally, the long AWC is clean. That
+tuning artifact is separate from the long-track profile.
+
+Long-track policy is now:
+
+```text
+duration <= 160 s   -> 128k CBR
+duration >  160 s   -> 120k CBR (validated at 308.6 s / 11 blocks)
+never 128k CBR above 160 s
+```
+
+The 96k/80k bundles remain useful as size-reduced fallbacks, but 120k is the
+production choice for long tracks.

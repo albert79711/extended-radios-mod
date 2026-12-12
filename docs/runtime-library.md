@@ -344,7 +344,11 @@ It also validates AWC descriptors, channel ids, packet sizes, marker counts and
 the `library.bin` header, then writes `manifest.json` and `report.txt`.
 Encoding uses the ctypes libopus when present; otherwise it falls back to
 ffmpeg's libopus (or `--encoder ffmpeg`). The first/last-packet decode check is
-skipped with one warning if libopus is not installed.
+skipped with one warning if libopus is not installed. AWC encoding is
+parallel by default (`--jobs 0`, up to 16 CPUs); use `--jobs 16`/`--jobs 32`
+to raise the cap or `--jobs 1` for sequential. The ctypes libopus path is
+single-threaded because concurrent calls into that library were not safe;
+ffmpeg subprocesses are what parallelize.
 
 The lower-level commands remain useful for experiments:
 

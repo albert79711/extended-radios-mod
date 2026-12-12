@@ -61,6 +61,7 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -234,6 +235,25 @@ def encode_song(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(blob)
     return duration, len(blob)
+
+
+def encode_task(task: tuple) -> tuple[int, float, int, list[str]]:
+    """Worker for one song; returns index, duration, bytes and local warnings."""
+    index, song, meta, out_path, bitrate, encoder = task
+    duration, size = encode_song(song, meta, out_path, bitrate, encoder)
+    warnings: list[str] = []
+    if song["meta_path"] is None:
+        warnings.append(f"{song['leaf']}: no .meta sidecar; filename/Unknown fallback used")
+    if abs(duration - song["source_duration_s"]) > 0.1:
+        warnings.append(
+            f"{song['leaf']}: requested {song['source_duration_s']:.2f}s, "
+            f"encoded {duration:.2f}s (trim/pad)"
+        )
+    if meta.bpm is None and not meta.beats_s:
+        warnings.append(f"{song['leaf']}: no BPM/beats; 120 BPM fallback used")
+    if not meta.energy:
+        warnings.append(f"{song['leaf']}: no energy markers; thirds fallback used")
+    return index, duration, size, warnings
 
 
 def awc_info(path: Path) -> dict:
@@ -675,6 +695,12 @@ def main() -> int:
         default="auto",
         help="Opus encoder: auto tries libopus, then ffmpeg's libopus",
     )
+    ap.add_argument(
+        "--jobs",
+        type=int,
+        default=0,
+        help="parallel AWC encodes; 0 = auto (up to 16), 1 = sequential",
+    )
     ap.add_argument("--bitrate", type=int, default=DEFAULT_BITRATE)
     ap.add_argument("--dll", help="probe DLL to copy into the bundle")
     ap.add_argument("--ini", help="config INI to copy into the bundle")
@@ -684,6 +710,8 @@ def main() -> int:
 
     if not 1 <= args.bitrate <= 192000:
         raise SystemExit("--bitrate must be between 1 and 192000")
+    if args.jobs < 0:
+        raise SystemExit("--jobs must be 0 (auto) or positive")
     station = args.station
     try:
         int(station, 0)
@@ -732,31 +760,50 @@ def main() -> int:
             f"non-default bitrate {args.bitrate}; 120000 CBR is the validated loose-AWC profile"
         )
     log("[2/6] encoding AWCs")
+    tasks = []
     for index, song in enumerate(songs, start=1):
         meta = radio_meta.get(metas, song["leaf"])
         awc_path = songs_dir / f"{song['leaf']}.awc"
-        duration, size = encode_song(song, meta, awc_path, args.bitrate, args.encoder)
-        song["encoded_duration_s"] = duration
-        song["entry"]["duration_ms"] = int(round(duration * 1000))
-        song["awc_path"] = awc_path
-        song["title"] = meta.title
-        song["artist"] = ", ".join(meta.artists)
-        song["bpm"] = meta.bpm
-        log(
-            f"  [{index}/{len(songs)}] {song['leaf']} -> {duration:.2f}s, "
-            f"{size/1024/1024:.2f} MiB"
-        )
-        if song["meta_path"] is None:
-            warnings.append(f"{song['leaf']}: no .meta sidecar; filename/Unknown fallback used")
-        if abs(duration - song["source_duration_s"]) > 0.1:
-            warnings.append(
-                f"{song['leaf']}: requested {song['source_duration_s']:.2f}s, "
-                f"encoded {duration:.2f}s (trim/pad)"
+        tasks.append((index, song, meta, awc_path, args.bitrate, args.encoder))
+    has_libopus = False
+    if args.encoder in ("auto", "libopus"):
+        try:
+            load_opus()
+            has_libopus = True
+        except (OSError, AttributeError) as exc:
+            if args.encoder == "libopus":
+                raise SystemExit(f"libopus requested but not available: {exc}") from exc
+    jobs = args.jobs if args.jobs > 0 else min(16, os.cpu_count() or 1)
+    jobs = max(1, min(jobs, len(tasks)))
+    if has_libopus and jobs > 1:
+        log("      libopus ctypes encoder is single-threaded; using 1 job")
+        jobs = 1
+    if jobs > 1:
+        log(f"      {jobs} parallel encodes")
+    if jobs == 1:
+        results = map(encode_task, tasks)
+        executor = None
+    else:
+        executor = ThreadPoolExecutor(max_workers=jobs)
+        results = executor.map(encode_task, tasks)
+    try:
+        for index, duration, size, task_warnings in results:
+            song = songs[index - 1]
+            meta = radio_meta.get(metas, song["leaf"])
+            song["encoded_duration_s"] = duration
+            song["entry"]["duration_ms"] = int(round(duration * 1000))
+            song["awc_path"] = songs_dir / f"{song['leaf']}.awc"
+            song["title"] = meta.title
+            song["artist"] = ", ".join(meta.artists)
+            song["bpm"] = meta.bpm
+            warnings.extend(task_warnings)
+            log(
+                f"  [{index}/{len(songs)}] {song['leaf']} -> {duration:.2f}s, "
+                f"{size/1024/1024:.2f} MiB"
             )
-        if meta.bpm is None and not meta.beats_s:
-            warnings.append(f"{song['leaf']}: no BPM/beats; 120 BPM fallback used")
-        if not meta.energy:
-            warnings.append(f"{song['leaf']}: no energy markers; thirds fallback used")
+    finally:
+        if executor is not None:
+            executor.shutdown(wait=True, cancel_futures=True)
 
     # The encoded duration is authoritative: write the batch the config and
     # library builders consume after all audio has been rounded to 20 ms frames.

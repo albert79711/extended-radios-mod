@@ -189,7 +189,10 @@ It sanitizes each file stem into the stable AWC leaf, merges the per-file
 family-86/166 records and `library.bin`, validates the containers and markers,
 and writes a bundle plus `manifest.json` / `report.txt`. Encoding uses the
 ctypes libopus when it is installed and otherwise ffmpeg's libopus; force the
-portable route with `--encoder ffmpeg`.
+portable route with `--encoder ffmpeg`. AWC encoding runs in parallel by
+default (`--jobs 0` uses up to 16 CPUs); `--jobs 16` or `--jobs 32` overrides
+the cap, and `--jobs 1` is sequential. The ctypes libopus path is forced to one
+job because it is not thread-safe; ffmpeg's path is what scales.
 
 `--game-dir` lets the tool extract the stock config itself: it decodes
 `audio.rpf` root entry 14 (the nested audio-config archive), then inner entries

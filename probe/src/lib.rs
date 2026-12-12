@@ -32,7 +32,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.14.0";
+const VERSION: &str = "0.15.0";
 
 /// Donor handles are loaded from `donors.txt` beside the test playlist.
 ///

@@ -1,6 +1,8 @@
 # Exit-car radio investigation
 
-Status: **open**. Symptom observed with the library bundle on four stations:
+Status: **not reproduced on the latest run**; see the 2026-12-12 comparison below.
+
+Symptom observed earlier with the library bundle on four stations:
 
 - music stops when the player leaves a vehicle (reported even on native songs);
 - DJ/host talk between songs can still be heard;
@@ -153,14 +155,48 @@ creation/teardown, or on `SetOutputVolumes` with a reverse map from submix id
 to station/entity. That will separate "music bus muted" from "music stream
 destroyed".
 
-## Immediate next step
+## 2026-12-12 comparison
 
-Collect a **native-track exit** on a stock-only station and a **custom-track
-exit** on a custom station with the debug INI, then compare:
+The next run (`logs/extended-radios.new.log`) did **not** reproduce the stop:
+
+- native exit on Honey FM: `last ... custom=no`, radio continued;
+- custom exit on CircoLoco: `last ... custom=yes`, radio continued;
+- an NPC car radio was audible before the test;
+- `[submix]` showed only `RadioDjSc_*` gain changes, no music mute line.
+
+Compared with the failing log:
+
+| Setting | Failing log | Working log |
+|---|---|---|
+| `trace_sched` | on | off |
+| `trace_submixes` | off | on |
+| `trace_audio_chain` | off | on |
+| DLL | previous build | build with off-time slot/chain diagnostics |
+
+The scheduler trace is the only functional toggle in that delta: its hooks are
+installed either way, but the `on` path does substantially more work in the
+scheduler/audio thread. The failure may have been a timing race, a stale DLL,
+or a one-off. Do not close it yet.
+
+A/B test: run the same save/station with the debug INI and then only change
+`trace_sched=on`; if the stop returns, the scheduler diagnostics are implicated.
+If it does not, restore the older DLL and compare its hash, because both logs
+reported the same `0.14.0` version. The DLL version is now bumped to `0.15.0`.
+
+The debug INI currently logs only submix IDs that map to a named radio slot.
+If the music bus is not in that table, its gain is invisible; a future
+`trace_submix_all` option would log every changed submix gain with an unknown
+slot label.
+
+## If it recurs
+
+Use the debug INI and compare a native-track exit with a custom-track exit:
 
 - `[submix]` gain transitions,
 - `[slots]` after exit,
 - `[off] audio_chain` current-track presence,
 - whether `[playlist]` serves repeated opens.
 
-Those four observations narrow the cause before any code change.
+Those four observations separate a music-bus mute from a destroyed/reopened
+music stream, and the trace toggle shows whether the earlier failure was
+diagnostic interference.

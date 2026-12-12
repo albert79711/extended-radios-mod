@@ -40,7 +40,9 @@ python3 tools/prepare_audio.py samples /tmp/opencode/prepared-samples \
   --only flash_fm
 ```
 
-`samples/native_ref/*.wav` is the loudness reference used by default.
+`samples/native_ref/*.wav` is the loudness reference used by default. Provide
+at least three reference WAVs so the auto target uses their median; with fewer
+than three the prepare tool uses its built-in -11.5 LUFS / -1.0 dBTP default.
 
 Build the deployable bundle with:
 

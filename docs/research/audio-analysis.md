@@ -544,18 +544,48 @@ ONNX model behind a non-default feature:
 
 `tools/prepare_audio.py` does not target a streaming preset. It measures the
 decoded native reference under `samples/native_ref/**/*.wav` with ffmpeg's
-`loudnorm` filter and uses the median integrated loudness as the target. The
-single available reference (`go_easy.wav`) measures **-8.85 LUFS** integrated
-and **+0.45 dBTP** peak, so the prepare step defaults to -8.85 LUFS with a
-0 dBTP limit. The limit matters: a track with dense peaks may land one or two
-decibels below the target after limiting, which is expected and still much
-closer to the native level than a -14/-16 LUFS streaming target.
+`loudnorm` filter and uses the median integrated loudness as the target when
+enough references are present. A true-peak target is derived from the same set
+and clamped to 0 dBTP.
+
+The checkout currently has only one reference, `go_easy.wav`, which measures
+**-8.85 LUFS** integrated and **+0.45 dBTP** peak. That reference is not
+representative: it is the loudest measured Flash FM track. The tools now use
+built-in defaults of **-11.5 LUFS / -1.0 dBTP**, and `--target-lufs auto` /
+`--target-tp auto` only use the native-reference median when at least three
+reference WAVs are present. A build made before this change used the single
+`go_easy` value (-8.85 LUFS / 0 dBTP), which explains the reported loudness.
+
+A survey of the validated native slots decoded from `audio.rpf` (one row per
+unique bank per station) gives:
+
+| set | n | median LUFS | mean LUFS | range LUFS | median dBTP |
+|---|---:|---:|---:|---:|---:|
+| Flash FM | 79 | -11.54 | -11.84 | -15.82 .. -8.85 | -0.99 |
+| Back Country Radio | 19 | -13.18 | -13.03 | -16.02 .. -10.21 | -1.12 |
+| both | 98 | -11.62 | -12.07 | -16.02 .. -8.85 | -1.03 |
+
+`AROUND_THE_WORLD` specifically measures **-13.85 LUFS / -1.05 dBTP**. The
+old single-reference target (-8.85) was therefore 2.8 dB above the all-stock
+median and 5.0 dB above Around the World. A spot-check of the existing custom
+`Rolling in the Deep` AWC built with that target measures **-9.17 LUFS /
++0.45 dBTP**, so the AWC encode preserves the prepared level and the
+difference is in the normalization target, not the container. This matches the
+reported "custom songs are louder than stock".
+
+The stock spread is wide (roughly 6-7 dB), so one global target cannot match
+every song. Populate `samples/native_ref` with a representative set and the
+auto median follows them automatically; a Flash-FM-only set lands near -11.5,
+while matching Around the World specifically needs -13.85. The built-in
+`-11.5/-1.0` defaults sit near the all-stock median; use `--target-lufs` to
+override them per build. The stock masters vary by 6-7 dB, so there is no
+single native level; a station-aware target (Flash vs Back Country) would be
+more accurate than one value for all stations.
 
 This is a whole-track loudness match, not sample-accurate level matching. The
-game still applies its own station/program gain; matching the native master
-level keeps the custom track in the same perceptual range and avoids the
-"quiet custom song" problem. Add more native WAVs to the reference folder and
-the median follows them automatically.
+limit still matters: a track with dense peaks may land one or two decibels
+below the target after limiting, which is expected and still much closer to
+the native level than a -14/-16 LUFS streaming target.
 
 ## 12. Confidence
 

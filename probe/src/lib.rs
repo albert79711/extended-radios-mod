@@ -193,6 +193,11 @@ pub struct Config {
     /// the DLL's sparse section array before the native marker parser runs.
     /// Off by default; the vector bridge remains the fallback.
     pub marker_bank_write: bool,
+    /// Mark custom song titles in the radio wheel. The prefix is applied only
+    /// to text served from our library, never to stock songs.
+    pub ui_custom_song_marker: bool,
+    /// Text prepended to custom song titles when `ui_custom_song_marker` is on.
+    pub ui_custom_song_prefix: String,
 }
 
 impl Default for Config {
@@ -250,6 +255,8 @@ impl Default for Config {
             library_station: 0x8929_0E4E,
             library_dry_run: false,
             marker_bank_write: false,
+            ui_custom_song_marker: true,
+            ui_custom_song_prefix: "[c] ".into(),
         }
     }
 }
@@ -658,6 +665,9 @@ fn load_config() -> Config {
             "library_dry_run" if off => c.library_dry_run = false,
             "marker_bank_write" if on => c.marker_bank_write = true,
             "marker_bank_write" if off => c.marker_bank_write = false,
+            "ui_custom_song_marker" if on => c.ui_custom_song_marker = true,
+            "ui_custom_song_marker" if off => c.ui_custom_song_marker = false,
+            "ui_custom_song_prefix" => c.ui_custom_song_prefix = v.to_string(),
             "library_station" => {
                 let t = v.trim_start_matches("0x").trim_start_matches("0X");
                 if let Ok(x) = u32::from_str_radix(t, 16) {

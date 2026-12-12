@@ -16,7 +16,8 @@ For every audio file this tool writes a prepared copy to the target tree:
 
 * leading/trailing silence is trimmed,
 * a short fade-out is applied (clamped to half of the track),
-* the whole track is loudness-normalised to the native-reference level,
+* the whole track is loudness-normalised to the native-reference median (or
+  the built-in default when too few references exist),
 * the prepared file is 48 kHz stereo (the native AWC profile),
 * an existing ``<stem>.meta`` is copied with its markers unchanged (a stored
   duration field is refreshed to the prepared file), and
@@ -31,16 +32,17 @@ so the command is safe to re-run after adding tracks or fixing a sidecar.
 Examples:
 
     python3 tools/prepare_audio.py ~/Music/gta-radio ~/Music/gta-radio-prepared
-    python3 tools/prepare_audio.py ~/Music/gta-radio work --target-lufs -9.0
+    python3 tools/prepare_audio.py ~/Music/gta-radio work --target-lufs -11.5
     python3 tools/prepare_audio.py ~/Music/gta-radio work --only flash_fm --only cocoteo_fm
     python3 tools/prepare_audio.py ~/Music/gta-radio work --no-fade-out --no-analyze
 
-The default loudness target is the median integrated loudness of the local
-native references under ``samples/native_ref`` (falling back to -9.0 LUFS), and
-the default true-peak limit is the native median clamped to 0 dBTP. The game's
-native masters are loud; matching them is what keeps custom songs from sounding
-quiet next to stock tracks. Loudness is still peak-limited, so a very dynamic
-track may land a decibel or so below the target.
+The built-in defaults are -11.5 LUFS integrated and -1.0 dBTP true peak, close
+to the median of the measured native masters. ``--target-lufs auto`` still
+uses the median of the local native references under ``samples/native_ref``,
+but only when at least three reference tracks are present; a single reference
+is not allowed to set the level for the whole build. Loudness is still
+peak-limited, so a very dynamic track may land a decibel or so below the
+target.
 """
 from __future__ import annotations
 
@@ -75,12 +77,15 @@ def analyzer_help() -> str:
 
 AUDIO_SUFFIXES = {".mp3", ".flac", ".wav", ".ogg", ".opus", ".m4a", ".aac"}
 SAMPLE_RATE = 48_000
-DEFAULT_TARGET_LUFS = -9.0
-DEFAULT_TARGET_TP = 0.0
+DEFAULT_TARGET_LUFS = -11.5
+DEFAULT_TARGET_TP = -1.0
 DEFAULT_TARGET_LRA = 11.0
 DEFAULT_SILENCE_DB = -50.0
 DEFAULT_SILENCE_PAD = 0.03
 DEFAULT_FADE_OUT = 2.0
+# A single native reference may be an outlier. Require a small spread before
+# letting --target-lufs/--target-tp auto use its median.
+MIN_REFERENCE_TRACKS = 3
 
 
 class PrepareError(RuntimeError):
@@ -164,8 +169,9 @@ def measure_integrated(path: Path, target_tp: float) -> dict:
         raise PrepareError(f"bad loudness JSON for {path}: {exc}") from exc
 
 
-def reference_targets(reference_dir: Path) -> tuple[float, float] | None:
+def reference_targets(reference_dir: Path) -> tuple[float, float, int] | None:
     if not reference_dir.is_dir():
+        log(f"native reference: {reference_dir} not found; using built-in defaults")
         return None
     lufs: list[float] = []
     peaks: list[float] = []
@@ -176,7 +182,11 @@ def reference_targets(reference_dir: Path) -> tuple[float, float] | None:
             peaks.append(float(measured["input_tp"]))
         except (PrepareError, KeyError, ValueError):
             continue
-    if not lufs:
+    if len(lufs) < MIN_REFERENCE_TRACKS:
+        log(
+            f"native reference: found {len(lufs)} track(s) under {reference_dir}; "
+            f"need at least {MIN_REFERENCE_TRACKS} for auto, using built-in defaults"
+        )
         return None
 
     def median(values: list[float]) -> float:
@@ -184,7 +194,7 @@ def reference_targets(reference_dir: Path) -> tuple[float, float] | None:
         middle = len(values) // 2
         return values[middle] if len(values) % 2 else (values[middle - 1] + values[middle]) / 2
 
-    return round(median(lufs), 2), round(median(peaks), 2)
+    return round(median(lufs), 2), round(median(peaks), 2), len(lufs)
 
 
 def filter_chain(
@@ -509,12 +519,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--target-lufs",
         default="auto",
-        help="integrated loudness target, or 'auto' for the native-reference median",
+        help=(
+            "integrated loudness target, or 'auto' for the native-reference "
+            f"median (built-in default {DEFAULT_TARGET_LUFS:g} with fewer than "
+            f"{MIN_REFERENCE_TRACKS} references)"
+        ),
     )
     ap.add_argument(
         "--target-tp",
         default="auto",
-        help="true-peak limit, or 'auto' for the native-reference median (clamped to 0)",
+        help=(
+            "true-peak limit, or 'auto' for the native-reference median "
+            f"(built-in default {DEFAULT_TARGET_TP:g}; clamped to 0)"
+        ),
     )
     ap.add_argument("--target-lra", type=float, default=DEFAULT_TARGET_LRA)
     ap.add_argument(
@@ -552,8 +569,15 @@ def main(argv: list[str] | None = None) -> int:
         else None
     )
     if args.target_lufs == "auto":
-        target_lufs = reference[0] if reference is not None else DEFAULT_TARGET_LUFS
-        log(f"loudness target: {target_lufs:.2f} LUFS (native reference median)")
+        if reference is not None:
+            target_lufs = reference[0]
+            log(
+                f"loudness target: {target_lufs:.2f} LUFS "
+                f"(native reference median, {reference[2]} tracks)"
+            )
+        else:
+            target_lufs = DEFAULT_TARGET_LUFS
+            log(f"loudness target: {target_lufs:.2f} LUFS (built-in default)")
     else:
         try:
             target_lufs = float(args.target_lufs)
@@ -561,9 +585,16 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(f"bad --target-lufs {args.target_lufs!r}") from exc
         log(f"loudness target: {target_lufs:.2f} LUFS")
     if args.target_tp == "auto":
-        native_tp = reference[1] if reference is not None else DEFAULT_TARGET_TP
-        target_tp = min(0.0, max(-6.0, native_tp))
-        log(f"true peak limit: {target_tp:.2f} dBTP (native reference median)")
+        if reference is not None:
+            native_tp = reference[1]
+            target_tp = min(0.0, max(-6.0, native_tp))
+            log(
+                f"true peak limit: {target_tp:.2f} dBTP "
+                f"(native reference median, {reference[2]} tracks)"
+            )
+        else:
+            target_tp = DEFAULT_TARGET_TP
+            log(f"true peak limit: {target_tp:.2f} dBTP (built-in default)")
     else:
         try:
             target_tp = float(args.target_tp)

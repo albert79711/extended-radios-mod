@@ -18,9 +18,9 @@ supplies title/artist/BPM/beats/energy/intro/outro/DJ. A missing sidecar uses
 the filename as the title and "Unknown" as the artist.
 
 `tools/prepare_audio.py` produces this tree from an untouched source tree:
-trim, fade, loudness-match to the native references, and analyze missing
-sidecars. The builder writes `<station>/<leaf>.awc` under the target and one
-`<station>/library.bin` beside them.
+trim, fade, loudness-match to the native-reference median or built-in default,
+and analyze missing sidecars. The builder writes `<station>/<leaf>.awc` under
+the target and one `<station>/library.bin` beside them.
 
 Every song is encoded at **120 kbps hard CBR** for all lengths. That is the
 known-good loose-AWC profile: 128k CBR is silent above ~160 s, while 120k has

@@ -109,6 +109,8 @@ pub(crate) fn prepare() {
 
     let mut labels = Vec::with_capacity(songs.len() * 2);
     let mut entries = Vec::with_capacity(songs.len());
+    let marker = crate::CONFIG.get().filter(|c| c.ui_custom_song_marker);
+    let prefix = marker.map_or("", |c| c.ui_custom_song_prefix.as_str());
     for (index, song) in songs.into_iter().enumerate() {
         let at = base + index * stride;
         let title_object = at;
@@ -131,7 +133,7 @@ pub(crate) fn prepare() {
             artist_object,
             title_buffer,
             artist_buffer,
-            title: song.title,
+            title: marked_title(prefix, song.title),
             artist: song.artist,
         });
     }
@@ -142,8 +144,31 @@ pub(crate) fn prepare() {
     if POOL.set(Pool { labels, entries }).is_ok() {
         POOL_STATE.store(1, Ordering::Release);
         log(&format!(
-            "[ui] prepared {song_count} songs and {label_count} text labels"
+            "[ui] prepared {song_count} songs and {label_count} text labels (marker={})",
+            if prefix.is_empty() {
+                "off".to_string()
+            } else {
+                format!("{prefix:?}")
+            }
         ));
+    }
+}
+
+/// Prefix only text served from our library; stock titles never reach this
+/// pool. An empty prefix is treated as "marker off". INI values are trimmed,
+/// so add the separator here unless the configured prefix already ends in
+/// whitespace.
+fn marked_title(prefix: &str, title: String) -> String {
+    if prefix.is_empty() || title.starts_with(prefix) {
+        title
+    } else {
+        let mut marked = String::with_capacity(prefix.len() + title.len() + 1);
+        marked.push_str(prefix);
+        if !prefix.chars().last().is_some_and(char::is_whitespace) {
+            marked.push(' ');
+        }
+        marked.push_str(&title);
+        marked
     }
 }
 

@@ -336,9 +336,10 @@ python3 tools/prepare_audio.py ~/Music/gta-radio ~/Music/gta-radio-prepared
 ```
 
 That trims silence, applies a clamped fade-out, normalises to the native
-reference loudness (by default the median of `samples/native_ref/**/*.wav`),
-writes 48 kHz stereo files, copies existing `.meta` files and analyzes only the
-ones that are missing. The source tree is never modified.
+reference loudness (the median of `samples/native_ref/**/*.wav` when at least
+three references exist, otherwise -11.5 LUFS / -1.0 dBTP), writes 48 kHz
+stereo files, copies existing `.meta` files and analyzes only the ones that
+are missing. The source tree is never modified.
 
 Then build from the prepared tree:
 
@@ -570,7 +571,10 @@ hooks and the family-166 install remain.
    `0x04C0BD00` plus the dictionary lookup `0x04FFE10`. It calls
    `0x04C088C0(entity)` for the live slot hash and returns the per-song label
    when that slot is custom; every stock answer passes through. The labels are
-   served from `library.bin` v2. Live wheel test is the remaining verification.
+   served from `library.bin` v2. Custom titles carry a `[c] ` marker by default;
+   `ui_custom_song_marker=off` (or an empty `ui_custom_song_prefix`) disables it,
+   and `ui_custom_song_prefix=<text>` changes it. Live wheel test is the
+   remaining verification.
    This is a separate path from the AWC `0xBD` markers; the marker timelines
    need no hook. See [`research/native-text-hooks.md`](research/native-text-hooks.md).
 4. Optional stock-song removal.

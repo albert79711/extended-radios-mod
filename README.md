@@ -197,20 +197,19 @@ job because it is not thread-safe; ffmpeg's path is what scales.
 
 `--game-dir` lets the tool extract the stock config itself: it decodes
 `audio.rpf` root entry 14 (the nested audio-config archive), then inner entries
-6 (`family86.bin`) and 15 (`family166.bin`) with gta6x. If you already have
-those files, use `--stock-dir` instead; `--audio-rpf` + `--exe` is the explicit
-form. The tool copies the cipher executable to a private local temporary path,
-then calls `tools/gta6x_extract.py`. That wrapper uses gta6x's cipher-table and
-payload-profile fingerprints to validate the executable **bytes**, while
-ignoring volatile ctime/mtime metadata that gta6x's CLI rejects on symlinked,
-FUSE/Windows-backed or scanned paths. On Windows the temp path is `%TEMP%`; on
-Linux `/tmp`, with a user-cache fallback. Pass `--temp-dir` to choose another
-local folder. The copy is deleted after extraction.
+6 (`family86.bin`) and 15 (`family166.bin`). The default backend is the native
+`tools/rpf_audio.py` reader (MIT-derived, stdlib only); it reads the nested
+archive in place and requires no gta6x checkout. `--gta6x-dir` or `GTA6X_DIR`
+selects the legacy `tools/gta6x_extract.py` wrapper instead; that path copies
+the cipher executable to a private local temporary path for gta6x's
+stat-identity checks. `--temp-dir` only affects the legacy path. If you already
+have the family files, use `--stock-dir`; `--audio-rpf` + `--exe` is the
+explicit form.
 
-Auto-extraction needs gta6x (the RPF9/zlib decoder) and the matching game
-executable. gta6x is MIT-licensed and could be vendored as a minimal subset,
-but the executable is still required to decrypt the archive directories.
-`--stock-dir` avoids both.
+The matching game executable is still required to decrypt the archive
+directories. The native reader validates the cipher-table fingerprint and fails
+closed on unsupported archive profiles; the legacy gta6x backend remains as an
+escape hatch for future builds. `--stock-dir` avoids both.
 
 The probe DLL/config are copied from `probe/target/...` and
 `probe/config-library.ini` when present, or supplied with `--dll` / `--ini`.

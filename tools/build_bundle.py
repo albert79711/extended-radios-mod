@@ -70,6 +70,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import awc_mux  # noqa: E402
 import make_awc_from_audio  # noqa: E402
 import radio_meta  # noqa: E402
+import rpf_audio  # noqa: E402
 from family86_clone import joaat  # noqa: E402
 from make_test_awc import RATE, load_opus  # noqa: E402
 
@@ -547,11 +548,13 @@ def temporary_parent(explicit: str | None) -> Path:
 
 
 def extract_stock(args: argparse.Namespace, out: Path) -> tuple[Path, Path]:
-    """Decode family-86/166 from the stock audio.rpf with gta6x.
+    """Decode family-86/166 from the stock audio.rpf.
 
     audio.rpf root entry 14 is the nested audio-config archive. Inside it,
     member 6 is family-86 and member 15 is family-166. Both directories are
-    encrypted, so the matching title executable is required.
+    encrypted, so the matching title executable is required. The native
+    `tools/rpf_audio.py` reader is the default; `--gta6x-dir`/`GTA6X_DIR`
+    selects the legacy gta6x backend for unsupported future archives.
     """
     game_dir = Path(args.game_dir).expanduser().resolve() if args.game_dir else None
     audio_rpf = (
@@ -578,8 +581,6 @@ def extract_stock(args: argparse.Namespace, out: Path) -> tuple[Path, Path]:
             f"game executable needed to decrypt the archive directory: {exe}"
         )
 
-    gta6x_dir = find_gta6x(args.gta6x_dir)
-
     stock_dir = out / "build/stock"
     stock_dir.mkdir(parents=True, exist_ok=True)
     audio14 = stock_dir / "audio14.rpf"
@@ -588,7 +589,14 @@ def extract_stock(args: argparse.Namespace, out: Path) -> tuple[Path, Path]:
 
     if family86.is_file() and family166.is_file():
         log(f"  reusing decoded stock resources in {stock_dir}")
+    elif not args.gta6x_dir and not os.environ.get("GTA6X_DIR"):
+        # Native RPF9 reader: read the nested archive in place, no temp exe.
+        log("[stock] extracting audio.rpf root entry 14 (native RPF9 reader)")
+        result = rpf_audio.extract_stock_audio(audio_rpf, exe, stock_dir)
+        family86 = Path(result.family86.output)
+        family166 = Path(result.family166.output)
     else:
+        gta6x_dir = find_gta6x(args.gta6x_dir)
         # gta6x checks that the executable's stat identity is stable between
         # the initial stat and the open. A Windows-backed/FUSE path, a symlink
         # or an antivirus scanner can make ctime/mtime move under that check.
@@ -683,11 +691,11 @@ def main() -> int:
     ap.add_argument("--exe", help="matching game_scarlett_master.exe for encrypted directories")
     ap.add_argument(
         "--gta6x-dir",
-        help="gta6x checkout (else GTA6X_DIR, a nearby checkout, or an installed package)",
+        help="legacy gta6x backend checkout (default: native tools/rpf_audio.py)",
     )
     ap.add_argument(
         "--temp-dir",
-        help="writable local temp folder for the stable exe copy (default: %%TEMP%% / /tmp)",
+        help="legacy gta6x backend: writable temp folder for the stable exe copy",
     )
     ap.add_argument(
         "--encoder",

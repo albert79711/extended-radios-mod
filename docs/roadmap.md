@@ -53,6 +53,9 @@ is a test bridge, not the end state.
 - **Verified in-game:** 100-song parity bundle and the rebuilt base dist with actual sample audio.
   Custom tracks play full length, end cleanly, and the observed dance matched the sidecar clock
   (79.996 BPM parity, 120 BPM samples).
+- **Stock config extraction is native by default.** `tools/rpf_audio.py` ports the minimal
+  MIT-licensed RPF9/zlib/audio-config member reader and replaces the gta6x subprocess for the
+  normal `--game-dir` path; `--gta6x-dir`/`GTA6X_DIR` keeps the legacy backend as a fallback.
 - **Fallback:** if the bank write cannot run, the older vector bridge still writes the beat vector
   directly. It is skipped when the native bank write succeeds.
 - **Known limits:** sample sidecars are still generic synthetic profiles; the runtime uses

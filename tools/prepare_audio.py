@@ -315,6 +315,9 @@ def copy_meta(source: Path, destination: Path) -> Path | None:
     return None
 
 
+MINIMAL_META_GENERATOR = "prepare_audio.minimal"
+
+
 def write_minimal_meta(source: Path, prepared: Path, note: str) -> Path:
     """Write identity/duration without DSP markers when analysis is unavailable."""
     tags = probe_tags(source)
@@ -327,11 +330,20 @@ def write_minimal_meta(source: Path, prepared: Path, note: str) -> Path:
         "markers": {},
         "duration_ms": int(round(probe_duration(prepared) * 1000)),
         "source": str(source.name),
+        "generator": MINIMAL_META_GENERATOR,
         "analysis": {"notes": [note]},
     }
     target = prepared.with_suffix(".meta")
     target.write_text(json.dumps(meta, indent=2) + "\n")
     return target
+
+
+def is_minimal_meta(path: Path) -> bool:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return False
+    return isinstance(data, dict) and data.get("generator") == MINIMAL_META_GENERATOR
 
 
 def write_analyzed_meta(source: Path, prepared: Path) -> Path:
@@ -459,6 +471,15 @@ def process_one(
             result["meta_error"] = note
         else:
             result["meta"] = "missing"
+    elif args.analyze and analyze_audio is not None and is_minimal_meta(meta_target):
+        # A previous run had no analyzer. Replace its identity-only sidecar now
+        # that DSP analysis is available.
+        try:
+            write_analyzed_meta(source, destination)
+            result["meta"] = "reanalyzed"
+        except PrepareError as exc:
+            result["meta"] = "minimal"
+            result["meta_error"] = f"analyzer failed: {exc}"
     elif refresh_meta_duration(meta_target, destination):
         result["meta"] = "kept-duration"
     return result
@@ -599,11 +620,13 @@ def main(argv: list[str] | None = None) -> int:
     skipped = sum(r.get("status") in {"exists", "skipped"} for r in results)
     failed = sum(r.get("status") == "failed" for r in results)
     analyzed = sum(r.get("meta") == "analyzed" for r in results)
+    reanalyzed = sum(r.get("meta") == "reanalyzed" for r in results)
     minimal = sum(r.get("meta") == "minimal" for r in results)
     missing_meta = sum(r.get("meta") == "missing" for r in results)
     log(
         f"done: {written} written, {skipped} existing, {failed} failed, "
-        f"{analyzed} sidecars analyzed, {minimal} minimal, {missing_meta} missing"
+        f"{analyzed} sidecars analyzed, {reanalyzed} reanalyzed, "
+        f"{minimal} minimal, {missing_meta} missing"
     )
     if minimal:
         log(

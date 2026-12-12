@@ -84,7 +84,8 @@ python -m pip install numpy
 ```
 
 `tools/radio_builder.py` prints the exact interpreter and install command when
-it detects the mismatch.
+it detects the mismatch. Minimal sidecars are re-analysed automatically on a
+later run once NumPy is importable; other existing sidecars are left alone.
 
 Use `--no-analyze` to leave missing sidecars absent, or `--overwrite` to
 re-prepare existing audio.

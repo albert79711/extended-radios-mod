@@ -185,13 +185,22 @@ key; the human title/artist is separate metadata. A synthetic name such as
 entry**, so the UI has nothing to resolve it to. This is why the bank/tag text
 does not appear on screen even though the scheduler reads it.
 
-`0x04C0BBD0`/`0x04C0BD00` were previously suspected to be title/artist getters;
-disassembly shows they format a numeric id as `"%dS"` and return its hash, i.e.
-sound-name helpers, not the text resolver. To show custom names the next step is
-to find the hash→text resolver and either inject entries for our custom hashes
-(the same pattern as the synthetic stream-name ids) or hook it to return the
-sidecar `title`/`artist`.
+`0x04C0BBD0`/`0x04C0BD00` **are** the native song/artist label-hash getters.
+They call `0x02462C30(program)` for a numeric text id, format it as `"%dS"` /
+`"%dA"`, and hash the resulting string. The `%dS`/`%dA` formatting is the label
+naming scheme, not a sound-id helper. The game then resolves that hash through
+the dictionary lookup `0x04FFE10`.
 
-The `.meta`/batch metadata is preserved now so that path can be wired later
-without re-importing the library. Until then it is authoritative for the mod's
-catalog, cache, and the `[meta]` runtime logs.
+`probe/src/ui.rs` now gives each custom slot a synthetic text id and serves the
+matching dictionary labels from `library.bin` v2. The active program's current
+slot hash (`program+0x2F8` -> `+8`) selects the song, so the answer stays
+per entity (player car, NPC cars and world radios can differ) instead of using
+one global "current song". The marker/energy timelines and the UI strings are
+therefore two separate injection points:
+
+* numeric mood/beat markers -> embedded once in each AWC `0xBD` chunk;
+* title/artist strings -> the UI text-id + dictionary hooks.
+
+The `.meta`/batch metadata is the builder source. `library.bin` v2 carries the
+normalized strings and BPM for the DLL; the AWC remains the engine's source for
+the beat/energy timelines.

@@ -309,6 +309,46 @@ pub(crate) fn describe(name: &str) -> Option<String> {
     ))
 }
 
+/// One custom song as the UI text hooks see it. `slot` is the live kind-15
+/// hash the active program carries; `text_id` is the synthetic id the game's
+/// own `%dS`/`%dA` label formatter turns into the two dictionary hashes.
+pub(crate) struct UiSong {
+    pub slot: u32,
+    pub text_id: u32,
+    pub title_label: u32,
+    pub artist_label: u32,
+    pub title: String,
+    pub artist: String,
+}
+
+/// Synthetic text-id base. Stock ids are far below this; the game formats
+/// `<id>S` and `<id>A`, so these labels are collision-free in practice.
+const UI_TEXT_ID_BASE: u32 = 9_900_000;
+
+/// Snapshot of the loaded library for the UI text pool. Called once after the
+/// library is parsed; the strings are stable for the process lifetime.
+pub(crate) fn ui_songs() -> Vec<UiSong> {
+    let Some(library) = LIBRARY.get().and_then(|library| library.as_ref()) else {
+        return Vec::new();
+    };
+    library
+        .songs
+        .iter()
+        .enumerate()
+        .map(|(index, song)| {
+            let text_id = UI_TEXT_ID_BASE + index as u32;
+            UiSong {
+                slot: joaat(&format!("{}_SLOT", song.name)),
+                text_id,
+                title_label: joaat(&format!("{text_id}S")),
+                artist_label: joaat(&format!("{text_id}A")),
+                title: song.title.clone(),
+                artist: song.artists.clone(),
+            }
+        })
+        .collect()
+}
+
 /// Game allocator `0x144F97130(size) -> pointer`; the table builder uses the
 /// same call for its arrays.
 pub(crate) fn alloc_game(size: usize) -> Option<usize> {
@@ -1313,6 +1353,7 @@ fn progress() -> bool {
     }
     let lib = LIBRARY.get_or_init(|| load(cfg));
     let Some(lib) = lib.as_ref() else { return false };
+    crate::ui::prepare();
     if lib.station != cfg.library_station {
         log(&format!(
             "[library] file targets station 0x{:08x}, config targets 0x{:08x}",

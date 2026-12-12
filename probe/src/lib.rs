@@ -16,6 +16,7 @@ mod library;
 mod mem;
 mod radio;
 mod title;
+mod ui;
 
 use std::collections::HashSet;
 use std::ffi::c_void;

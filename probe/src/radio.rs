@@ -3055,6 +3055,12 @@ pub fn install(base: usize) -> Result<String, String> {
         }
     }
 
+    if CONFIG.get().is_some_and(|c| c.library_enable) {
+        let (mut ui_patches, mut ui_notes) = crate::ui::patches(base);
+        patches.append(&mut ui_patches);
+        notes.append(&mut ui_notes);
+    }
+
     let (mut config_patches, mut config_notes) = crate::config_probe::patches(base);
     patches.append(&mut config_patches);
     notes.append(&mut config_notes);

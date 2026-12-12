@@ -280,6 +280,39 @@ pub fn hook_abs_jump(
     })
 }
 
+/// A callable copy of `entry`: the first `prologue` bytes followed by a jump back to
+/// `entry + prologue.len()`. The caller patches `entry` separately (usually with
+/// [`hook_abs_jump`] to a detour that may call this trampoline for the original answer).
+pub fn trampoline(entry: usize, prologue: &[u8]) -> Result<usize, String> {
+    if prologue.len() < 5 {
+        return Err("trampoline: need at least 5 prologue bytes".into());
+    }
+    let mut found = vec![0u8; prologue.len()];
+    if !crate::mem::bytes(entry, &mut found) || found != prologue {
+        return Err(format!(
+            "trampoline: bytes at {entry:#x} are {found:02x?}, expected {prologue:02x?}"
+        ));
+    }
+    let mut code = prologue.to_vec();
+    code.extend([0xFF, 0x25, 0, 0, 0, 0]); // jmp [rip]
+    code.extend(((entry + prologue.len()) as u64).to_le_bytes());
+    place(entry, &code)
+}
+
+/// Like [`hook_entry`], but the entry jumps to a normal `extern "C"` detour instead of
+/// running a pre-hook. Returns the patch and an address the detour can call for the
+/// original function. The detour owns the return value and may skip the original.
+pub fn hook_entry_call(
+    entry: usize,
+    prologue: &[u8],
+    target: usize,
+    what: &'static str,
+) -> Result<(Patch, usize), String> {
+    let original = trampoline(entry, prologue)?;
+    let patch = hook_abs_jump(entry, prologue, target, what)?;
+    Ok((patch, original))
+}
+
 /// The patch that turns the entry `entry`, whose first bytes must be `prologue` (whole,
 /// position-independent instructions, at least 5 bytes), into a jump to a thunk running `before`.
 pub fn hook_entry(

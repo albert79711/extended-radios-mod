@@ -353,13 +353,29 @@ identity. The mapping is:
 
 | Sidecar field | Where it is written | Read by |
 |---|---|---|
-| `title` | kind-12 bank name (`bank+0x0C`) | scheduler/UI identity |
-| `artist` (one per comma) | one kind-7 tag record per artist | `0x1140C40` anti-repeat |
+| `title` | kind-12 bank name (`bank+0x0C`) and `library.bin` v2 | scheduler identity; UI text pool |
+| `artist` (one per comma) | one kind-7 tag record per artist and `library.bin` v2 | `0x1140C40` anti-repeat; UI text pool |
 | `bpm` / `beats` | AWC `0xBD` `BEAT` markers | beat/head-nod timeline |
 | `energy` | AWC `0xBD` `LOW`/`MEDIUM`/`HIGH` markers | mood timeline |
 | `intro` / `outro` | AWC `0xBD` `INTRO`/`OUTRO` markers | segment bounds |
 | `dj` | AWC `0xBD` `DJ` markers | station imaging (currently ignored) |
 | `duration_ms` | family-166 wave + family-86 wrapper duration | station timeline |
+
+### Injection points (one per data type)
+
+| Data | Engine-facing injection | Runtime hook |
+|---|---|---|
+| BPM / beats / energy / intro / outro | AWC `0xBD` markers, parsed once at load by `0x1871D19` | **none** — the parser fills the shared per-track timelines |
+| duration / channel / stream name | family-166 provider + wave | **none** — native provider lookup |
+| scheduler identity / anti-repeat | family-86 bank + kind-7 tags | **none** — native history gate |
+| title / artist strings | `library.bin` v2 | `probe/src/ui.rs`: `0x2462C30` text id + `0x4FFE10` dictionary |
+
+The marker data deliberately does **not** get a hook per consumer. It is
+embedded in the AWC, and the engine's one parser builds the mood timeline
+(`track+0xA8/+0xAC/+0xB0`) and beat timeline (`track+0xC8/+0xCC/+0xD0`) that
+every downstream reader shares. That is the same route native songs use, so a
+single builder write covers the dance/head-nod animation and any other marker
+reader without a chain of hooks.
 
 The sidecar accepts both the flat builder shape (`bpm`, `beats`, `energy`) and
 the per-file shape (`markers: {bpm, beats, energy}`); `artist` may be a string,
@@ -481,8 +497,11 @@ hooks and the family-166 install remain.
    simpler.
 2. Install the custom provider/wave tail (or override duration + AWC name), so
    `GetTrackDuration` and the AWC stream use the manifest and `songN.awc`.
-3. Title/artist: hook the native song/artist getters `0x04C0BBD0` /
-   `0x04C0BD00` (per entity, via `0x04C08790`) and serve the labels from
-   `0x04FFE10`. See [`research/native-text-hooks.md`](research/native-text-hooks.md).
+3. Title/artist: `probe/src/ui.rs` now hooks `0x02462C30` (active program ->
+   numeric text id) and `0x04FFE10` (dictionary lookup). The custom slot hash
+   from `program+0x2F8` selects the per-song label; the labels are served from
+   `library.bin` v2. Live wheel test is the remaining verification. This is a
+   separate path from the AWC `0xBD` markers; the marker timelines need no
+   hook. See [`research/native-text-hooks.md`](research/native-text-hooks.md).
 4. Optional stock-song removal.
 5. Generate AWCs for the full library and scale-test table growth/selection.

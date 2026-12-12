@@ -56,7 +56,7 @@ const CAT_VALID: usize = 0xF1;
 
 const HEADER_MAGIC: &[u8; 4] = b"ERLX";
 const HEADER_LEN: usize = 0x38;
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// 0 = not attempted, 1 = planned (dry run), 2 = installed, 3 = fatal.
 static INSTALL_STATE: AtomicUsize = AtomicUsize::new(0);
@@ -80,6 +80,25 @@ static F166_PROVIDERS: OnceLock<Vec<u32>> = OnceLock::new();
 const CUSTOM_NAME_BASE: u32 = 0x4000_0000;
 static CUSTOM_NAMES: OnceLock<Vec<CString>> = OnceLock::new();
 
+/// `[start, end)` of the live family-86 data copy that holds the appended
+/// custom records. Used by the scheduler trace to classify a pointer as custom.
+static CUSTOM_DATA_START: AtomicUsize = AtomicUsize::new(0);
+static CUSTOM_DATA_END: AtomicUsize = AtomicUsize::new(0);
+
+/// True when `ptr` points into the library's appended family-86 data.
+pub(crate) fn is_custom_data(ptr: usize) -> bool {
+    let start = CUSTOM_DATA_START.load(Ordering::Relaxed);
+    let end = CUSTOM_DATA_END.load(Ordering::Relaxed);
+    start != 0 && ptr >= start && ptr < end
+}
+
+/// First live row belonging to the appended custom records (stock row count).
+static CUSTOM_ROW_BASE: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn custom_row_base() -> usize {
+    CUSTOM_ROW_BASE.load(Ordering::Relaxed)
+}
+
 /// Called by the streamer's name lookup hook. Returns a stable NUL-terminated
 /// path pointer for one of our synthetic ids.
 pub(crate) fn custom_name(id: u32) -> Option<*const u8> {
@@ -95,6 +114,9 @@ struct Song {
     handle: u32,
     duration_ms: u32,
     name: String,
+    title: String,
+    artists: String,
+    bpm_milli: u32,
 }
 
 struct Library {
@@ -162,7 +184,7 @@ fn load(cfg: &crate::Config) -> Option<Library> {
         log(&format!("[library] bad song count {song_count}"));
         return None;
     }
-    let table_len = song_count * 16;
+    let table_len = song_count * 40;
     if HEADER_LEN + table_len > raw.len()
         || names_off < HEADER_LEN + table_len
         || names_off.checked_add(names_len)? > raw.len()
@@ -177,21 +199,39 @@ fn load(cfg: &crate::Config) -> Option<Library> {
 
     let mut songs = Vec::with_capacity(song_count);
     for i in 0..song_count {
-        let at = HEADER_LEN + i * 16;
+        let at = HEADER_LEN + i * 40;
         let handle = read_u32(&raw, at)?;
         let duration_ms = read_u32(&raw, at + 4)?;
         let name_off = read_u32(&raw, at + 8)? as usize;
         let name_len = read_u32(&raw, at + 12)? as usize;
-        if name_off + name_len > names_len {
-            log(&format!("[library] song {i} name is out of bounds"));
-            return None;
-        }
-        let start = names_off + name_off;
-        let name = String::from_utf8_lossy(&raw[start..start + name_len]).into_owned();
+        let title_off = read_u32(&raw, at + 16)? as usize;
+        let title_len = read_u32(&raw, at + 20)? as usize;
+        let artist_off = read_u32(&raw, at + 24)? as usize;
+        let artist_len = read_u32(&raw, at + 28)? as usize;
+        let bpm_milli = read_u32(&raw, at + 32)?;
+        let read_text = |off: usize, len: usize| -> Option<String> {
+            if off + len > names_len {
+                return None;
+            }
+            let start = names_off + off;
+            Some(String::from_utf8_lossy(&raw[start..start + len]).into_owned())
+        };
+        let name = match read_text(name_off, name_len) {
+            Some(name) => name,
+            None => {
+                log(&format!("[library] song {i} name is out of bounds"));
+                return None;
+            }
+        };
+        let title = read_text(title_off, title_len).unwrap_or_else(|| name.clone());
+        let artists = read_text(artist_off, artist_len).unwrap_or_default();
         songs.push(Song {
             handle,
             duration_ms,
             name,
+            title,
+            artists,
+            bpm_milli,
         });
     }
 
@@ -223,7 +263,50 @@ fn load(cfg: &crate::Config) -> Option<Library> {
         library.rows.len() / 10,
         library.template_key,
     ));
+    for song in library.songs.iter().take(20) {
+        log(&format!(
+            "[meta] {} -> title=\"{}\" artists=\"{}\" bpm={} dur={:.2}s",
+            song.name,
+            song.title,
+            song.artists,
+            if song.bpm_milli > 0 {
+                format!("{:.3}", song.bpm_milli as f64 / 1000.0)
+            } else {
+                "?".to_string()
+            },
+            song.duration_ms as f64 / 1000.0,
+        ));
+    }
+    if library.songs.len() > 20 {
+        log(&format!(
+            "[meta] ... {} more songs carry the same fields",
+            library.songs.len() - 20
+        ));
+    }
     Some(library)
+}
+
+/// Compact display identity for one loaded song, used when the AWC path or the
+/// scheduler names a custom bank so the log proves what the game is actually
+/// playing rather than only the internal leaf.
+pub(crate) fn describe(name: &str) -> Option<String> {
+    let library = LIBRARY.get()?.as_ref()?;
+    let song = library
+        .songs
+        .iter()
+        .find(|song| song.name.eq_ignore_ascii_case(name))?;
+    let bpm = if song.bpm_milli > 0 {
+        format!("{:.3}", song.bpm_milli as f64 / 1000.0)
+    } else {
+        "?".to_string()
+    };
+    Some(format!(
+        "title=\"{}\" artists=\"{}\" bpm={} dur={:.2}s",
+        song.title,
+        song.artists,
+        bpm,
+        song.duration_ms as f64 / 1000.0
+    ))
 }
 
 /// Game allocator `0x144F97130(size) -> pointer`; the table builder uses the
@@ -791,6 +874,9 @@ fn install(lib: &Library, dry: bool) -> Outcome {
         log("[library] category fields are not writable");
         return Outcome::Fatal;
     }
+    CUSTOM_DATA_START.store(new_data_ptr + data_size, Ordering::Release);
+    CUSTOM_DATA_END.store(new_data_ptr + new_data_size, Ordering::Release);
+    CUSTOM_ROW_BASE.store(count, Ordering::Release);
     log(&format!(
         "[library] installed: data=0x{new_data_ptr:x} (0x{new_data_size:x}) \
          table=0x{new_table_ptr:x} rows={new_count} template b=0x{:08x} tag={} \

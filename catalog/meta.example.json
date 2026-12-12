@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "station": "0x89290e4e",
+  "defaults": {
+    "artist": "Unknown",
+    "album": ""
+  },
+  "songs": [
+    {
+      "name": "song1",
+      "title": "Cooties (Remix)",
+      "artist": "Real Dimez, Sexyy Red",
+      "album": "",
+      "duration_ms": 169220,
+      "bpm": 120.0,
+      "beats": [],
+      "energy": [
+        ["LOW", 0.0],
+        ["MEDIUM", 60.0],
+        ["HIGH", 120.0]
+      ],
+      "intro": 0.5,
+      "outro": 168.0,
+      "dj": [12.0, 64.0],
+      "source": "track1.mp3"
+    },
+    {
+      "name": "song2",
+      "title": "Lemon",
+      "artist": "U2",
+      "album": "",
+      "duration_ms": 169220,
+      "markers": {
+        "bpm": 128.0,
+        "energy": [
+          { "at": 0.0, "level": "LOW" },
+          { "at": 32.5, "level": "MEDIUM" },
+          { "at": 96.0, "level": "HIGH" }
+        ]
+      },
+      "source": "track2.mp3"
+    }
+  ]
+}

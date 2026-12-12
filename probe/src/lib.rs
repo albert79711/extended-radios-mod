@@ -94,6 +94,9 @@ pub struct Config {
     pub trace_lookups: bool,
     pub trace_submixes: bool,
     pub trace_audio_chain: bool,
+    /// Log the scheduler's candidate expansion and the draw-time history
+    /// checks (`0x245F090`, `0x1140BB0`, `0x1140C40`). Bounded output.
+    pub trace_sched: bool,
     /// Log the wave/bank name passed to the AWC filename builder (0x48BA0).
     pub trace_awc: bool,
     /// Also log every file path the device resolver (0x48C90) is asked for.
@@ -195,6 +198,7 @@ impl Default for Config {
             trace_lookups: false,
             trace_submixes: false,
             trace_audio_chain: false,
+            trace_sched: false,
             trace_awc: false,
             trace_awc_paths: false,
             trace_awc_all: false,
@@ -554,6 +558,8 @@ fn load_config() -> Config {
             "trace_submixes" if off => c.trace_submixes = false,
             "trace_audio_chain" if on => c.trace_audio_chain = true,
             "trace_audio_chain" if off => c.trace_audio_chain = false,
+            "trace_sched" if on => c.trace_sched = true,
+            "trace_sched" if off => c.trace_sched = false,
             "trace_awc" if on => c.trace_awc = true,
             "trace_awc" if off => c.trace_awc = false,
             "trace_awc_paths" if on => c.trace_awc_paths = true,
@@ -748,7 +754,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             .open(&file);
     }
     log(&format!(
-        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} lookups={} submixes={} audio_chain={} awc={} awc_paths={} awc_all={} patch_id={} host_probe={} serve={} poll={}ms heartbeat={}s redump={}s post_init={} source_filter=\"{}\" donor_slots={} donor_leaves={}",
+        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} lookups={} submixes={} audio_chain={} sched={} awc={} awc_paths={} awc_all={} patch_id={} host_probe={} serve={} poll={}ms heartbeat={}s redump={}s post_init={} source_filter=\"{}\" donor_slots={} donor_leaves={}",
         unsafe { GetCurrentProcessId() },
         SELF_PATH
             .get()
@@ -769,6 +775,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         config.trace_lookups,
         config.trace_submixes,
         config.trace_audio_chain,
+        config.trace_sched,
         config.trace_awc,
         config.trace_awc_paths,
         config.trace_awc_all,

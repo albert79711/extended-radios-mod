@@ -198,8 +198,15 @@ def build_family86(
     bank_key: int,
     slot_key: int,
     wrapper_key: int,
+    bank_name: str | None = None,
+    tag_names: list[str] | None = None,
 ) -> tuple[bytes, dict]:
-    """Append bank -> slot -> wrapper records and one station entry."""
+    """Append bank -> slot -> wrapper records and one station entry.
+
+    `name` is the stable internal leaf. `bank_name`/`tag_names` are the display
+    identity written into the kind-12 bank name and the kind-7 artist tags; when
+    omitted they fall back to `name`.
+    """
     res = Resource.parse(data)
     donor_bank_key, bank_at, bank_len = find_bank(res, "cooties")
     _donor_slot_key, slot_at, slot_len, _donor_provider = find_slot(res, donor_bank_key)
@@ -219,10 +226,27 @@ def build_family86(
     bank = bytearray(data[bank_at : bank_at + bank_len])
     struct.pack_into("<I", bank, 8, bank_key)
     bank[12:76] = b"\0" * 64
-    encoded = name.encode("ascii") + b"\0"
-    if len(encoded) > 64:
-        raise ValueError("bank name is too long for the 64-byte field")
+    display_name = (bank_name or name).strip() or name
+    encoded = display_name.encode("ascii", "replace")[:63] + b"\0"
     bank[12 : 12 + len(encoded)] = encoded
+
+    # The bank carries one or more kind-7 "artist/identity" tags. The scheduler
+    # treats that tag as the anti-repeat identity, not the song: every bank
+    # cloned from the same donor shares the donor's tags, so after one custom
+    # track plays the selector rejects every other custom track as a repeat.
+    # Clone the donor's tags with a song-specific key/name so each custom song
+    # is its own identity in the history check.
+    donor_tag_count = struct.unpack_from("<I", bank, 0x60)[0]
+    donor_tags: list[tuple[int, int, int]] = []
+    for i in range(donor_tag_count):
+        ref = res.reference(bank_at + 0x64 + i * 8)
+        if ref is None:
+            raise LookupError(f"{name}: donor bank tag {i} is not a listed reference")
+        tag_key, _flags = ref
+        tag_at, tag_len = res.record(tag_key)
+        if tag_len < 76:
+            raise ValueError(f"{name}: donor kind-7 record 0x{tag_key:08x} is too short")
+        donor_tags.append((tag_key, tag_at, tag_len))
 
     slot = bytearray(data[slot_at : slot_at + slot_len])
     struct.pack_into("<I", slot, 8, slot_key)
@@ -234,6 +258,43 @@ def build_family86(
     wrapper[1] = 0x00  # normal full-length program, not a 0x04 preview
     struct.pack_into("<I", wrapper, 72, 1)
     struct.pack_into("<I", wrapper, 76, slot_row)
+
+    existing_keys = {key for key, _ in res.pairs}
+    tag_rows: list[int] = []
+    tag_keys: list[int] = []
+    tag_links: list[int] = []
+    tag_records: list[bytearray] = []
+    tag_count = len(tag_names) if tag_names else len(donor_tags)
+    for i in range(tag_count):
+        _tag_key, tag_at, tag_len = donor_tags[i % len(donor_tags)]
+        new_tag_key = joaat(f"{name}_k7_{i}")
+        salt = 1
+        while new_tag_key in existing_keys:
+            new_tag_key = joaat(f"{name}_k7_{i}_{salt}")
+            salt += 1
+        existing_keys.add(new_tag_key)
+
+        tag = bytearray(data[tag_at : tag_at + tag_len])
+        if tag_names:
+            raw = tag_names[i]
+        elif tag_count == 1:
+            raw = f"{name}_TRACK"
+        else:
+            raw = f"{name}_TRACK{i}"
+        label = str(raw).upper().encode("ascii", "replace")[:60] + b"\0"
+        tag[5:5 + len(label)] = label
+        # Pad the remainder of the name field so a shorter label cannot leave
+        # bytes from the donor's name behind.
+        tag[5 + len(label) : 0x48] = b"\0" * (0x48 - (5 + len(label)))
+        tag_links.append(struct.unpack_from("<I", tag, 0x48)[0])
+        tag_records.append(tag)
+        tag_rows.append(base_row + 4 + i)
+        tag_keys.append(new_tag_key)
+
+    struct.pack_into("<I", bank, 0x60, len(tag_rows))
+    for i, tag_row in enumerate(tag_rows):
+        struct.pack_into("<I", bank, 0x64 + i * 8, tag_row)
+        struct.pack_into("<I", bank, 0x68 + i * 8, 0)
 
     station_at, station_count = find_station(res, station_key)
     station_src = data[station_at : station_at + _station_len(res, station_at)]
@@ -250,8 +311,13 @@ def build_family86(
     slot_off = bank_off + len(bank)
     wrapper_off = slot_off + len(slot)
     station_off = wrapper_off + len(wrapper)
+    tag_offsets: list[int] = []
+    tag_bytes = bytearray()
+    for tag in tag_records:
+        tag_offsets.append(station_off + len(station) + len(tag_bytes))
+        tag_bytes += tag
     region = bytearray(data[8 : 8 + res.data_size])
-    region += bank + slot + wrapper + station
+    region += bank + slot + wrapper + station + tag_bytes
 
     old_station_off = station_at - 8
     dummy_key = 0xFFFF0001
@@ -268,6 +334,8 @@ def build_family86(
         (slot_key, slot_off),
         (wrapper_key, wrapper_off),
     ]
+    for tag_key, tag_off in zip(tag_keys, tag_offsets):
+        pairs.append((tag_key, tag_off))
 
     # The station record moved, so every reference-word location inside it has
     # moved too. Keep the loader's location table consistent with the *new*
@@ -294,6 +362,8 @@ def build_family86(
                 8 + wrapper_off + 76,
                 8 + station_off + station_used,
             ]
+            + [8 + bank_off + 0x64 + i * 8 for i in range(len(tag_rows))]
+            + [8 + tag_off + 0x48 for tag_off in tag_offsets]
         )
     )
     rows = res.rows + [
@@ -301,7 +371,7 @@ def build_family86(
         (bank_key, 4),
         (slot_key, 4),
         (provider_key, 2),
-    ]
+    ] + [(tag_key, 4) for tag_key in tag_keys]
 
     out = bytearray(struct.pack("<II", 86, len(region)))
     out += region + FOOTER + struct.pack("<I", len(pairs))
@@ -330,6 +400,15 @@ def build_family86(
         "bank_key": f"0x{bank_key:08x}",
         "slot_key": f"0x{slot_key:08x}",
         "wrapper_key": f"0x{wrapper_key:08x}",
+        "kind7_rows": tag_rows,
+        "kind7_offsets": tag_offsets,
+        "kind7_links": tag_links,
+        "kind7_keys": [f"0x{key:08x}" for key in tag_keys],
+        "bank_name": display_name,
+        "tag_names": [
+            str(tag_names[i] if tag_names else name).upper()
+            for i in range(len(tag_rows))
+        ],
     }
 
 

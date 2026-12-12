@@ -23,10 +23,16 @@ the stock provider row named by `--provider` (layout donor), so the custom
 slot still resolves to a valid provider while the family-166 resource is not
 installed.
 
-File format (little endian), version 1:
+Each custom bank also gets its own kind-7 identity records. The scheduler's
+anti-repeat history compares those records, not the song/slot, so reusing the
+donor's tags makes every custom song look like the same artist. This tool
+rewrites `bank+0x60/+0x64` and each `tag+0x48` link to runtime handles and adds
+the tag rows to the library table.
+
+File format (little endian), version 2:
 
     0x00  char[4] "ERLX"
-    0x04  u32 version
+    0x04  u32 version = 2
     0x08  u32 station
     0x0C  u32 song_count
     0x10  u32 data_len
@@ -39,10 +45,19 @@ File format (little endian), version 1:
     0x2C  u32 stock_data_size
     0x30  u32 stock_rows
     0x34  u32 reserved
-    0x38  song[song_count]: u32 handle, u32 duration_ms, u32 name_off, u32 name_len
-    ...   names blob, rows (10 bytes each), data blob
+    0x38  song[song_count]: 40 bytes each
+            0x00 u32 handle
+            0x04 u32 duration_ms
+            0x08 u32 name_off,  u32 name_len
+            0x10 u32 title_off, u32 title_len
+            0x18 u32 artist_off, u32 artist_len
+            0x20 u32 bpm_milli (bpm * 1000, 0 when unknown)
+            0x24 u32 reserved
+    ...   names blob (name/title/artist strings), rows (10 bytes each), data blob
 
-`name_off` is relative to `names_off`.
+All string offsets are relative to `names_off`. Version 2 adds the display
+identity so the DLL can log what each custom track claims to be, which is the
+same bank-name/artist-tag pair the scheduler and UI read.
 """
 from __future__ import annotations
 
@@ -58,7 +73,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from family86_clone import Resource  # noqa: E402
 
 MAGIC = b"ERLX"
-VERSION = 1
+VERSION = 2
 HANDLE_PREFIX = 0x0020_0000
 DEFAULT_PROVIDER = 0xA9EF8616  # cooties, the family-166 layout donor
 
@@ -88,6 +103,7 @@ def build(custom: bytes, stock: bytes, manifest: dict, template_key: int) -> tup
     rows = bytearray()
     table = bytearray()
     names = bytearray()
+    all_tag_keys: set[int] = set()
 
     for song in songs:
         info = song["family86"]
@@ -97,23 +113,32 @@ def build(custom: bytes, stock: bytes, manifest: dict, template_key: int) -> tup
         bank_off = int(info["bank_offset"])
         slot_off = int(info["slot_offset"])
         group_row = int(info["group_row"])
+        kind7_rows = [int(row) for row in info["kind7_rows"]]
+        kind7_offsets = [int(off) for off in info["kind7_offsets"]]
+        kind7_links = [int(link) for link in info["kind7_links"]]
 
         bank_row = wrapper_row + 1
         slot_row = wrapper_row + 2
         provider_row = wrapper_row + 3
 
-        # The offline builder lays rows out wrapper, bank, slot, provider.
-        got = resource.rows[wrapper_row : wrapper_row + 4]
-        want_flags = [4, 4, 4, 2]
+        # The offline builder lays rows out wrapper, bank, slot, provider, then
+        # one kind-7 identity record per donor tag.
+        got = resource.rows[wrapper_row : wrapper_row + 4 + len(kind7_rows)]
+        want_flags = [4, 4, 4, 2] + [4] * len(kind7_rows)
         if [flags for _key, flags in got] != want_flags:
             raise ValueError(f"{name}: unexpected custom row flags {got!r}")
+        if kind7_rows != [wrapper_row + 4 + i for i in range(len(kind7_rows))]:
+            raise ValueError(f"{name}: unexpected kind-7 row layout {kind7_rows!r}")
 
         wrapper_rel = wrapper_off - stock_size
         slot_rel = slot_off - stock_size
-        if not 0 <= wrapper_rel or not 0 <= slot_rel:
+        bank_rel = bank_off - stock_size
+        if min(wrapper_rel, slot_rel, bank_rel) < 0:
             raise ValueError(f"{name}: custom record is not in the appended tail")
         if wrapper_rel + 80 > len(appended) or slot_rel + 20 > len(appended):
             raise ValueError(f"{name}: custom record exceeds the appended tail")
+        if bank_rel + 0x68 + 8 * len(kind7_rows) > len(appended):
+            raise ValueError(f"{name}: bank identity table exceeds the appended tail")
 
         # The loader rewrites listed reference words in place from row ordinals
         # to full handles. Do it here because the DLL copies this blob raw.
@@ -121,6 +146,19 @@ def build(custom: bytes, stock: bytes, manifest: dict, template_key: int) -> tup
         struct.pack_into("<I", appended, wrapper_rel + 76, pack_handle(slot_row))
         struct.pack_into("<I", appended, slot_rel + 12, pack_handle(provider_row))
         struct.pack_into("<I", appended, slot_rel + 16, pack_handle(bank_row))
+        # Each song owns its kind-7 tags. Sharing the donor's tags makes the
+        # scheduler's anti-repeat history treat all custom songs as one
+        # identity and reject them after the first custom play.
+        struct.pack_into("<I", appended, bank_rel + 0x60, len(kind7_rows))
+        for i, (tag_row, tag_off, tag_link) in enumerate(
+            zip(kind7_rows, kind7_offsets, kind7_links)
+        ):
+            tag_rel = tag_off - stock_size
+            if tag_rel < 0 or tag_rel + 0x4C > len(appended):
+                raise ValueError(f"{name}: kind-7 record exceeds the appended tail")
+            struct.pack_into("<I", appended, bank_rel + 0x64 + i * 8, pack_handle(tag_row))
+            struct.pack_into("<I", appended, bank_rel + 0x68 + i * 8, 0)
+            struct.pack_into("<I", appended, tag_rel + 0x48, pack_handle(tag_link))
 
         for row, offset in (
             (wrapper_row, wrapper_off),
@@ -132,11 +170,51 @@ def build(custom: bytes, stock: bytes, manifest: dict, template_key: int) -> tup
         key = resource.rows[provider_row][0]
         # b/c are filled from the live stock provider row by the DLL.
         rows += struct.pack("<IIH", key, 0, 1)
+        for tag_row, tag_off in zip(kind7_rows, kind7_offsets):
+            key = resource.rows[tag_row][0]
+            if key in all_tag_keys:
+                raise ValueError(f"{name}: duplicate kind-7 identity key 0x{key:08x}")
+            all_tag_keys.add(key)
+            rows += struct.pack("<IIH", key, tag_off, 2)
+
+        name_text = name.encode("ascii", "replace")
+        # Prefer the manifest's display fields, then recover the identity that
+        # was actually written into the kind-12 bank and kind-7 tag records.
+        bank_label = custom[8 + bank_off + 12 : 8 + bank_off + 76].split(b"\0")[0]
+        tag_labels = []
+        for tag_off in kind7_offsets:
+            label = custom[8 + tag_off + 5 : 8 + tag_off + 0x48].split(b"\0")[0]
+            if label:
+                tag_labels.append(label.decode("ascii", "replace"))
+        title_text = str(
+            song.get("title")
+            or bank_label.decode("ascii", "replace")
+            or name.upper()
+        ).encode("ascii", "replace")
+        artist_text = str(
+            song.get("artist") or ", ".join(tag_labels)
+        ).encode("ascii", "replace")
+        bpm = song.get("bpm")
+        bpm_milli = int(round(float(bpm) * 1000)) if bpm else 0
 
         name_at = len(names)
-        names += name.encode("ascii") + b"\0"
+        names += name_text + b"\0"
+        title_at = len(names)
+        names += title_text + b"\0"
+        artist_at = len(names)
+        names += artist_text + b"\0"
         table += struct.pack(
-            "<IIII", pack_handle(wrapper_row), int(song["duration_ms"]), name_at, len(name)
+            "<IIIIIIIIII",
+            pack_handle(wrapper_row),
+            int(song["duration_ms"]),
+            name_at,
+            len(name_text),
+            title_at,
+            len(title_text),
+            artist_at,
+            len(artist_text),
+            bpm_milli,
+            0,
         )
 
     header_len = 0x38

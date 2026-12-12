@@ -22,6 +22,12 @@ program record, and it never adds a new variant to a kind-1C group. That is wher
 entries are lost. `InitStations` timing and registry rebuilds do not matter; the selector
 reads the config graph, not the metadata entry array.
 
+There is a second, independent gate at draw time: `0x1140970` rejects a candidate whose
+bank's **kind-7 identity tags** occur in the recent-program history (`0x1140BB0` /
+`0x1140C40`). Those tags are per artist/version, not per song, so every bank cloned from
+one donor shares the donor's tags and the whole clone pool is skipped after the first play.
+Give each custom song its own kind-7 clones even when it reuses group 0xB2. See §5.6.
+
 ---
 
 ## 1. Where a new program object comes from
@@ -604,6 +610,72 @@ Suggested log line:
 [sched] donor wrapper=0x100b2c idx=1 group=0x000000B2 slots=1 slot0=0x0020243f vector=37
 ```
 
+### 5.6 The real per-track gate: kind-7 identity vs the recent-history list
+
+`0x1140970` is not a plain weighted draw. After it picks a candidate index it
+calls two history checks and drops the candidate on a match:
+
+```
+0x1140970(station, out, candidates):
+  for each draw:
+    slot = candidates[i].slot
+    if slot == current_program->+0x2F8: drop, redraw       ; 0x1140A37
+    if 0x1140BB0(history, slot): drop, redraw              ; slot pointer already played
+    if meta->+0x38 != 0:
+        bank = lookup(slot+0x10, kind 0x0C)                ; 0x1140A68
+        if bank && 0x1140C40(history, bank, meta->+0x38):
+            drop, redraw                                    ; 0x1140A99
+    use slot
+```
+
+`0x1140C40(history, bank, n)` walks the bank's identity list:
+
+```
+bank+0x60 : u32 tag_count
+bank+0x64 : tag_count * 8-byte {u32 kind-7 handle, u32 pad}
+
+for each tag handle:
+    tag = resolve(handle, kind 0x07)
+    if 0x1140CB0(history, tag, n): return true
+```
+
+`0x1140CB0` walks the last `n` history entries (a ring plus an overflow array)
+and `0x1140D60(entry_record, target_tag)` returns true when the history entry's
+own `+0x60/+0x64` kind-7 list contains the same kind-7 record pointer. The
+history is therefore keyed by **kind-7 identity records**, which are the
+per-artist/per-version tags attached to a bank (for example `cooties` →
+`REALDIMEZ` + `SPECIAL`, `lemon` → `U2`, `shaysana` → `DJLAG`/`ROBOTBOII`/
+`KAMOMPHELA`). The selector's anti-repeat rule is "do not schedule a track whose
+bank identity was played in the last N programs", not "do not schedule the same
+song".
+
+This is why a custom pool cloned from one donor collapses in normal rotation.
+`build_custom_resource` copied the donor bank (`cooties`) and left its tag list
+alone, so **all 100 custom banks pointed at the same two kind-7 records**
+(`0xDFA5A9BB` REALDIMEZ and `0x8BCEA109` SPECIAL). As soon as any custom track
+was in the recent history, `0x1140C40` matched every other custom bank and the
+draw skipped the entire custom pool; the next program was native. The initial
+track can still be custom because it is chosen before the history is populated,
+which matches the observed "custom at save load, native rotation afterwards".
+
+The fix is per-song identity, not more pool entries: clone the donor's kind-7
+records once per song with a new key/name, point that song's bank at its own
+rows, and register the new rows. `tools/build_custom_resource.py` now emits
+`kind7_rows`/`kind7_offsets`/`kind7_links` in the manifest and
+`tools/build_runtime_library.py` rewrites `bank+0x60/+0x64` plus each
+`tag+0x48` link to runtime handles. The 100-song 169 s library grows from 400 to
+600 rows (200 unique kind-7 rows), still far below the 19-bit handle limit.
+
+Note that this gate is independent of group reachability. A custom wrapper in a
+reachable group (0xB2) is still skipped if its bank identity matches history;
+conversely, unique identities are necessary even before adding new groups.
+
+The probe's `trace_sched=on` installs read-only hooks at `0x245F090` (node
+expansion), `0x1140970` (candidate vector), and the two calls to `0x1140BB0` /
+`0x1140C40`. It logs `cand/custom/stock` counts and each custom candidate's
+history-check result, which distinguishes "the slot never became a candidate"
+from "the draw filtered it".
+
 ---
 
 ## 6. Minimal corrective approaches
@@ -615,13 +687,16 @@ This is the only design that is both native and unambiguous:
 1. Clone the identity chain: wrapper (kind 0x11) → slot (kind 0x15) → bank (kind 0x12),
    with new keys and a new bank/AWC name. `tools/family86_clone.py` already does the
    wrapper/slot/bank half.
-2. Create a new kind-0x1C group record with a unique key and `+0x18 = 1` (one variant).
+2. Clone the bank's kind-7 identity records per song (`bank+0x60/+0x64`). Shared
+   donor tags make the anti-repeat history reject the whole custom pool after one
+   custom play; see §5.6.
+3. Create a new kind-0x1C group record with a unique key and `+0x18 = 1` (one variant).
    The wrapper's `+8` points at this group, and `+1` is 0.
-3. Clone the kind-0x1E music map and append `{new_group, new_program}`. Point the station
+4. Clone the kind-0x1E music map and append `{new_group, new_program}`. Point the station
    metadata `+0x18` at the cloned map (the metadata is already relocated by the mod).
-4. Create/clone a kind-0x1F program record containing the new group as a segment, or append
+5. Create/clone a kind-0x1F program record containing the new group as a segment, or append
    the new group to an existing reachable program's segment list.
-5. Append the metadata entry (`+0x40`) pointing at the new wrapper for UI/validation.
+6. Append the metadata entry (`+0x40`) pointing at the new wrapper for UI/validation.
 
 Caveats: the 0x1E/0x1F records live in the family-86 config resource, not in the station
 metadata. If the resource is mapped read-only, clone the records into DLL-owned memory and

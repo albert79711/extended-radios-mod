@@ -115,6 +115,19 @@ pub const RVA_DEVICE_OPEN: usize = 0x02A8_9670;
 /// This runs before the stream/channel table is walked, so it is the last point
 /// where the id inside the file can be changed. Radio bank loader: `0x10FF10`.
 pub const RVA_ADAT_PARSE: usize = 0x0011_07C0;
+/// Scheduler: expand the chosen kind-1C group's wrapper vector into 24-byte
+/// slot candidates.
+pub const RVA_SCHED_EXPAND: usize = 0x0245_F090;
+/// Scheduler: weighted draw over the slot candidates. `r9` is the candidate
+/// vector `{cap, count, data}`.
+pub const RVA_SCHED_DRAW: usize = 0x0114_0970;
+/// Draw-time "slot already played" check; returns bool.
+pub const RVA_SCHED_SLOT_HISTORY: usize = 0x0114_0BB0;
+/// Draw-time "bank identity recently played" check; returns bool.
+pub const RVA_SCHED_BANK_HISTORY: usize = 0x0114_0C40;
+/// The two calls inside `0x1140970`.
+pub const RVA_SCHED_SLOT_HISTORY_CALL: usize = 0x0114_0A4E;
+pub const RVA_SCHED_BANK_HISTORY_CALL: usize = 0x0114_0AA9;
 
 type GetPlayerStationFn = unsafe extern "C" fn(usize) -> usize;
 type GetTimeFn = unsafe extern "C" fn(u32) -> f32;
@@ -140,6 +153,8 @@ const ENTRY_SET_OUTPUT_VOLUMES: &[u8] = &[
     0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38,
 ];
 const ENTRY_LOOKUP_RECORD: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20];
+const ENTRY_SCHED_EXPAND: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x53];
+const ENTRY_SCHED_DRAW: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56];
 const ENTRY_LOOKUP_HASH: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x30];
 const ENTRY_NAME_BY_ID: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x20];
 const ENTRY_STREAM_SOUND: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x50, 0x01, 0x00, 0x00];
@@ -1487,6 +1502,11 @@ unsafe extern "C" fn before_build_awc_name(regs: *mut Regs) {
         if donor { "yes" } else { "no" },
         if own { "yes" } else { "no" }
     ));
+    if own {
+        if let Some(meta) = crate::library::describe(&leaf) {
+            log(&format!("[meta] playing {leaf}: {meta}"));
+        }
+    }
 }
 
 /// The device resolver receives the finished virtual path. Off by default: it
@@ -1658,6 +1678,134 @@ fn patch_awc_ids(buffer: usize, limit: usize, id: u32) -> Option<Vec<String>> {
         }
     }
     Some(changes)
+}
+
+/// Finds the `0xbd` marker chunk `(offset, size)` in a parsed ADAT header.
+fn awc_marker_extent(header: &[u8]) -> Option<(usize, usize)> {
+    if header.len() < 16 || &header[..4] != b"ADAT" {
+        return None;
+    }
+    let flags = u32::from_le_bytes(header[4..8].try_into().ok()?);
+    let streams = u32::from_le_bytes(header[8..12].try_into().ok()?) as usize;
+    if streams == 0 || streams > 8 {
+        return None;
+    }
+    let mut position = 16usize;
+    if flags & 0x0040_0000 != 0 {
+        position += 4;
+    }
+    if flags & 0x0001_0000 != 0 {
+        position += streams * 2;
+    }
+    if flags & 0x0020_0000 != 0 {
+        position += (streams + 1) * 4;
+    }
+    let info_at = position;
+    position += streams * 4;
+    let mut tag_count = 0usize;
+    for index in 0..streams {
+        let at = info_at + index * 4;
+        let word = u32::from_le_bytes(header.get(at..at + 4)?.try_into().ok()?);
+        tag_count += (word >> 29) as usize;
+    }
+    if tag_count == 0 || tag_count > 4096 {
+        return None;
+    }
+    let mut markers = None;
+    for index in 0..tag_count {
+        let at = position + index * 8;
+        let word = u64::from_le_bytes(header.get(at..at + 8)?.try_into().ok()?);
+        if (word >> 56) as u32 == 0xbd {
+            markers = Some((
+                (word & 0x0fff_ffff) as usize,
+                ((word >> 28) & 0x0fff_ffff) as usize,
+            ));
+        }
+    }
+    let (rel, size) = markers?;
+    if size < 16 {
+        return None;
+    }
+    Some((rel, size))
+}
+
+fn awc_marker_summary_bytes(markers: &[u8]) -> String {
+    let mut track_id = 0u32;
+    let (mut intro, mut outro, mut dj) = (0usize, 0usize, 0usize);
+    let (mut beat, mut low, mut medium, mut high) = (0usize, 0usize, 0usize, 0usize);
+    let events = markers.len() / 16;
+    for chunk in markers.chunks_exact(16) {
+        let tag = u32::from_le_bytes(chunk[0..4].try_into().unwrap());
+        let value = u32::from_le_bytes(chunk[4..8].try_into().unwrap());
+        match tag {
+            0xa6d9_3246 => track_id = value,
+            0xda8f_5f53 => intro += 1,
+            0x5d40_b28d => outro += 1,
+            0x08db_a0f8 => dj += 1,
+            0xe89a_e78c => beat += 1,
+            0x0c80_1d6c => low += 1,
+            0x74e0_6fac => medium += 1,
+            0x3a42_3fe8 => high += 1,
+            _ => {}
+        }
+    }
+    format!(
+        "events={events} trackid=0x{track_id:08x} beats={beat} \
+         energy(low={low},medium={medium},high={high}) \
+         intro={intro} outro={outro} dj={dj}"
+    )
+}
+
+/// Describes the `0xbd` marker stream of an in-memory AWC.
+fn awc_marker_summary(buffer: usize, limit: usize) -> Option<String> {
+    let mut head = [0u8; 16];
+    if !mem::bytes(buffer, &mut head) || &head[..4] != b"ADAT" {
+        return None;
+    }
+    let header_size = u32::from_le_bytes(head[12..16].try_into().ok()?) as usize;
+    if !(20..=0x4000).contains(&header_size) {
+        return None;
+    }
+    let mut header = vec![0u8; header_size];
+    if !mem::bytes(buffer, &mut header) {
+        return None;
+    }
+    let (rel, size) = awc_marker_extent(&header)?;
+    if limit > 0 && rel.checked_add(size)? > limit {
+        return None;
+    }
+    let mut markers = vec![0u8; size];
+    if !mem::bytes(buffer + rel, &mut markers) {
+        return None;
+    }
+    Some(awc_marker_summary_bytes(&markers))
+}
+
+/// Same as `awc_marker_summary`, but reads only the header and marker chunk
+/// from a loose file on disk. Used by the playlist serve hook.
+fn awc_marker_summary_file(path: &str, file_size: u64) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut head = [0u8; 16];
+    file.read_exact(&mut head).ok()?;
+    if &head[..4] != b"ADAT" {
+        return None;
+    }
+    let header_size = u32::from_le_bytes(head[12..16].try_into().ok()?) as usize;
+    if !(20..=0x4000).contains(&header_size) {
+        return None;
+    }
+    let mut header = vec![0u8; header_size];
+    file.seek(SeekFrom::Start(0)).ok()?;
+    file.read_exact(&mut header).ok()?;
+    let (rel, size) = awc_marker_extent(&header)?;
+    if rel as u64 + size as u64 > file_size {
+        return None;
+    }
+    file.seek(SeekFrom::Start(rel as u64)).ok()?;
+    let mut markers = vec![0u8; size];
+    file.read_exact(&mut markers).ok()?;
+    Some(awc_marker_summary_bytes(&markers))
 }
 
 /// `0x142A89670` takes a 5th, stack-passed argument. The bank reader passes 0
@@ -2012,6 +2160,12 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
                         "[playlist] source=\"{source}\" donor={} station=0x{station:08x} \"{key}\" -> \"{file}\" ret=0x{ret:x} status=0x{status:08x} size=0x{size:x}",
                         if donor { "yes" } else { "no" }
                     ));
+                    if let Some(meta) = crate::library::describe(&leaf) {
+                        log(&format!("[meta] served {leaf}: {meta}"));
+                        if let Some(summary) = awc_marker_summary_file(&file, size) {
+                            log(&format!("[meta] markers {leaf}: {summary}"));
+                        }
+                    }
                 }
                 let ok = status != u32::MAX && size != 0;
                 r.rax = if ok { 1 } else { 0 };
@@ -2182,6 +2336,12 @@ unsafe extern "C" fn after_awc_loaded(regs: *mut Regs) {
     };
     if !name.to_ascii_lowercase().contains("radiostation") {
         return;
+    }
+    let leaf = leaf_name(&name);
+    if first && crate::library::describe(&leaf).is_some() {
+        if let Some(summary) = awc_marker_summary(data, if size > 0x1000 { size } else { 0 }) {
+            log(&format!("[meta] markers {leaf}: {summary}"));
+        }
     }
     let id = song_id(&name);
     let limit = if size > 0x1000 { size } else { 0 };
@@ -2438,6 +2598,194 @@ static NAME_SERVED: AtomicUsize = AtomicUsize::new(0);
 
 type NameByIdFn = unsafe extern "C" fn(u32) -> usize;
 
+static SCHED_LOGS: AtomicUsize = AtomicUsize::new(0);
+static SLOT_HISTORY_ORIG: AtomicUsize = AtomicUsize::new(0);
+static BANK_HISTORY_ORIG: AtomicUsize = AtomicUsize::new(0);
+
+fn sched_log(text: &str) {
+    let n = SCHED_LOGS.fetch_add(1, Ordering::Relaxed);
+    if n < 1200 {
+        log(text);
+    } else if n == 1200 {
+        log("[sched] trace limit reached; further scheduler lines suppressed");
+    }
+}
+
+fn is_flash_station(station: usize) -> bool {
+    let meta = u64_at(station + STATION_META).unwrap_or(0) as usize;
+    meta > 0x10000 && u32_at(meta + META_HASH) == Some(0x8929_0E4E)
+}
+
+fn bank_text(bank: usize) -> String {
+    let mut bytes = [0u8; 64];
+    if !mem::bytes(bank + 12, &mut bytes) {
+        return "?".into();
+    }
+    let len = bytes.iter().position(|b| *b == 0).unwrap_or(64);
+    bytes[..len]
+        .iter()
+        .map(|b| if b.is_ascii_graphic() || *b == b' ' { *b as char } else { '.' })
+        .collect()
+}
+
+fn slot_row(handle: u32) -> usize {
+    (handle & 0x1f_ffff) as usize
+}
+
+/// Entry of `0x1140970`: `r9` is the slot-candidate vector `{cap,count,data}`.
+/// Count custom (library-owned) vs stock slots before the draw filters them.
+unsafe extern "C" fn before_sched_draw(regs: *mut Regs) {
+    if !CONFIG.get().is_some_and(|c| c.trace_sched) {
+        return;
+    }
+    let r = unsafe { &*regs };
+    let station = r.rcx as usize;
+    if !is_flash_station(station) {
+        return;
+    }
+    let vector = r.r9 as usize;
+    let count = u32_at(vector + 4).unwrap_or(0) as usize;
+    if count == 0 || count > 4096 {
+        return;
+    }
+    let data = u64_at(vector + 8).unwrap_or(0) as usize;
+    if data < 0x10000 {
+        return;
+    }
+    let mut custom = 0usize;
+    let mut stock = 0usize;
+    let mut examples = String::new();
+    for i in 0..count {
+        let slot = u64_at(data + i * 24).unwrap_or(0) as usize;
+        let key = u32_at(slot + 8).unwrap_or(0);
+        if crate::library::is_custom_data(slot) {
+            custom += 1;
+            if custom <= 4 {
+                examples.push_str(&format!(" c{i}=0x{key:08x}"));
+            }
+        } else {
+            stock += 1;
+            if stock <= 4 {
+                examples.push_str(&format!(" s{i}=0x{key:08x}"));
+            }
+        }
+    }
+    sched_log(&format!(
+        "[sched] draw station=0x{station:x} cand={count} custom={custom} stock={stock}{examples}"
+    ));
+}
+
+/// Entry of `0x245F090`: walks the chosen group node's 16-byte wrapper entries
+/// and appends slot candidates. Log the node count and how many wrappers point
+/// at library slots.
+unsafe extern "C" fn before_sched_expand(regs: *mut Regs) {
+    if !CONFIG.get().is_some_and(|c| c.trace_sched) {
+        return;
+    }
+    let r = unsafe { &*regs };
+    let node = r.rcx as usize;
+    let count = u32_at(node + 4).unwrap_or(0) as usize;
+    if count == 0 || count > 4096 {
+        return;
+    }
+    let enabled = u8_at(node + 0x20).unwrap_or(0);
+    let data = u64_at(node + 8).unwrap_or(0) as usize;
+    if data < 0x10000 {
+        return;
+    }
+    let base = crate::library::custom_row_base();
+    let have_base = base != 0;
+    let mut custom = 0usize;
+    let mut stock = 0usize;
+    let mut skipped = 0usize;
+    let mut examples = String::new();
+    for i in 0..count {
+        let wrapper = u64_at(data + i * 16).unwrap_or(0) as usize;
+        if wrapper < 0x10000 {
+            continue;
+        }
+        let wtype = u8_at(wrapper + 1).unwrap_or(0);
+        let bitset = enabled == 1 && (wtype & 3) == 1;
+        if bitset {
+            skipped += 1;
+        }
+        let slots = u16_at(wrapper + 0x48).unwrap_or(0) as usize;
+        let first = if slots > 0 {
+            u32_at(wrapper + 0x4c).unwrap_or(0)
+        } else {
+            0
+        };
+        let custom_slot = have_base && slots > 0 && slot_row(first) >= base;
+        if custom_slot {
+            custom += 1;
+            if custom <= 6 {
+                examples.push_str(&format!(
+                    " c{i}=0x{wrapper:x}/t{wtype:02x}/g0x{:08x}/s0x{first:08x}",
+                    u32_at(wrapper + 8).unwrap_or(0)
+                ));
+            }
+        } else {
+            stock += 1;
+            if stock <= 3 {
+                examples.push_str(&format!(" s{i}=0x{wrapper:x}/t{wtype:02x}"));
+            }
+        }
+    }
+    sched_log(&format!(
+        "[sched] expand node=0x{node:x} count={count} enabled={enabled} \
+         custom={custom} stock={stock} bitset_skip={skipped}{examples}"
+    ));
+}
+
+type SlotHistoryFn = unsafe extern "C" fn(usize, usize, u32) -> bool;
+
+unsafe extern "C" fn log_slot_history(history: usize, slot: usize, index: u32) -> bool {
+    let orig = SLOT_HISTORY_ORIG.load(Ordering::Relaxed);
+    if orig == 0 {
+        return false;
+    }
+    let f: SlotHistoryFn = unsafe { std::mem::transmute(orig) };
+    let ret = unsafe { f(history, slot, index) };
+    if CONFIG.get().is_some_and(|c| c.trace_sched) && crate::library::is_custom_data(slot) {
+        sched_log(&format!(
+            "[sched] slot-history idx={index} slot=0x{slot:x} key=0x{:08x} ret={ret}",
+            u32_at(slot + 8).unwrap_or(0)
+        ));
+    }
+    ret
+}
+
+type BankHistoryFn = unsafe extern "C" fn(usize, usize, u32) -> bool;
+
+unsafe extern "C" fn log_bank_history(history: usize, bank: usize, depth: u32) -> bool {
+    let orig = BANK_HISTORY_ORIG.load(Ordering::Relaxed);
+    if orig == 0 {
+        return false;
+    }
+    let f: BankHistoryFn = unsafe { std::mem::transmute(orig) };
+    let ret = unsafe { f(history, bank, depth) };
+    if CONFIG.get().is_some_and(|c| c.trace_sched) && crate::library::is_custom_data(bank) {
+        let tags = u32_at(bank + 0x60).unwrap_or(0);
+        let base = crate::library::custom_row_base();
+        let mut list = String::new();
+        for i in 0..tags.min(4) {
+            let h = u32_at(bank + 0x64 + i as usize * 8).unwrap_or(0);
+            list.push_str(&format!(
+                " tag{i}=0x{h:08x}(row=0x{:x}{})",
+                slot_row(h),
+                if base != 0 && slot_row(h) >= base { ",custom" } else { "" }
+            ));
+        }
+        sched_log(&format!(
+            "[sched] bank-history name=\"{}\" key=0x{:08x} tags={tags} ret={ret}{list}",
+            bank_text(bank),
+            u32_at(bank + 8).unwrap_or(0)
+        ));
+    }
+    ret
+}
+
+
 /// Entry detour for `0x48A40`. Custom ids are served from the library's path
 /// map; every stock id goes to the real `0x48D80`.
 unsafe extern "C" fn name_by_id_detour(id: u32) -> usize {
@@ -2661,6 +3009,49 @@ pub fn install(base: usize) -> Result<String, String> {
             }
         } else {
             notes.push("stream name lookup entry is not a jmp".into());
+        }
+    }
+
+    if CONFIG.get().is_some_and(|c| c.trace_sched) {
+        match hook_entry(
+            base + RVA_SCHED_EXPAND,
+            ENTRY_SCHED_EXPAND,
+            before_sched_expand,
+            "scheduler group expansion",
+        ) {
+            Ok(p) => patches.push(p),
+            Err(e) => notes.push(e),
+        }
+        match hook_entry(
+            base + RVA_SCHED_DRAW,
+            ENTRY_SCHED_DRAW,
+            before_sched_draw,
+            "scheduler candidate draw",
+        ) {
+            Ok(p) => patches.push(p),
+            Err(e) => notes.push(e),
+        }
+        match tail_call_chain(
+            base + RVA_SCHED_SLOT_HISTORY_CALL,
+            log_slot_history as *const () as usize,
+            "scheduler slot history",
+        ) {
+            Ok((p, orig)) => {
+                SLOT_HISTORY_ORIG.store(orig, Ordering::Relaxed);
+                patches.push(p);
+            }
+            Err(e) => notes.push(e),
+        }
+        match tail_call_chain(
+            base + RVA_SCHED_BANK_HISTORY_CALL,
+            log_bank_history as *const () as usize,
+            "scheduler bank history",
+        ) {
+            Ok((p, orig)) => {
+                BANK_HISTORY_ORIG.store(orig, Ordering::Relaxed);
+                patches.push(p);
+            }
+            Err(e) => notes.push(e),
         }
     }
 

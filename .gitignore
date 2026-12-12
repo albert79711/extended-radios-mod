@@ -35,3 +35,4 @@ __pycache__/
 
 # real-song control bundle (generated, not tracked)
 probe/dist-real*/
+probe/dist-stockfile/

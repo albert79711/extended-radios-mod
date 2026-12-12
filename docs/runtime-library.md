@@ -328,9 +328,66 @@ python3 tools/build_runtime_library.py \
     --out /tmp/library/library.bin
 ```
 
-The 100-song file is **127,748 bytes** (data 121,400; 400 rows); the last
-wrapper row is `0x18130`, well below the 19-bit handle limit. `library.bin` is
-generated locally and is not tracked: it contains cloned config records.
+The 100-song library now appends **600 rows**, not 400: four rows per song
+(wrapper, bank, slot, provider) plus two cloned kind-7 identity rows. The bank's
+`+0x60/+0x64` tag list must point at those per-song rows, otherwise
+`0x1140C40` treats every donor-cloned song as the same artist and the selector
+skips the custom pool after the first custom play (see
+`docs/disasm-scheduler.md` §5.6). `library.bin` is generated locally and is not
+tracked: it contains cloned config records.
+
+### Per-song identity sidecar
+
+Pass `--meta` to both builders so every custom song carries its own display
+identity instead of a generated `SONG1` leaf:
+
+```sh
+python3 tools/build_custom_library.py ... --meta catalog/meta.json
+python3 tools/make_awc_from_audio.py --in track1.mp3 --out songs/song1.awc \
+    --name song1 --meta catalog/meta.json
+```
+
+`catalog/meta.example.json` is the template; `tools/radio_meta.py
+--write-template FILE` regenerates it and `--check FILE` prints the normalized
+identity. The mapping is:
+
+| Sidecar field | Where it is written | Read by |
+|---|---|---|
+| `title` | kind-12 bank name (`bank+0x0C`) | scheduler/UI identity |
+| `artist` (one per comma) | one kind-7 tag record per artist | `0x1140C40` anti-repeat |
+| `bpm` / `beats` | AWC `0xBD` `BEAT` markers | beat/head-nod timeline |
+| `energy` | AWC `0xBD` `LOW`/`MEDIUM`/`HIGH` markers | mood timeline |
+| `intro` / `outro` | AWC `0xBD` `INTRO`/`OUTRO` markers | segment bounds |
+| `dj` | AWC `0xBD` `DJ` markers | station imaging (currently ignored) |
+| `duration_ms` | family-166 wave + family-86 wrapper duration | station timeline |
+
+The sidecar accepts both the flat builder shape (`bpm`, `beats`, `energy`) and
+the per-file shape (`markers: {bpm, beats, energy}`); `artist` may be a string,
+a comma/semicolon list, or an array. Nested display fields are normalized to
+uppercase ASCII labels and the bank name to `A-Z0-9 _-.` because the stock tables
+are ASCII.
+
+`library.bin` version 2 carries `name`, `title`, `artist` and `bpm_milli` per
+song. The DLL logs the loaded identity once:
+
+```
+[meta] song1 -> title="Cooties (Remix)" artists="REAL DIMEZ, SEXYY RED" bpm=120.000 dur=169.22s
+```
+
+and again whenever the player's own AWC request is built or the loose file is
+served:
+
+```
+[meta] playing song1: title="Cooties (Remix)" artists="REAL DIMEZ, SEXYY RED" bpm=120.000 dur=169.22s
+[meta] served song1: title="Cooties (Remix)" artists="REAL DIMEZ, SEXYY RED" bpm=120.000 dur=169.22s
+[meta] markers song1: events=216 trackid=0x... beats=210 energy(low=1,medium=1,high=1) intro=1 outro=1 dj=0
+```
+
+`[meta] markers` is parsed from the served AWC's `0xBD` chunk, so it shows the
+beat/energy/intro/outro/DJ counts the engine will consume rather than only the
+sidecar values. That proves what the game selected and what identity/markers the
+scheduler and audio engine see, without adding any runtime dependency on the
+JSON file.
 
 ## Run
 

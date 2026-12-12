@@ -34,6 +34,7 @@ from build_custom_resource import (  # noqa: E402
     build_family86,
 )
 from family86_clone import joaat  # noqa: E402
+import radio_meta  # noqa: E402
 
 
 def main() -> int:
@@ -46,6 +47,7 @@ def main() -> int:
     ap.add_argument("--count", type=int, default=100)
     ap.add_argument("--seconds", type=float, default=215.5)
     ap.add_argument("--start", type=int, default=1)
+    ap.add_argument("--meta", help="per-song metadata sidecar (see tools/radio_meta.py)")
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--gta6x", help="optional gta6x checkout for validation")
     args = ap.parse_args()
@@ -57,12 +59,22 @@ def main() -> int:
     donor_provider = int(args.provider, 0)
     duration_ms = int(round(args.seconds * 1000))
 
+    meta_songs = radio_meta.load(args.meta) if args.meta else {}
+    if meta_songs:
+        names = list(meta_songs)[: args.count]
+    else:
+        names = [f"song{index}".lower() for index in range(args.start, args.start + args.count)]
+
     f86 = Path(args.family86).read_bytes()
     f166 = Path(args.family166).read_bytes()
     songs: list[dict] = []
 
-    for index in range(args.start, args.start + args.count):
-        name = f"song{index}".lower()
+    for index, name in enumerate(names, start=1):
+        meta = meta_songs.get(name)
+        song_duration_ms = meta.duration_ms if meta and meta.duration_ms else duration_ms
+        display_title = meta.title if meta else name
+        display_artists = meta.artists if meta else [name.upper()]
+
         provider_key = joaat(name + "_PROVIDER")
         wave_key = joaat(name + "_WAVE")
         bank_key = joaat(name + "_BANK")
@@ -70,23 +82,39 @@ def main() -> int:
         wrapper_key = joaat(name + "_WRAPPER")
 
         f166, info166 = build_family166(
-            f166, name, duration_ms, donor_provider, provider_key, wave_key
+            f166, name, song_duration_ms, donor_provider, provider_key, wave_key
         )
         f86, info86 = build_family86(
-            f86, station, name, provider_key, group, bank_key, slot_key, wrapper_key
+            f86,
+            station,
+            name,
+            provider_key,
+            group,
+            bank_key,
+            slot_key,
+            wrapper_key,
+            bank_name=meta.bank_name if meta else name.upper(),
+            tag_names=meta.tag_names if meta else [name.upper()],
         )
-        songs.append(
-            {
-                "name": name,
-                "duration_ms": duration_ms,
-                "channel_id": f"0x{joaat(name) & 0x1FFFFFFF:08x}",
-                "awc": f"{name}.awc",
-                "family86": info86,
-                "family166": info166,
-            }
-        )
-        if index == args.start or index == args.start + args.count - 1 or index % 10 == 0:
-            print(f"[{len(songs)}/{args.count}] {name} handle={info86['handle']}")
+        entry = {
+            "name": name,
+            "title": display_title,
+            "artist": ", ".join(display_artists),
+            "artists": display_artists,
+            "album": meta.album if meta else "",
+            "bpm": meta.bpm if meta else None,
+            "beats_s": meta.beats_s if meta else [],
+            "energy": meta.energy if meta else [],
+            "source": meta.source if meta else "",
+            "duration_ms": song_duration_ms,
+            "channel_id": f"0x{joaat(name) & 0x1FFFFFFF:08x}",
+            "awc": f"{name}.awc",
+            "family86": info86,
+            "family166": info166,
+        }
+        songs.append(entry)
+        if index == 1 or index == len(names) or index % 10 == 0:
+            print(f"[{index}/{len(names)}] {name} title={display_title!r} handle={info86['handle']}")
 
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -96,7 +124,7 @@ def main() -> int:
         "station": f"0x{station:08x}",
         "group": f"0x{group:08x}",
         "count": len(songs),
-        "duration_ms": duration_ms,
+        "duration_ms": songs[0]["duration_ms"] if songs else duration_ms,
         "songs": songs,
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
@@ -118,14 +146,22 @@ def main() -> int:
             max_nodes=1_000_000,
             max_aux_entries=1_000_000,
         )
-        found = {
+        from collections import Counter
+
+        found = Counter(
             (path.get("stored_bank_name") or "").lower()
             for path in report.get("paths", [])
-        }
-        missing = [song["name"] for song in songs if song["name"] not in found]
+        )
+        missing = []
+        for song in songs:
+            label = (song["family86"].get("bank_name") or song["name"]).lower()
+            if found[label] > 0:
+                found[label] -= 1
+            else:
+                missing.append(song["name"])
         print(
             f"gta6x: records={len(report.get('records', []))} "
-            f"paths={len(report.get('paths', []))} custom={len(songs) - len(missing)} "
+            f"paths={len(report.get('paths', []))} verified={len(songs) - len(missing)} "
             f"missing={missing[:5]}"
         )
         if missing:

@@ -32,7 +32,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.15.0";
+const VERSION: &str = "0.15.1";
 
 /// Donor handles are loaded from `donors.txt` beside the test playlist.
 ///
@@ -142,6 +142,10 @@ pub struct Config {
     /// target station, then serve one loose AWC per donor playback from
     /// `serve_playlist_dir`, round-robin.
     pub serve_playlist: bool,
+    /// Experimental: pass `mods\...` relative paths to the device open instead
+    /// of absolute host paths. The title accepts both; relative paths use the
+    /// mods device bookkeeping and are being tested for stream teardown.
+    pub playlist_relative: bool,
     pub serve_playlist_dir: String,
     pub serve_playlist_leaf: String,
     /// Comma-separated path fragments; when non-empty at least one must match.
@@ -233,6 +237,7 @@ impl Default for Config {
             serve_awc: false,
             serve_awc_path: "mods\\extended-radios\\test.awc".into(),
             serve_playlist: false,
+            playlist_relative: false,
             serve_playlist_dir: String::new(),
             serve_playlist_leaf: "i_guess_thats_why_they_call_it_the_blues".into(),
             serve_playlist_match: String::new(),
@@ -623,6 +628,8 @@ fn load_config() -> Config {
             "serve_awc_path" => c.serve_awc_path = v.to_string(),
             "serve_playlist" if on => c.serve_playlist = true,
             "serve_playlist" if off => c.serve_playlist = false,
+            "playlist_relative" if on => c.playlist_relative = true,
+            "playlist_relative" if off => c.playlist_relative = false,
             "serve_playlist_dir" => c.serve_playlist_dir = v.to_string(),
             "serve_playlist_leaf" => c.serve_playlist_leaf = v.to_string(),
             "serve_playlist_match" => c.serve_playlist_match = v.to_string(),
@@ -833,7 +840,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     }
     if config.serve_playlist {
         log(&format!(
-            "playlist: dir=\"{}\" station=0x{:08x} leaf=\"{}\" match=\"{}\" exclude=\"{}\" files={} donors={} donors_file=\"{}\"",
+            "playlist: dir=\"{}\" station=0x{:08x} leaf=\"{}\" match=\"{}\" exclude=\"{}\" files={} donors={} donors_file=\"{}\" relative={}",
             config.serve_playlist_dir,
             config.serve_playlist_station,
             config.serve_playlist_leaf,
@@ -842,6 +849,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             radio::playlist_count(&config.serve_playlist_dir),
             config.experiment_entries.len(),
             config.experiment_entries_file,
+            config.playlist_relative,
         ));
         if config.preset == Preset::Custom && config.experiment_entries.is_empty() {
             log("playlist: no donor handles loaded (check donors.txt); metadata append is disabled");

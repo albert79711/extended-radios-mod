@@ -1,6 +1,6 @@
 # Exit-car radio investigation
 
-Status: **not reproduced on the latest run**; see the 2026-12-12 comparison below.
+Status: **reproduced intermittently**; see the 2026-12-13 failure below.
 
 Symptom observed earlier with the library bundle on four stations:
 
@@ -155,6 +155,45 @@ creation/teardown, or on `SetOutputVolumes` with a reverse map from submix id
 to station/entity. That will separate "music bus muted" from "music stream
 destroyed".
 
+## 2026-12-13 failure (reproduced)
+
+The failure returned while `jedi_mind_tricks_blood_in_blood_out` was playing
+(Flash FM, 246 s, 9 AWC blocks, 4.24 MB):
+
+- exit at song position ~92.6 s, four seconds after the 13:46:37 AWC open;
+- the station timeline **kept advancing** on foot (position reached ~142.8 s by
+  the time the player returned);
+- **no further `[playlist]`/AWC opens** happened after the exit;
+- `[off] audio_vec MATCH current` was **absent** at the failing exit, but was
+  present at the earlier working native exit;
+- returning to the car, switching to Emotion and back to Flash did not restore
+  music; vanilla stations were also silent afterward.
+
+This is not just a submix volume change: the audio-chain dump lost the current
+track. The motion is consistent with the vehicle/world stream teardown not
+producing a new playable chain for the custom AWC. The block cadence is notable:
+the 9-block, 246 s track opened once per ~30 s block; the exit landed just after
+a block open.
+
+### Follow-up probes added
+
+- `[submix] last id=... gain=...` now dumps the last gain for **every** submix
+  at radio off, including IDs that do not map to a named radio slot.
+- `playlist_relative=on` makes the serve hook pass `mods\...` relative paths
+  instead of absolute host paths, using the title's mod-device bookkeeping.
+  The debug INI enables it; set it off for an A/B.
+- Version bumped to `0.15.1`.
+
+Next tests:
+
+1. Same long custom track, exit at ~10 s, ~60 s, ~90 s, and ~200 s; note
+   whether failure correlates with a recent block open.
+2. A **short** custom track (<60 s, 2 blocks) on the same station; if that
+   survives, the block-streaming/teardown hypothesis is strong.
+3. Native-only station exit while no custom track is active.
+4. A/B `playlist_relative` on/off with the same long track.
+5. NPC car on a custom station versus a stock station.
+
 ## 2026-12-12 comparison
 
 The next run (`logs/extended-radios.new.log`) did **not** reproduce the stop:
@@ -180,13 +219,12 @@ or a one-off. Do not close it yet.
 
 A/B test: run the same save/station with the debug INI and then only change
 `trace_sched=on`; if the stop returns, the scheduler diagnostics are implicated.
-If it does not, restore the older DLL and compare its hash, because both logs
-reported the same `0.14.0` version. The DLL version is now bumped to `0.15.0`.
+The earlier logs both reported `0.14.0`; the current diagnostic build is
+`0.15.1`.
 
-The debug INI currently logs only submix IDs that map to a named radio slot.
-If the music bus is not in that table, its gain is invisible; a future
-`trace_submix_all` option would log every changed submix gain with an unknown
-slot label.
+Submix logging now includes every changed ID plus a `[submix] last` snapshot at
+radio off, so a music bus that never had a named `Radio_M` slot is no longer
+invisible.
 
 ## If it recurs
 

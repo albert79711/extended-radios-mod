@@ -1047,6 +1047,7 @@ pub fn poll_player(base: usize) -> bool {
                     dump_audio_chain("off", prev_station, prev_program);
                 }
             }
+            dump_submix_last();
             PLAYER_STATION.store(0, Ordering::Release);
             PLAYER_HASH.store(0, Ordering::Release);
             PLAYER_PROGRAM.store(0, Ordering::Release);
@@ -1448,9 +1449,7 @@ unsafe extern "C" fn before_submix(regs: *mut Regs) {
     if base == 0 {
         return;
     }
-    let Some(slot) = radio_slot(base, dst) else {
-        return;
-    };
+    let slot = radio_slot(base, dst).unwrap_or_else(|| "?".into());
     let vol = r.r9 as usize;
     let v0 = f32_at(vol).unwrap_or(f32::NAN);
     let v1 = f32_at(vol + 4).unwrap_or(f32::NAN);
@@ -1490,6 +1489,22 @@ unsafe extern "C" fn before_submix(regs: *mut Regs) {
         "[submix] id={dst} slot={slot} gain={gain:.4}{}",
         if gain < 0.05 { " muted" } else { "" }
     ));
+}
+
+fn dump_submix_last() {
+    if !CONFIG.get().is_some_and(|c| c.trace_submixes) {
+        return;
+    }
+    let last = SUBMIX_LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(map) = last.as_ref() else { return };
+    let mut entries: Vec<_> = map.iter().collect();
+    entries.sort_by_key(|(id, _)| **id);
+    for (id, (_, gain, _)) in entries {
+        log(&format!(
+            "[submix] last id={id} gain={gain:.4}{}",
+            if *gain < 0.05 { " muted" } else { "" }
+        ));
+    }
 }
 
 /// `r8` is the stored bank name; the helper builds `<dir><name>.awc`. This is
@@ -2833,6 +2848,33 @@ fn playlist_leaf_file(dir: &str, leaf: &str) -> Option<String> {
     None
 }
 
+/// Optionally turn an absolute file under the loader's `mods` folder into a
+/// `mods\...` relative device path. Both forms work, but the mods-relative form
+/// goes through the title's mod-device bookkeeping.
+fn serve_path(file: &str) -> String {
+    if !CONFIG.get().is_some_and(|c| c.playlist_relative) {
+        return file.to_string();
+    }
+    let Some(self_path) = crate::SELF_PATH.get() else {
+        return file.to_string();
+    };
+    let Some(mods) = self_path.parent() else {
+        return file.to_string();
+    };
+    if !mods
+        .file_name()
+        .map(|name| name.to_string_lossy().eq_ignore_ascii_case("mods"))
+        .unwrap_or(false)
+    {
+        return file.to_string();
+    }
+    let path = std::path::Path::new(file);
+    let Ok(relative) = path.strip_prefix(mods) else {
+        return file.to_string();
+    };
+    format!("mods\\{}", relative.to_string_lossy().replace('/', "\\"))
+}
+
 /// Wraps the streaming bank reader's device open (`call 0x142A89670`). The
 /// title's own bank reader reaches this call for every AWC it streams. We let
 /// the real open run, inspect the mapping it produced (out pointer in `r8`),
@@ -2904,6 +2946,7 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
             let log_source = source_allowed(config, &key);
             let donor = is_donor_leaf(config, leaf);
             if let Some(file) = playlist_leaf_file(&config.serve_playlist_dir, leaf) {
+                let file = serve_path(&file);
                 let Ok(serve) = CString::new(file.clone()) else {
                     r.rax = 0;
                     return;

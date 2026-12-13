@@ -201,7 +201,7 @@ a block open.
 - `playlist_relative=on` makes the serve hook pass `mods\...` relative paths
   instead of absolute host paths, using the title's mod-device bookkeeping.
   The debug INI enables it; set it off for an A/B.
-- Version bumped to `0.15.1`.
+- Version bumped to `0.15.3`.
 
 Next tests:
 
@@ -239,11 +239,12 @@ or a one-off. Do not close it yet.
 A/B test: run the same save/station with the debug INI and then only change
 `trace_sched=on`; if the stop returns, the scheduler diagnostics are implicated.
 The earlier logs both reported `0.14.0`; the current diagnostic build is
-`0.15.1`.
+`0.15.3`.
 
-Submix logging now includes every changed ID plus a `[submix] last` snapshot at
-radio off, so a music bus that never had a named `Radio_M` slot is no longer
-invisible.
+Continuous submix lines now cover only named radio slots; unknown mixer IDs
+keep their latest value for the `[submix] last` radio-off snapshot. Diagnostic
+hooks are installed only when their trace flag is on, so a production library
+run no longer carries the SetOutputVolumes/StationUpdate hooks at all.
 
 ## If it recurs
 

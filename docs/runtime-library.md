@@ -20,6 +20,24 @@ all files under `library/`, installs them in sorted path order, and registers
 each song against its file's station. The AWC is a loose file served by the
 existing device-open hook.
 
+## Hook surface
+
+The production library install is deliberately small:
+
+1. **AWC stream-open redirect** at `0xFC242` (`redirect_call` on the device
+   open): serves the loose `<station>/<leaf>.awc` or the original mounted file.
+2. **Stream-name lookup detour** at `0x48A40`: maps the synthetic family-166
+   name ids to custom paths without touching the stock name pool.
+3. **Marker parser detour**: writes the compiled `0xBD` bank child before the
+   stock parser runs, so mood/beat/energy are native.
+4. **UI text hooks** (`0x4C0BBD0`, `0x4C0BD00`, `0x4FFE10`): wheel title/artist.
+
+The family-86/166 records and category rows are installed as **data**, not by
+hooking a caller. Diagnostic hooks for InitStations, AddTrack, RegisterTrack,
+StationUpdate, SetOutputVolumes, LookupRecord, AWC filename, AWC load/ADAT,
+scheduler expansion/draw/history and config reads are now gated by their trace
+flags. They are not installed in the production INI.
+
 ## Why the runtime table
 
 The family-86 resource is loaded before the DLL, and the RPF read hook never

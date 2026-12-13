@@ -3697,48 +3697,67 @@ pub fn install(base: usize) -> Result<String, String> {
             Err(e) => notes.push(e),
         }
     };
-    place(
-        RVA_INIT_STATIONS,
-        ENTRY_INIT_STATIONS,
-        before_init_stations,
-        "InitStations",
-    );
-    place(
-        RVA_STATION_INIT,
-        ENTRY_STATION_INIT,
-        before_station_init,
-        "audRadioStation::Init",
-    );
-    place(
-        RVA_ADD_TRACK,
-        ENTRY_ADD_TRACK,
-        before_add_track,
-        "station track add",
-    );
-    place(
-        RVA_REGISTER_TRACK,
-        ENTRY_REGISTER_TRACK,
-        before_register_track,
-        "station track registry insert",
-    );
-    place(
-        RVA_STATION_UPDATE,
-        ENTRY_STATION_UPDATE,
-        before_station_update,
-        "audRadioStation::Update",
-    );
-    place(
-        RVA_SET_OUTPUT_VOLUMES,
-        ENTRY_SET_OUTPUT_VOLUMES,
-        before_submix,
-        "audMixerSubmix::SetOutputVolumes",
-    );
-    place(
-        RVA_LOOKUP_RECORD,
-        ENTRY_LOOKUP_RECORD,
-        before_lookup_record,
-        "LookupRecord(type 0x1c)",
-    );
+    // Diagnostic hooks are opt-in. Production only needs the functional AWC
+    // serve/name/marker hooks; installing the update/submix hooks unconditionally
+    // put extra work on hot threads even when tracing was off.
+    if CONFIG.get().is_some_and(|c| {
+        c.trace_update || c.experiment_meta != crate::MetaExperiment::Off
+    }) {
+        place(
+            RVA_INIT_STATIONS,
+            ENTRY_INIT_STATIONS,
+            before_init_stations,
+            "InitStations",
+        );
+        place(
+            RVA_STATION_INIT,
+            ENTRY_STATION_INIT,
+            before_station_init,
+            "audRadioStation::Init",
+        );
+    }
+    if CONFIG.get().is_some_and(|c| c.trace_add_track) {
+        place(
+            RVA_ADD_TRACK,
+            ENTRY_ADD_TRACK,
+            before_add_track,
+            "station track add",
+        );
+    }
+    if CONFIG.get().is_some_and(|c| c.trace_audio_chain) {
+        place(
+            RVA_REGISTER_TRACK,
+            ENTRY_REGISTER_TRACK,
+            before_register_track,
+            "station track registry insert",
+        );
+    }
+    if CONFIG.get().is_some_and(|c| c.trace_update) {
+        place(
+            RVA_STATION_UPDATE,
+            ENTRY_STATION_UPDATE,
+            before_station_update,
+            "audRadioStation::Update",
+        );
+    }
+    if CONFIG.get().is_some_and(|c| c.trace_submixes) {
+        place(
+            RVA_SET_OUTPUT_VOLUMES,
+            ENTRY_SET_OUTPUT_VOLUMES,
+            before_submix,
+            "audMixerSubmix::SetOutputVolumes",
+        );
+    }
+    if CONFIG.get().is_some_and(|c| {
+        c.trace_lookups || c.trace_track_lookup || !c.donor_slots.is_empty()
+    }) {
+        place(
+            RVA_LOOKUP_RECORD,
+            ENTRY_LOOKUP_RECORD,
+            before_lookup_record,
+            "LookupRecord(type 0x1c)",
+        );
+    }
     if CONFIG.get().is_some_and(|c| c.trace_lookups) {
         place(
             RVA_LOOKUP_HASH,
@@ -3798,7 +3817,8 @@ pub fn install(base: usize) -> Result<String, String> {
 
     // Serve synthetic stream names without touching the stock name pool.
     // 0x48A40 is a five-byte `jmp 0x48D80`; the implementation stays intact.
-    {
+    // Only the custom library creates synthetic provider/wave names.
+    if CONFIG.get().is_some_and(|c| c.library_enable) {
         let entry = base + RVA_NAME_BY_ID_PUBLIC;
         let mut code = [0u8; 5];
         if crate::mem::bytes(entry, &mut code) && code[0] == 0xE9 {

@@ -32,7 +32,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.15.2";
+const VERSION: &str = "0.15.3";
 
 /// Donor handles are loaded from `donors.txt` beside the test playlist.
 ///
@@ -454,9 +454,9 @@ fn apply_preset(c: &mut Config) {
             // Bank leaves are unique (`songN`); serve them from any request
             // path so preloading works before the player tunes in.
             c.serve_playlist_station = 0;
-            c.trace_awc = true;
-            c.trace_add_track = true;
-            c.trace_update = true;
+            c.trace_awc = false;
+            c.trace_add_track = false;
+            c.trace_update = false;
             c.dump_on_start = false;
         }
     }

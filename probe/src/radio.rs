@@ -12,7 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::hook::{
@@ -1475,14 +1475,22 @@ unsafe extern "C" fn before_submix(regs: *mut Regs) {
     if entry.0 == bits {
         return;
     }
+    let previous_gain = entry.1;
     entry.0 = bits;
-    let crossed_mute = (gain < 0.05) != (entry.1 < 0.05);
-    let moved = (gain - entry.1).abs() >= 0.10;
-    let due = now.saturating_duration_since(entry.2) >= Duration::from_millis(250);
-    if !crossed_mute && !(moved && due) {
+    entry.1 = gain;
+    // Only named radio slots get continuous lines. Unknown mixer IDs rotate
+    // several lanes every buffer; logging them from the audio thread flooded
+    // the log and starved playback. Their latest gain is still kept for the
+    // radio-off snapshot.
+    if slot == "?" {
         return;
     }
-    entry.1 = gain;
+    let crossed_mute = (gain < 0.05) != (previous_gain < 0.05);
+    let moved = (gain - previous_gain).abs() >= 0.10;
+    let due = now.saturating_duration_since(entry.2) >= Duration::from_millis(250);
+    if !(crossed_mute || moved) || !due {
+        return;
+    }
     entry.2 = now;
     drop(last);
     log(&format!(
@@ -2761,7 +2769,24 @@ fn playlist_scan(dir: &str) -> Vec<String> {
 
 /// Number of `.awc` files in the playlist folder.
 pub fn playlist_count(dir: &str) -> usize {
-    playlist_scan(dir).len()
+    playlist_files(dir).len()
+}
+
+/// Leaf -> loose AWC path. Scanned once at startup: the AWC stream-open hook
+/// runs on the audio thread, so it must never walk the filesystem per request.
+static PLAYLIST_FILES: OnceLock<HashMap<String, String>> = OnceLock::new();
+
+fn playlist_files(dir: &str) -> &'static HashMap<String, String> {
+    PLAYLIST_FILES.get_or_init(|| {
+        let mut map = HashMap::new();
+        for file in playlist_scan(dir) {
+            let path = std::path::Path::new(&file);
+            if let Some(stem) = path.file_stem() {
+                map.insert(stem.to_string_lossy().to_ascii_lowercase(), file);
+            }
+        }
+        map
+    })
 }
 
 /// Lower-case bank leaf (the last component of a bank key).
@@ -2828,24 +2853,9 @@ fn is_donor_leaf(config: &crate::Config, leaf: &str) -> bool {
 /// Prefer a file generated specifically for this donor leaf
 /// (`<playlist_dir>\<leaf>.awc`), so its AWC already declares the right id.
 fn playlist_leaf_file(dir: &str, leaf: &str) -> Option<String> {
-    let root = std::path::Path::new(dir);
-    let flat = root.join(format!("{leaf}.awc"));
-    if flat.is_file() {
-        return Some(flat.display().to_string());
-    }
-    if let Ok(entries) = std::fs::read_dir(root) {
-        let mut entries: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
-        entries.sort();
-        for entry in entries {
-            if entry.is_dir() {
-                let nested = entry.join(format!("{leaf}.awc"));
-                if nested.is_file() {
-                    return Some(nested.display().to_string());
-                }
-            }
-        }
-    }
-    None
+    playlist_files(dir)
+        .get(&leaf.to_ascii_lowercase())
+        .cloned()
 }
 
 /// Optionally turn an absolute file under the loader's `mods` folder into a

@@ -155,6 +155,25 @@ creation/teardown, or on `SetOutputVolumes` with a reverse map from submix id
 to station/entity. That will separate "music bus muted" from "music stream
 destroyed".
 
+## Diagnostic overload (fixed)
+
+The 25 MB run contained **393,113 `[submix]` lines**, almost all from an
+unknown mixer id (`id=2 slot=?`) alternating between ~1.4 and ~0 every audio
+buffer. That logging ran synchronously on the audio thread and is the likely
+cause of the observed **slower track playback** in that run.
+
+Adjustments:
+
+- continuous submix lines now only cover named `Radio_*` slots;
+- unknown mixer ids keep their latest gain in memory and are dumped once at
+  radio off via `[submix] last`;
+- the playlist leaf list is scanned once at startup and cached, so the
+  AWC-open hook no longer walks the filesystem on the audio thread.
+
+The later run did **not** capture the bug: the host was talking when the player
+exited, so no music bus was being exercised. It needs another capture with
+music playing at the moment of exit.
+
 ## 2026-12-13 failure (reproduced)
 
 The failure returned while `jedi_mind_tricks_blood_in_blood_out` was playing

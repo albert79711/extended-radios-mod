@@ -38,6 +38,30 @@ StationUpdate, SetOutputVolumes, LookupRecord, AWC filename, AWC load/ADAT,
 scheduler expansion/draw/history and config reads are now gated by their trace
 flags. They are not installed in the production INI.
 
+## Loose-stream seek granularity
+
+A stock-sized AWC block is `0x80000` bytes, which is about **30.5 s at 120 kbps**.
+The block table (`0xA3`) is a list of sample counters, e.g. for a 246 s track:
+
+```text
+0, 2926080, 5852160, 8778240, ... (48 kHz samples)
+```
+
+The station timeline (`[tick] pos`) advances correctly while the player switches
+stations, but a loose AWC can be reopened at the **start of its current block**
+rather than at the exact intra-block sample. Switching back within the same
+block can therefore replay the same ~30 s segment. This is a stream/seek
+granularity issue in the loose-file path, not a station-timeline reset or a
+pool-identity problem.
+
+If this becomes a shipping problem, the experiments are:
+
+- smaller AWC chunks (finer restart points, more opens), or
+- a persistent serve handle/seek that preserves the exact position.
+
+Do not confuse it with the on-foot chain/teardown bug: the timeline advancing
+rules out a paused station.
+
 ## Why the runtime table
 
 The family-86 resource is loaded before the DLL, and the RPF read hook never

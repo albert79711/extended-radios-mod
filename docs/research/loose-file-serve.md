@@ -1,6 +1,6 @@
 # Loose-file AWC serving: read model and device-open flag
 
-Status: **implemented** in `probe/src/radio.rs`. The serve hook uses the
+Status: **implemented** in `runtime/src/radio.rs`. The serve hook uses the
 device-open path flag (`r9b`) from the served path form. Block and stream
 behavior is in [`awc-stream-stop.md`](awc-stream-stop.md).
 
@@ -19,7 +19,7 @@ stream builder, the only live caller of `0x48BA0` for radio bank names) with
 `redirect_call(skippable=true)`. On a hit, it calls the device open `0x2A89670`
 directly with the loose path and sets `r.rax=1`. This skips the thunk's own
 duplicate call, so the caller sees the device open result unchanged. See
-`at_awc_stream_open` in `probe/src/radio.rs`.
+`at_awc_stream_open` in `runtime/src/radio.rs`.
 
 ## 2. Read model
 
@@ -59,7 +59,7 @@ member. The serve hook was passing that same `1` for a loose host path, so an
 absolute host path went through the mount resolver instead of the verbatim host
 branch.
 
-`probe/src/radio.rs` now sets the flag from the served path form. An absolute
+`runtime/src/radio.rs` now sets the flag from the served path form. An absolute
 host path passes `r9b = 0`. Only the `mods\...` relative form still passes
 `r9b = 1`, because it needs device/mod bookkeeping. The branch semantics are
 verified from bytes. The end-to-end effect on re-seek granularity is not yet

@@ -224,4 +224,4 @@ names short and ASCII-safe if you want the leaf to stay predictable.
 
 Do not commit copyrighted audio, sidecars or game data. The station folders
 track only `.gitkeep` files. Prepared audio, sidecars and built bundles belong
-in ignored working folders (`library-work/`, `dist/`, `probe/archive/`).
+in ignored working folders (`library-work/`, `dist/`, `runtime/archive/`).

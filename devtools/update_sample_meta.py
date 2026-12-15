@@ -16,14 +16,14 @@ generates the BEAT sections from the BPM.
 
 Example:
 
-    python3 tools/update_sample_meta.py samples/flash_fm \
+    python3 devtools/update_sample_meta.py samples/flash_fm \
         --bpm 120 --intro 0.5 --outro 56.5 \
         --energy 0,19,38 --dj 10,30
 
 Or apply a real analysis produced by `tools/analyze_audio.py`:
 
     python3 tools/analyze_audio.py song.mp3 --no-beats -o song.meta.json
-    python3 tools/update_sample_meta.py samples/flash_fm --analysis song.meta.json
+    python3 devtools/update_sample_meta.py samples/flash_fm --analysis song.meta.json
 """
 from __future__ import annotations
 

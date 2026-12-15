@@ -5,7 +5,7 @@ This is the companion to ``extract_native_reference.py``: it records the
 identity/audio-config chain that the game uses for the same AWC, so a custom
 track can be compared against a real one without re-reading the RPF.
 
-    python3 tools/dump_native_config.py \
+    python3 devtools/dump_native_config.py \
         --family86 stock/family86.bin \
         --family166 stock/family166.bin \
         --bank-name GO_EASY \
@@ -23,7 +23,7 @@ import struct
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 
 from build_custom_resource import Family166  # noqa: E402
 from family86_clone import (  # noqa: E402

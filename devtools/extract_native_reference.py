@@ -5,7 +5,7 @@ The output is meant for analysis and for comparing custom tracks against a
 real native song. It is never part of a shipped bundle and must stay in an
 ignored local folder (the default is ``samples/native_ref/<leaf>/``).
 
-    python3 tools/extract_native_reference.py \
+    python3 devtools/extract_native_reference.py \
         --awc samples/native_ref/go_easy/go_easy.awc \
         --leaf go_easy \
         --title "Go Easy" --artist "Dua Lipa" \
@@ -38,7 +38,7 @@ import sys
 import wave
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 
 import awc_mux  # noqa: E402
 from make_test_awc import RATE, load_opus  # noqa: E402
@@ -389,7 +389,7 @@ transcription and analysis. `*.native.json` keeps every raw marker event.
 Regenerate with:
 
 ```sh
-python3 tools/extract_native_reference.py --awc {source} --leaf {leaf} \\
+python3 devtools/extract_native_reference.py --awc {source} --leaf {leaf} \\
   --out {out} --title "{meta['title']}" --artist "{meta['artist']}"
 ```
 """

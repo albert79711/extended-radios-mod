@@ -32,7 +32,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcessId};
 
-const VERSION: &str = "0.15.3";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Donor handles are loaded from `donors.txt` beside the test playlist.
 ///
@@ -40,7 +40,7 @@ const VERSION: &str = "0.15.3";
 /// all songs: many are multi-song program blocks. Appending one of those makes
 /// the target station play the whole foreign block, and leaves inside it that
 /// have no synthetic file fall through to their native audio. The resolver
-/// (`tools/resolve_donors.py`) keeps only wrappers with one slot and one bank,
+/// (`devtools/resolve_donors.py`) keeps only wrappers with one slot and one bank,
 /// and the playlist generator creates a file for every one of them.
 
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();

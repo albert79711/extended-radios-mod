@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Repository checks
+        run: python3 scripts/check-repo.py
+
+      - name: Build Windows runtime
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
+          if [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
+          rustup target add x86_64-pc-windows-msvc
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+          command -v cargo-xwin >/dev/null 2>&1 || cargo install cargo-xwin --locked
+          ./build.sh

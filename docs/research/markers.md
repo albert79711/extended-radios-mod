@@ -1,6 +1,6 @@
 # Radio markers: parser, metadata source, and the beat consumer
 
-Status: **implemented** in `probe/src/radio.rs`. The marker parser detour at
+Status: **implemented** in `runtime/src/radio.rs`. The marker parser detour at
 `0x18718E0` writes the custom compiled `markers` child before the stock parser
 runs. Runtime install details are in
 [`../runtime-library.md`](../runtime-library.md). The sidecar schema is in

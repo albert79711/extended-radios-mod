@@ -181,9 +181,9 @@ Build the clean runtime (`dist/extended-radios.dll` and
 Package the end-user `radios-builder` folder and the release zips:
 
 ```sh
-python3 tools/build_release.py
+python3 scripts/build-release.py
 # or build the runtime first in the same command:
-python3 tools/build_release.py --build-dll
+python3 scripts/build-release.py --build-dll
 ```
 
 Default output:
@@ -208,8 +208,13 @@ The builder zip contains the `radios-builder/` folder, ready to extract into the
 game folder. It includes only the end-user tools and an empty `library/music`
 skeleton. It never includes personal audio or local config. The mod zip
 contains only `extended-radios.dll` and `extended-radios.ini` for copying into
-`mods/`. `./probe/build-local.sh` is a developer-only synthetic sample smoke
-test.
+`mods/`. `./scripts/build-sample-bundle.sh` is a developer-only synthetic
+sample smoke test.
+
+`dist/` and `release/` are generated and ignored by git; publish release
+artifacts through GitHub Releases or CI artifacts. See
+[`CONTRIBUTING.md`](CONTRIBUTING.md) and
+[`docs/development.md`](docs/development.md) for the development workflow.
 
 ## How the DLL works
 
@@ -270,14 +275,16 @@ archived material are indexed in [`docs/README.md`](docs/README.md).
 ## Repository layout
 
 ```text
-build.sh                      clean build -> dist/ (DLL + INI only)
-dist/                         generated runtime: DLL + INI
+build.sh                      stable entrypoint -> scripts/build-runtime.sh
+scripts/                      runtime build, sample bundle, release packaging
+runtime/                      DLL source, Cargo crate, production/debug INI
+tools/                        supported end-user builder tools (audio prep, AWC/library, analyzer)
+devtools/                     developer/research scripts (catalog, verification, samples)
 library/music/                put your songs in the station folders here
 library-work/                 ignored prepared and bundle output
-tools/                        audio prep, AWC/library builder, analyzer, release packaging
-release/                      generated radios-builder folder and zips (ignored)
-probe/                        DLL source, production/debug INI, dev tests
-docs/                         docs index, known issues, roadmap, references, research
+dist/                         ignored generated runtime: DLL + INI
+release/                      ignored generated radios-builder folder and zips
+docs/                         docs index, known issues, roadmap, development, references, research
 catalog/                      station names, hashes and song catalog
 ```
 

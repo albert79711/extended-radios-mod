@@ -14,7 +14,7 @@ samples/flash_fm/199.mp3   samples/flash_fm/199.meta
 Regenerate it with:
 
 ```sh
-python3 tools/make_samples.py \
+python3 devtools/make_samples.py \
   --source samples/source/arctsound-suspense-dark-647921.mp3 \
   --count 199 \
   --out samples/flash_fm
@@ -27,7 +27,7 @@ per-track mood and beat timelines reach the animation path. Rewrite existing
 sidecars without touching the audio with:
 
 ```sh
-python3 tools/update_sample_meta.py samples/flash_fm \
+python3 devtools/update_sample_meta.py samples/flash_fm \
   --bpm 120 --intro 0.5 --outro 56.5 --energy 0,19,38 --dj 10,30
 ```
 
@@ -47,10 +47,10 @@ than three the prepare tool uses its built-in -11.5 LUFS / -1.0 dBTP default.
 Build the deployable bundle with:
 
 ```sh
-./probe/build-local.sh
+./scripts/build-sample-bundle.sh
 ```
 
-The generated sample bundle is `probe/sample-bundle/`; it is ignored and never committed. The clean runtime build is `dist/` (`./build.sh`).
+The generated sample bundle is `library-work/sample-bundle/`; it is ignored and never committed. The clean runtime build is `dist/` (`./build.sh`), also ignored and generated on demand.
 
 ## Native reference
 
@@ -63,12 +63,12 @@ expanded `markers.beats`), a raw `.native.json`, and a family-86/166
 Regenerate one with:
 
 ```sh
-python3 tools/extract_native_reference.py \
+python3 devtools/extract_native_reference.py \
   --awc samples/native_ref/go_easy/go_easy.awc \
   --leaf go_easy --out samples/native_ref/go_easy \
   --title "Go Easy" --artist "Dua Lipa"
 
-python3 tools/dump_native_config.py \
+python3 devtools/dump_native_config.py \
   --family86 stock/family86.bin --family166 stock/family166.bin \
   --bank-name GO_EASY --station 0x89290e4e \
   --out samples/native_ref/go_easy/go_easy.config.json

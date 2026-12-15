@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Join a probe log with gta6-explorer's radio catalog.
 
-    python3 tools/join_log.py extended-radios.log radio_catalog.json > annotated.log
+    python3 devtools/join_log.py extended-radios.log radio_catalog.json > annotated.log
 
 The catalog is metadata only (MIT, from HolyRoses/gta6-explorer). It maps recovered
 AWC channel hashes and station keys to public credits. The join is a convenience,

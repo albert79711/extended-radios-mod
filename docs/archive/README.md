@@ -4,7 +4,7 @@ These documents are retired probe-era, historical or superseded notes. Keep them
 for evidence and reference only. Do not treat them as current behavior. Current docs are indexed in
 [`../README.md`](../README.md); current setup is in the root
 [`README.md`](../../README.md), [`library/music/README.md`](../../library/music/README.md)
-and [`probe/README.md`](../../probe/README.md).
+and [`runtime/README.md`](../../runtime/README.md).
 
 - [`exploration.md`](exploration.md) — early manager, track-list, audio-config and loose-file exploration.
 - [`probe.md`](probe.md) — historical probe presets, config keys and log format.
@@ -19,4 +19,4 @@ and [`probe/README.md`](../../probe/README.md).
 - [`custom-radio-reference.md`](custom-radio-reference.md) — other custom-radio mod reference notes.
 
 Historical binary bundles, legacy donor configs and playlists live in the
-ignored `probe/archive/` folder.
+ignored `runtime/archive/` folder.

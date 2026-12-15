@@ -5,7 +5,7 @@ The audio is hardlinked (or copied) so the set does not multiply disk usage.
 Each song gets a unique leaf, title, artist suffix and therefore unique
 family-86 bank/slot/wrapper/tag keys after the normal library build.
 
-    python3 tools/make_parity_set.py \
+    python3 devtools/make_parity_set.py \
         --source samples/native_ref/go_easy/go_easy.mp3 \
         --meta samples/native_ref/go_easy/go_easy.meta \
         --out ../parity-test/flash_fm --count 100 \

@@ -1,10 +1,14 @@
 # Documentation index
 
 Start with the root [`README.md`](../README.md). Use
-[`library/music/README.md`](../library/music/README.md) for the music folder and
-[`probe/README.md`](../probe/README.md) for the DLL source and build.
+[`library/music/README.md`](../library/music/README.md) for the music folder,
+[`runtime/README.md`](../runtime/README.md) for the DLL source and build, and
+[`development.md`](development.md) for the repository layout and build
+pipeline.
 
 ## Current
+
+- [`development.md`](development.md) — repository layout, build/release pipeline, and contribution checks.
 
 - [`known-issues.md`](known-issues.md) — current bugs and open investigations.
 - [`roadmap.md`](roadmap.md) — current priorities only.
@@ -35,4 +39,5 @@ Start with the root [`README.md`](../README.md). Use
 
 - [`archive/README.md`](archive/README.md) — retired probe-era notes, old roadmaps, and superseded designs.
 - [`archive/exploration.md`](archive/exploration.md) — early exploration and probe-era evidence.
-- `probe/archive/` — ignored local historical probe bundles, old configs, and donor playlists.
+- `runtime/archive/` — ignored local historical probe bundles, old configs, and donor playlists.
+- [`../devtools/`](../devtools/) — developer/research scripts that are not part of the supported end-user builder.

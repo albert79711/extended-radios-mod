@@ -55,7 +55,7 @@ changing code.
 Run each case on a clean save and vehicle with the debug INI:
 
 ```text
-probe/extended-radios-debug.ini -> mods/extended-radios.ini
+runtime/extended-radios-debug.ini -> mods/extended-radios.ini
 ```
 
 It enables `trace_submixes=on`, `trace_voice=on`, `trace_audio_chain=on`,

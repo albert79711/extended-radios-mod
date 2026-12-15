@@ -1,6 +1,6 @@
 # Radio identity: title, artist, and duration
 
-Status: **implemented**. UI hooks are in `probe/src/ui.rs`. Duration comes from
+Status: **implemented**. UI hooks are in `runtime/src/ui.rs`. Duration comes from
 the custom family-166 provider/wave record. Current runtime details are in
 [`../runtime-library.md`](../runtime-library.md).
 

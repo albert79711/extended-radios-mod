@@ -2,7 +2,7 @@
 
 This reference covers `game_scarlett_master.exe` on Xbox / Scarlett **1.0.2.1**
 (PE timestamp `0x6AF783D4`, image size `0x0B06D000`, preferred base
-`0x140000000`). Verify a new build with `python3 tools/verify_rvas.py <exe>`
+`0x140000000`). Verify a new build with `python3 devtools/verify_rvas.py <exe>`
 before you trust any RVA.
 
 Current runtime behavior is in [`runtime-library.md`](runtime-library.md).
@@ -347,8 +347,8 @@ it stores the kind-12 bank name, record hash, verified AWC member and offset,
 | `0x93af197c` | `SPINNING_AROUND` | `spinning_around.awc` |
 | `0xa613fbea` | `1901` | `1901.awc` |
 
-`tools/import_native_report.py` builds this table from a gta6x native report.
-`tools/build_catalog.py` joins it into the station catalog.
+`devtools/import_native_report.py` builds this table from a gta6x native report.
+`devtools/build_catalog.py` joins it into the station catalog.
 
 ## Native music reactions and markers
 

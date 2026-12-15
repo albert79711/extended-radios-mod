@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reduce a gta6x native radio report to the compact slot -> AWC table.
 
-    python3 tools/import_native_report.py \
+    python3 devtools/import_native_report.py \
         --report native_report.json \
         --out catalog/native_slots.json
 

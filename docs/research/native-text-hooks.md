@@ -1,6 +1,6 @@
 # Native song/artist text hooks (1.0.2.1)
 
-Status: **implemented** in `probe/src/ui.rs`. Current runtime details are in
+Status: **implemented** in `runtime/src/ui.rs`. Current runtime details are in
 [`../runtime-library.md`](../runtime-library.md). Identity and duration
 findings are in [`identity-ui.md`](identity-ui.md).
 
@@ -39,7 +39,7 @@ The entity to station lookup is:
 
 Verified prologue (8 bytes): `56 57 48 83 EC 58 48 89`.
 
-The answer rule in `probe/src/ui.rs`:
+The answer rule in `runtime/src/ui.rs`:
 
 1. call the original getter and keep a stock nonzero answer;
 2. get the entity's station with `0x04C08790`;
@@ -102,7 +102,7 @@ is lower-level and does not need a deck.
 
 ## Current implementation
 
-`probe/src/ui.rs` hooks:
+`runtime/src/ui.rs` hooks:
 
 - `0x04C0BBD0` and `0x04C0BD00` for the label hashes;
 - `0x04FFE10` for the text objects;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify every RVA and entry-byte signature the runtime mod relies on.
 
-    python3 tools/verify_rvas.py /path/to/game_scarlett_master.exe
+    python3 devtools/verify_rvas.py /path/to/game_scarlett_master.exe
 
 The list below is deliberately explicit: if the title build changes, this fails
 before the mod DLL can write a hook into the wrong function.

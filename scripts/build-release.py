@@ -3,9 +3,9 @@
 
 Run after building the clean runtime (``./build.sh``):
 
-    python3 tools/build_release.py
-    python3 tools/build_release.py --build-dll
-    python3 tools/build_release.py --out-dir release
+    python3 scripts/build-release.py
+    python3 scripts/build-release.py --build-dll
+    python3 scripts/build-release.py --out-dir release
 
 Output:
 
@@ -48,8 +48,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 # Only the tools needed by the end-user prepare/build path (plus legacy gta6x
-# extraction for explicit fallback). Developer catalogue/probe scripts stay in
-# the repository and are not shipped.
+# extraction for explicit fallback). Developer/research scripts live in
+# devtools/ and are not shipped.
 TOOL_FILES = [
     "analyze_audio.py",
     "awc_mux.py",
@@ -87,13 +87,13 @@ def log(message: str) -> None:
 
 
 def read_version() -> str:
-    cargo = (ROOT / "probe" / "Cargo.toml").read_text()
+    cargo = (ROOT / "runtime" / "Cargo.toml").read_text()
     for line in cargo.splitlines():
         if line.startswith("version = "):
             parts = line.split('"')
             if len(parts) >= 2:
                 return parts[1]
-    raise SystemExit("cannot read version from probe/Cargo.toml")
+    raise SystemExit("cannot read version from runtime/Cargo.toml")
 
 
 def write_text(path: Path, text: str, *, crlf: bool = False) -> None:

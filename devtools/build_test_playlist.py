@@ -2,12 +2,12 @@
 """Generate the synthetic per-leaf test playlist.
 
 The generated `.awc` files are deliberately not tracked: they are large,
-incompressible, and reproducible from `probe/archive/playlists/flash_fm/donors.txt` plus the
+incompressible, and reproducible from `runtime/archive/playlists/flash_fm/donors.txt` plus the
 catalog durations. The donor playlist is a legacy probe asset archived under
-`probe/archive/playlists/`; the production path is tools/build_bundle.py.
+`runtime/archive/playlists/`; the production path is tools/build_bundle.py.
 
-    python3 tools/build_test_playlist.py
-    python3 tools/build_test_playlist.py --force --bitrate 128000
+    python3 devtools/build_test_playlist.py
+    python3 devtools/build_test_playlist.py --force --bitrate 128000
 
 Each donor leaf is generated at the donor's native duration (or 180 s when the
 catalog has no duration) with a transposed test pattern.
@@ -32,7 +32,7 @@ import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PLAYLIST = ROOT / "probe" / "archive" / "playlists" / "flash_fm"
+PLAYLIST = ROOT / "runtime" / "archive" / "playlists" / "flash_fm"
 TOOL = ROOT / "tools" / "make_test_awc.py"
 
 

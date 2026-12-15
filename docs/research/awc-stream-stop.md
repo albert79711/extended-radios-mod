@@ -1,10 +1,11 @@
+> **Status:** investigation note (bitrate/block behavior). Current shipping profile is 120 kbps hard CBR; active bugs are in [`../known-issues.md`](../known-issues.md).
+
 # AWC streaming: live reader, stop condition, and the ~47 s cut
 
 Target: `game_scarlett_master.exe` (Xbox/Scarlett 1.0.2.1, image base
 `0x140000000`, timestamp `0x6af783d4`). All addresses are RVAs. Method: `pefile`
 mapping + `capstone` on bounded function regions (entry points and call targets
-only), cross-checked against `/tmp/song92_check.awc` (= the live `song62.awc`,
-size `0x753b8`) and the live log at 15:26/15:31.
+only), cross-checked against a local check copy of the live `song62.awc` (size `0x753b8`) and live logs.
 
 **Short version.** The live loose-AWC path does **not** use the `ADAT` parser at
 `0x1107C0` and does **not** use the cached whole-file loader at `0x48780`
@@ -327,7 +328,7 @@ resources that are read into memory. The live stream opens a file handle with
 
 ## 3. The `0x48` descriptor, `0x55` data, and `0xA3` seek table
 
-For the failing file (`/tmp/song92_check.awc`, live `song62.awc`):
+For the failing file (local check copy of live `song62.awc`):
 
 | field | value |
 |---|---|
@@ -511,7 +512,7 @@ Added after the static note, from the 2026-12-11 15:55/15:59 run. This is the
 first clean custom run; it establishes the 2-block working shape and the
 per-block seam artifact.
 
-`probe/dist-real` contains one 57.700 s real track (royalty-free) copied to
+`probe/archive/dist-real` contains one 57.700 s real track (royalty-free) copied to
 `song1..song50`, with the family-166 provider duration patched to `57,700 ms`
 and each AWC at ~138 kbps average (993,292 bytes, 2 blocks, block 0
 `block_samples=0x2C8080`).
@@ -569,7 +570,7 @@ block 0 samples 0x2C8080 interleaved = 1,458,240 frames = 30.380 s
 The user's clock reports 55:37.4 + 30.38 = 56:07.8 and 15:59:37.8 + 30.38 =
 16:00:08.2, i.e. exactly the first `0x80000` data-block boundary.
 
-Offline checks on `probe/dist-real/.../song1.awc`:
+Offline checks on `probe/archive/dist-real/.../song1.awc`:
 
 * continuous decode is smooth at 30.380 s (`maxdiff ≈ 0.02`);
 * a fresh Opus decoder per block clicks at the seam (`maxdiff ≈ 0.125`);
@@ -582,11 +583,11 @@ Offline checks on `probe/dist-real/.../song1.awc`:
 So the seam is a **backend block-transition artifact**, not a bad container.
 The two discriminating bundles were then run (16:17/16:22):
 
-* `probe/dist-real-stockshape/` — same audio, 128 kbps, descriptor
+* `probe/archive/dist-real-stockshape/` — same audio, 128 kbps, descriptor
   `unk=0xff44`, `extra=(0x0427e44d,0,0xa143b36c)`, matching the raw mounted
   stock member. Result: **still plays through**, with the same ~30.5 s hiccup.
   The descriptor `unk`/extra do not fix the seam.
-* `probe/dist-real-192k/` — same audio, 192 kbps, 3 blocks. The first seam
+* `probe/archive/dist-real-192k/` — same audio, 192 kbps, 3 blocks. The first seam
   moves to **≈20.2 s** (`0x1D9E80/2/48000`), and instead of a hiccup the track
   **mutes at that first boundary** and stays silent to the end of the slot.
   So the seam is per-block, and the 3-block shape crosses a limit that the
@@ -890,7 +891,7 @@ provider duration, and not `unk`/extra. This is marked **inferred** until the
 
 ## 10. Live confirmation: 4 blocks play through (2026-12-11 18:42)
 
-The previously deferred `probe/dist-real-4block` run finally happened. It is a
+The previously deferred `probe/archive/dist-real-4block` run finally happened. It is a
 104.94 s AWC (the 57.7 s royalty-free track looped twice), 128 kbps, stock
 `0x80000` chunk, **4 blocks**, provider duration `104,940 ms`. The user's clock
 and the log line up as:
@@ -1006,7 +1007,7 @@ clean pos-0 start. Restarting just re-enters the mid-track hot-attach case.
 
 ### 11.1 How native songs are packed (measured)
 
-Parsed stock AWCs (`/tmp/opencode/stock_awc/`):
+Parsed stock AWCs:
 
 | AWC | blocks | full-block packets | packet size | full block |
 |---|---:|---:|---:|---:|
@@ -1025,7 +1026,7 @@ pre-roll subblock (31.42-31.46 s); later full blocks are flat 30.480 s.
 Our earlier VBR transcode did **not** match this: packets varied 254-547 bytes,
 subblocks held 5, 6 or 7 packets, and full blocks were 30.02 s (169 s file) or
 30.38 s (104.94 s file). That is a real packing mismatch. The hard-CBR
-transcode (`--cbr`, `probe/dist-real-169-cbr`) produces exactly native numbers:
+transcode (`--cbr`, `probe/archive/dist-real-169-cbr`) produces exactly native numbers:
 six blocks, 254×6 packets, 30.480 s full blocks, 320-byte packets.
 
 The 30.48 vs 30.02 difference can explain a shifted/extra seam hiccup and is a
@@ -1075,7 +1076,7 @@ low custom hit rate; appending metadata entries does not.
 
 ## 12. 4-full-block success and the 169 s isolation (2026-12-11 23:11)
 
-`probe/dist-real-4full` is 121.92 s, 4 **full** `0x80000` blocks (data
+`probe/archive/dist-real-4full` is 121.92 s, 4 **full** `0x80000` blocks (data
 `0x1ff800`, file 2,099,220 bytes), 100 copies. The 121.92 s length is
 **deliberate**: 4 × 30.48 s at 128 kbps is the shortest file that crosses 2 MiB
 with four full blocks. It is not the source's natural 169 s; use the
@@ -1128,7 +1129,7 @@ Two natural-length 169.22 s builds were tested:
 | `dist-real-169-80k` | 80 kbps CBR | 4 | 1,754,628 | plays; log lost, user-confirmed |
 | `dist-real-169-96k` | 96 kbps CBR | 5 | 2,190,856 | plays; `airtime=169.1 s` at 23:50:25→23:53:14 |
 
-The 96k log is `logs/extended-radios.log` (169.22 s, `rows=500`). The initial
+The 96k log is an `extended-radios.log` run (169.22 s, `rows=500`). The initial
 tune-in showed only the **ending loop**, and the ticks show it is a random-start
 + re-draw sequence, not silence:
 

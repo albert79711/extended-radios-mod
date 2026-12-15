@@ -4,8 +4,8 @@
 This is the reference implementation for the mod's transcode step: 48 kHz Opus
 packets in, one playable `*.awc` out, no RPF packing.
 
-    python3 tools/awc_mux.py --from-awc audio.rpf 0x17895e000 midnight_sun \
-        --out /tmp/rebuilt.awc
+    python3 tools/awc_mux.py --from-awc audio.rpf 0x17895e000 \
+        --name midnight_sun --out rebuilt.awc
 
 The round-trip mode reads a stock AWC only to prove the writer: it extracts the
 already-encoded packets and marker chunk, rebuilds the container, and prints the
@@ -341,7 +341,7 @@ def main() -> int:
     parser.add_argument("--from-awc", nargs=2, metavar=("ARCHIVE", "OFFSET"),
                         help="round-trip a stock AWC at a physical offset")
     parser.add_argument("--name", help="bank name (default: the last path component)")
-    parser.add_argument("--out", default="/tmp/rebuilt.awc")
+    parser.add_argument("--out", required=True, help="output .awc path")
     args = parser.parse_args()
     if not args.from_awc:
         parser.error("nothing to do; use --from-awc ARCHIVE OFFSET")

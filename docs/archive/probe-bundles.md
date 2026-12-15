@@ -1,3 +1,5 @@
+> **Archived:** probe-era note kept for reference. Current setup is in the root README.
+
 # Probe bundle index
 
 All old bundles listed below have been moved to `probe/archive/`; the directory

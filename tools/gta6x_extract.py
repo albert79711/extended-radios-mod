@@ -13,7 +13,7 @@ Usage:
 
     python3 tools/gta6x_extract.py \
         --gta6x-dir ./explorer --archive audio.rpf --entry 14 \
-        --output audio14.rpf --exe /tmp/game_scarlett_master.exe
+        --output audio14.rpf --exe game_scarlett_master.exe
 
 The wrapper is only an offline extractor; it never writes to the archive.
 """

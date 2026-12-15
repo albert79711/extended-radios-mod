@@ -31,10 +31,9 @@ so the command is safe to re-run after adding tracks or fixing a sidecar.
 
 Examples:
 
+    python3 tools/prepare_audio.py library/music library-work/prepared
     python3 tools/prepare_audio.py ~/Music/gta-radio ~/Music/gta-radio-prepared
-    python3 tools/prepare_audio.py ~/Music/gta-radio work --target-lufs -11.5
-    python3 tools/prepare_audio.py ~/Music/gta-radio work --only flash_fm --only cocoteo_fm
-    python3 tools/prepare_audio.py ~/Music/gta-radio work --no-fade-out --no-analyze
+    python3 tools/prepare_audio.py library/music library-work/prepared --only flash_fm --only cocoteo_fm
 
 The built-in defaults are -11.5 LUFS integrated and -1.0 dBTP true peak, close
 to the median of the measured native masters. ``--target-lufs auto`` still
@@ -58,6 +57,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
+
+import local_config  # noqa: E402
 
 ANALYZE_IMPORT_ERROR: str | None = None
 try:
@@ -534,9 +535,12 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     ap.add_argument("--target-lra", type=float, default=DEFAULT_TARGET_LRA)
+    default_reference = local_config.path_setting(
+        "native_ref_dir", default=ROOT / "samples/native_ref"
+    )
     ap.add_argument(
         "--reference-dir",
-        default=str(ROOT / "samples/native_ref"),
+        default=str(default_reference),
         help="native reference folder used by --target-lufs auto",
     )
     ap.add_argument("--no-analyze", dest="analyze", action="store_false", default=True,

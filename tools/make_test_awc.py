@@ -6,7 +6,7 @@ with libopus and muxes it into the ADAT music layout using `awc_mux.py`. It
 proves the container writer and the loose-file serving path without using any
 game audio.
 
-    python3 tools/make_test_awc.py --out /tmp/custom.awc --name fame_is_a_gun
+    python3 tools/make_test_awc.py --out custom.awc --name fame_is_a_gun
 
 Requires libopus (`libopus.so.0`); no Python audio packages are needed.
 """

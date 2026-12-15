@@ -21,7 +21,7 @@ the target folder, so such a leaf would fall through to native audio).
 `--max-songs 0` emits every appendable type 0x00/0x04 program.
 
     python3 tools/resolve_donors.py --carve /path/to/audio.rpf
-    python3 tools/resolve_donors.py --resource family86.bin --out /tmp/donors.txt
+    python3 tools/resolve_donors.py --resource family86.bin --out donors.txt
     python3 tools/resolve_donors.py --resource family86.bin --check
 """
 from __future__ import annotations
@@ -115,7 +115,7 @@ def main() -> int:
     ap.add_argument("--gta6x", help="optional gta6x checkout for --carve")
     ap.add_argument("--catalog", default=str(ROOT / "catalog" / "radio_stations.json"))
     ap.add_argument("--exclude-station", default="0x89290e4e")
-    ap.add_argument("--out", default=str(ROOT / "playlists" / "flash_fm" / "donors.txt"))
+    ap.add_argument("--out", default=str(ROOT / "probe" / "archive" / "playlists" / "flash_fm" / "donors.txt"))
     ap.add_argument(
         "--max-songs",
         type=int,

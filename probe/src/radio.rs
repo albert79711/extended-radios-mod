@@ -32,6 +32,11 @@ pub const RVA_ADD_TRACK: usize = 0x014D_88E0;
 /// Key `[record+8]` is the registry node key; called once per accepted entry.
 pub const RVA_REGISTER_TRACK: usize = 0x0133_AC30;
 pub const RVA_SET_OUTPUT_VOLUMES: usize = 0x04EE_DE30;
+/// Per-sound stream state machine (`rcx` = the 0xB0 sound object; `[+0xC]` is
+/// its state: 1 start, 2 playing, 3 stopping, 4 done). The station-switch
+/// jumpback capture point: a re-prime here moves a sound back to state 1 or
+/// rewinds its block pointer.
+pub const RVA_SOUND_STATE: usize = 0x04F9_9710;
 pub const RVA_LOOKUP_RECORD: usize = 0x04DD_3550;
 /// `(hash, &key)`: group/entry hash -> config record key.
 pub const RVA_LOOKUP_HASH: usize = 0x04DD_3330;
@@ -191,6 +196,8 @@ const ENTRY_SCHED_DRAW: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54
 const ENTRY_LOOKUP_HASH: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x30];
 const ENTRY_NAME_BY_ID: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x20];
 const ENTRY_STREAM_SOUND: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x50, 0x01, 0x00, 0x00];
+// `0x4F99710`: push rsi; push rdi; sub rsp,0x28.
+const ENTRY_SOUND_STATE: &[u8] = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28];
 // Both helpers start with the same prologue: push r15, r14, rsi, rdi, rbx.
 const ENTRY_BUILD_AWC_NAME: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53];
 // `mov rcx,[rax]; mov rdx,[rax+8]` at 0x4888A, right after the AWC load's
@@ -2682,28 +2689,35 @@ type DeviceOpenFn = unsafe extern "C" fn(usize, usize, usize, usize, usize) -> u
 
 static HOST_PROBED: AtomicUsize = AtomicUsize::new(0);
 
-/// Path forms to try for a file known to sit in `mods\`: the probe DLL. The
-/// title's own device layer gates the answer, so this is read-only.
+/// Relative/virtual path forms to try for this DLL. The absolute path is
+/// derived from SELF_PATH at runtime instead of being hardcoded.
 const HOST_PROBE_PATHS: &[&str] = &[
-    "R:\\Game\\larp22\\mods\\extended-radios-probe.dll",
-    "R:/Game/larp22/mods/extended-radios-probe.dll",
-    "platform:/mods/extended-radios-probe.dll",
-    "platform:/extended-radios-probe.dll",
-    "platform:/data/extended-radios-probe.dll",
-    "file:/mods/extended-radios-probe.dll",
-    "file:/R:/Game/larp22/mods/extended-radios-probe.dll",
-    "common:/mods/extended-radios-probe.dll",
-    "audio:/mods/extended-radios-probe.dll",
-    "mods/extended-radios-probe.dll",
-    "/extended-radios-probe.dll",
+    "platform:/mods/extended-radios.dll",
+    "platform:/extended-radios.dll",
+    "platform:/data/extended-radios.dll",
+    "file:/mods/extended-radios.dll",
+    "common:/mods/extended-radios.dll",
+    "audio:/mods/extended-radios.dll",
+    "mods/extended-radios.dll",
+    "extended-radios.dll",
+    "/extended-radios.dll",
 ];
 
 unsafe fn probe_host_paths(open: DeviceOpenFn) {
     if HOST_PROBED.swap(1, Ordering::AcqRel) != 0 {
         return;
     }
-    for candidate in HOST_PROBE_PATHS {
-        let Ok(text) = CString::new(*candidate) else {
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(self_path) = crate::SELF_PATH.get() {
+        let raw = self_path.display().to_string();
+        if !raw.is_empty() {
+            candidates.push(raw.clone());
+            candidates.push(raw.replace('/', "\\"));
+        }
+    }
+    candidates.extend(HOST_PROBE_PATHS.iter().map(|path| (*path).to_string()));
+    for candidate in &candidates {
+        let Ok(text) = CString::new(candidate.as_str()) else {
             continue;
         };
         let mut status: u32 = 0xdead_beef;
@@ -2725,6 +2739,10 @@ unsafe fn probe_host_paths(open: DeviceOpenFn) {
 
 static PLAYLIST_LOGGED: AtomicUsize = AtomicUsize::new(0);
 static PLAYLIST_SKIPPED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+/// Per-leaf serve count. The log marks a re-open (`reopen=1..`) so a
+/// station-switch-back that re-opens the same loose AWC is visible without
+/// capping the whole-run serve history.
+static SERVED_LEAF_REOPENS: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
 
 /// Normalize a device path or builder name to `core.radiostation.<folder>\<leaf>`.
 fn bank_key(path: &str) -> String {
@@ -2957,6 +2975,16 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
             let donor = is_donor_leaf(config, leaf);
             if let Some(file) = playlist_leaf_file(&config.serve_playlist_dir, leaf) {
                 let file = serve_path(&file);
+                // The low byte of r9 selects the path branch in the device open
+                // (0x2A89670, `test r9b,r9b`): 1 resolves the path against the
+                // RPF/mod mount table, 0 treats it as a verbatim host path.
+                // Native radio uses 1 because it names an RPF member. An
+                // *absolute* host file is a plain host path and should skip the
+                // mount resolver (0); only the `mods\...` relative form still
+                // needs resolution. (Verifying whether this changes re-seek
+                // granularity is part of the jumpback A/B.)
+                let relative = file.starts_with("mods\\") || file.starts_with("mods/");
+                let serve_flag = if relative { r.r9 as usize } else { 0usize };
                 let Ok(serve) = CString::new(file.clone()) else {
                     r.rax = 0;
                     return;
@@ -2966,15 +2994,24 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
                         r.rcx as usize,
                         serve.as_ptr() as usize,
                         r.r8 as usize,
-                        r.r9 as usize,
+                        serve_flag,
                         0,
                     )
                 };
                 let status = mem::u32(r.rcx as usize).unwrap_or(0);
                 let size = mem::u64(r.r8 as usize).unwrap_or(0);
-                if log_source && PLAYLIST_LOGGED.fetch_add(1, Ordering::Relaxed) < 64 {
+                let reopen = {
+                    let mut held = SERVED_LEAF_REOPENS
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    let map = held.get_or_insert_with(HashMap::new);
+                    let entry = map.entry(leaf.to_string()).or_insert(0);
+                    *entry += 1;
+                    entry.saturating_sub(1)
+                };
+                if log_source && PLAYLIST_LOGGED.fetch_add(1, Ordering::Relaxed) < 128 {
                     log(&format!(
-                        "[playlist] source=\"{source}\" donor={} station=0x{station:08x} \"{key}\" -> \"{file}\" ret=0x{ret:x} status=0x{status:08x} size=0x{size:x}",
+                        "[playlist] source=\"{source}\" donor={} station=0x{station:08x} reopen={reopen} \"{key}\" -> \"{file}\" ret=0x{ret:x} status=0x{status:08x} size=0x{size:x}",
                         if donor { "yes" } else { "no" }
                     ));
                     if let Some(meta) = crate::library::describe(&leaf) {
@@ -3356,6 +3393,33 @@ fn scan_handle_table(id: u32) {
 }
 
 static SEEN_SOUNDS: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
+
+/// `0x4F99710(sound)`: per-sound state machine. Printed only for a custom
+/// sound (name id at `+4` served by the library) so native traffic is free.
+/// This is the capture point for the station-switch jumpback: a re-prime
+/// shows as `state` returning to 1 or the block pointer/length (`+0x90/+0x94`
+/// `+0x98/+0xA0`) moving backwards after the switch.
+unsafe extern "C" fn before_sound_state(regs: *mut Regs) {
+    let sound = unsafe { &*regs }.rcx as usize;
+    if sound < 0x10000 {
+        return;
+    }
+    let id = u32_at(sound + 4).unwrap_or(0);
+    if crate::library::custom_name(id).is_none() {
+        return;
+    }
+    let state = u32_at(sound + 0xC).unwrap_or(0);
+    let voice = u8_at(sound + 0xA8).map(|b| b as i8).unwrap_or(0);
+    let base = u32_at(sound + 0x90).unwrap_or(0);
+    let len = u32_at(sound + 0x94).unwrap_or(0);
+    let stride = u32_at(sound + 0x98).unwrap_or(0);
+    let ptr = u64_at(sound + 0xA0).unwrap_or(0);
+    let release = u8_at(sound + 0xAA).unwrap_or(0);
+    log(&format!(
+        "[voice] sound=0x{sound:x} id=0x{id:08x} state={state} voice={voice} \
+         base=0x{base:08x} len=0x{len:08x} stride=0x{stride:08x} ptr=0x{ptr:x} release={release}",
+    ));
+}
 
 /// `0xFC1B0(sound)`: dump the fields that identify a streamed sound. `+4` is the
 /// name id; `+0x90/+0x94/+0x98` are the resolved audio range. If these can be
@@ -3746,6 +3810,14 @@ pub fn install(base: usize) -> Result<String, String> {
             ENTRY_SET_OUTPUT_VOLUMES,
             before_submix,
             "audMixerSubmix::SetOutputVolumes",
+        );
+    }
+    if CONFIG.get().is_some_and(|c| c.trace_voice) {
+        place(
+            RVA_SOUND_STATE,
+            ENTRY_SOUND_STATE,
+            before_sound_state,
+            "stream sound state machine",
         );
     }
     if CONFIG.get().is_some_and(|c| {

@@ -10,11 +10,11 @@ category, so there is no need to carry or parse the stock 11 MB in the title.
 This tool reads that pair and writes `library.bin` next to the AWC files:
 
     python3 tools/build_runtime_library.py \
-        --family86 /tmp/library/family86_custom.bin \
-        --manifest /tmp/library/manifest.json \
-        --stock /tmp/family86.bin \
+        --family86 out/library/family86_custom.bin \
+        --manifest out/library/manifest.json \
+        --stock stock/family86.bin \
         --namespace "Core.RadioStation.flash_fm" \
-        --out /tmp/library/library.bin
+        --out out/library/library.bin
 
 For a multi-station bundle, build the station libraries in a fixed order and
 pass the cumulative `--data-shift` / `--row-shift` from the earlier stations.

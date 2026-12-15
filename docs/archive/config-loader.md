@@ -1,3 +1,5 @@
+> **Archived:** historical note kept for reference. Current docs are indexed in [`docs/README.md`](README.md) and the root [`README.md`](../../README.md).
+
 # Audio-config resource load path and buffer-substitution feasibility
 
 Status: **static analysis complete for the RPF read/decompress layer; the family-86/166

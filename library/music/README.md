@@ -1,34 +1,39 @@
-# Extended Radios library template
+# Extended Radios music library
 
-This folder is the input skeleton for the offline radio-library builder. Drop
-your own audio into the station folder you want, then run the interactive
-builder:
+This is the one user-facing source tree for the offline radio-library builder.
+Drop your own audio into the station folder you want, then run the interactive
+builder from the repository root:
 
 ```sh
 python3 tools/radio_builder.py
 ```
 
-The builder prepares a clone of this tree, analyses missing sidecars, encodes
-the AWCs, and writes a deployable bundle. **Audio and sidecars in this folder
-are ignored by git**; only the station folders, their `.gitkeep` files and this
-README are tracked.
+The builder prepares a separate copy under `library-work/prepared/`, analyses
+missing sidecars, encodes the AWCs, and writes a deployable bundle under
+`library-work/dist/` (or the output folder you choose). **Your audio and
+sidecars stay in your library tree and are ignored by git**; only the station
+folders, their `.gitkeep` files and this README are tracked.
 
 ## Quick start
 
-1. Copy the template somewhere writable (or use it directly; the builder never
-   modifies this tree):
-
-   ```sh
-   cp -r library-template library-work/music
-   ```
-
-2. Add audio to one or more station folders:
+1. Add audio to one or more station folders:
 
    ```text
-   library-work/music/flash_fm/Midnight Drive.mp3
-   library-work/music/cocoteo_fm/Mariposas.mp3
-   library-work/music/gloriana_blues/...
+   library/music/flash_fm/Midnight Drive.mp3
+   library/music/cocoteo_fm/Mariposas.mp3
+   library/music/gloriana_blues/...
    ```
+
+   Audio is never modified in place.
+
+2. Make sure the runtime is built if you are working from source:
+
+   ```sh
+   ./build.sh
+   ```
+
+   This writes the clean runtime to `dist/`:
+   `extended-radios.dll` and `extended-radios.ini`.
 
 3. Run the interactive wrapper:
 
@@ -36,29 +41,71 @@ README are tracked.
    python3 tools/radio_builder.py
    ```
 
-   It auto-detects `library-work/music` when it has audio, otherwise it uses
-   this template folder. It asks for the working/output folders, stock/game
-   source and preparation options, then streams the prepare and build logs.
+   It auto-detects `library/music/`, asks for the prepared/output folders,
+   stock/game source and preparation options, then streams the prepare and
+   build logs. Use `--non-interactive` and flags for automation.
 
-4. Copy the **contents** of the generated output folder into the game's
-   `mods` folder and tune to the stations you filled.
+4. Copy the **contents** of the generated output folder into the game's `mods`
+   folder and tune to the stations you filled.
 
 ## Manual workflow
 
 If you prefer explicit commands:
 
 ```sh
-python3 tools/prepare_audio.py library-work/music library-work/prepared
+python3 tools/prepare_audio.py library/music library-work/prepared
 python3 tools/build_bundle.py \
   --target library-work/prepared \
   --out library-work/dist \
-  --stock-dir stock
+  --game-dir /path/to/GTA6
 ```
 
-`--game-dir /path/to/GTA6` works instead of `--stock-dir` when you have the
-game's `audio.rpf` and executable. The native RPF reader is the default; no
-gta6x checkout and no executable copy are needed. The legacy
-`--gta6x-dir`/`GTA6X_DIR` path is only a fallback.
+`--stock-dir stock` works instead of `--game-dir` when you already have
+decoded `family86.bin` and `family166.bin`. With `--game-dir`, the native RPF
+reader extracts them from `audio.rpf` and uses the matching game executable to
+decrypt the directory; no gta6x checkout and no executable copy are needed.
+The legacy `--gta6x-dir` / `GTA6X_DIR` backend is only a fallback.
+
+The builder needs `dist/extended-radios.dll` and
+`dist/extended-radios.ini` (from `./build.sh`) unless you pass `--dll` and
+`--ini` explicitly.
+
+The interactive builder saves your chosen paths and options for the next run
+(to `builder.config.json` in a packaged `radios-builder` folder, or to the
+ignored `extended-radios.local.json` in the repository). You can also edit the
+file directly:
+
+```json
+{
+  "game_dir": "/path/to/GTA6",
+  "stock_dir": "/path/to/decoded-stock",
+  "gta6x_dir": "/path/to/gta6-explorer",
+  "native_ref_dir": "/path/to/native-references"
+}
+```
+
+`EXTENDED_RADIOS_GAME_DIR` and `EXTENDED_RADIOS_STOCK_DIR` override the file;
+command-line flags override both. `<station>/station.json` is optional for
+custom station folders.
+
+## Requirements
+
+- Python 3.10+ and `ffmpeg` / `ffprobe` on `PATH`.
+- NumPy is optional but strongly recommended for BPM/energy/beat analysis.
+  Without it, preparation still writes the audio and a minimal sidecar with
+  title/artist/duration, and the builder uses generic 120 BPM/energy markers.
+  Install it into the same interpreter:
+
+  ```sh
+  python3 -m pip install numpy
+  ```
+
+  `tools/radio_builder.py` prints the exact interpreter and install command
+  when it detects the mismatch. Minimal sidecars are re-analysed automatically
+  on a later run once NumPy is importable; other existing sidecars are left
+  alone.
+- Stock config: `--game-dir` or `--stock-dir`. Game data and stock config are
+  never committed to the repository.
 
 ## What preparation does
 
@@ -67,25 +114,11 @@ gta6x checkout and no executable copy are needed. The legacy
 - trims leading and trailing silence,
 - applies a short fade-out clamped to half the track,
 - normalises the whole track to the native-reference loudness (the median of
-  `samples/native_ref/**/*.wav`, with a -9.0 LUFS fallback),
+  `samples/native_ref/**/*.wav` when at least three references exist,
+  otherwise the built-in -11.5 LUFS / -1.0 dBTP default),
 - writes a 48 kHz stereo copy in the same container format,
 - copies an existing `<stem>.meta` sidecar (refreshing only a stored duration),
 - generates a missing `.meta` with `tools/analyze_audio.py`.
-
-If NumPy is not importable in the Python running the tools, preparation still
-writes the audio and a **minimal** sidecar with title/artist/duration; the
-builder then uses its generic 120 BPM/energy fallback. Install NumPy into the
-same interpreter for real BPM/energy markers:
-
-```sh
-python3 -m pip install numpy
-# or, if python3 is a different interpreter:
-python -m pip install numpy
-```
-
-`tools/radio_builder.py` prints the exact interpreter and install command when
-it detects the mismatch. Minimal sidecars are re-analysed automatically on a
-later run once NumPy is importable; other existing sidecars are left alone.
 
 Use `--no-analyze` to leave missing sidecars absent, or `--overwrite` to
 re-prepare existing audio.
@@ -95,16 +128,16 @@ re-prepare existing audio.
 A sidecar is optional; the builder falls back to the filename and an unknown
 artist. For good mood, beat and dance behaviour, add a `<stem>.meta` file or
 let the analyzer generate one. The schema is documented in
-[`docs/song-meta.md`](../docs/song-meta.md).
+[`docs/song-meta.md`](../../docs/song-meta.md).
 
 ## Output layout
 
-The built bundle has one folder per station, with the AWCs and that station's
-runtime library together:
+The built bundle has the clean runtime plus one folder per station, with the
+AWCs and that station's runtime library together:
 
 ```text
-dist/
-  extended-radios-probe.dll
+library-work/dist/
+  extended-radios.dll
   extended-radios.ini
   extended-radios/
     flash_fm/
@@ -114,6 +147,9 @@ dist/
     cocoteo_fm/
       ...
       library.bin
+  manifest.json
+  report.txt
+  README.txt
 ```
 
 The DLL installs each station's `library.bin`, registers its wrappers against
@@ -183,6 +219,6 @@ short and ASCII-safe if you want the leaf to stay predictable.
 
 ## Licensing and data hygiene
 
-Do not commit copyrighted audio or game data. The template folders are empty
-on purpose; `.gitkeep` keeps them in git. Prepared audio, sidecars and built
-bundles belong in ignored working folders.
+Do not commit copyrighted audio, sidecars or game data. The station folders
+track only `.gitkeep`; prepared audio, sidecars and built bundles belong in
+ignored working folders (`library-work/`, `dist/`, `probe/archive/`).

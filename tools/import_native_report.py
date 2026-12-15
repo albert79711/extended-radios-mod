@@ -2,7 +2,7 @@
 """Reduce a gta6x native radio report to the compact slot -> AWC table.
 
     python3 tools/import_native_report.py \
-        --report /tmp/opencode/research/native_report.json \
+        --report native_report.json \
         --out catalog/native_slots.json
 
 The full report is large (tens of MiB). This keeps only what the mod needs to

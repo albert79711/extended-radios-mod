@@ -1,10 +1,11 @@
+> **Status:** implemented in `tools/analyze_audio.py` and used by `tools/prepare_audio.py`; this note keeps the prototype/design details and evaluation results.
+
 # Offline audio analysis for custom radio tracks
 
-Status: research + prototype, 2026-12-12.  
 Prototype: [`tools/analyze_audio.py`](../../tools/analyze_audio.py).  
-Test outputs: `/tmp/opencode/analyzer-test/`.  
 Scope: BPM, beat/downbeat, energy, intro/outro, section/DJ hints for the
-per-song `.meta` sidecar. No runtime or builder changes were made.
+per-song `.meta` sidecar. The analyzer is now wired into preparation; this note
+keeps the design/evaluation details.
 
 ## 1. Executive summary
 
@@ -231,7 +232,7 @@ python3 tools/analyze_audio.py samples/source/song.mp3
 
 # Write a sidecar-shaped fragment, leaving the source untouched
 python3 tools/analyze_audio.py samples/source/song.mp3 \
-  -o /tmp/opencode/analyzer-test/song.meta.json
+  -o the analyzer output directorysong.meta.json
 
 # BPM/energy/intro/outro only, for the current builder's BPM path
 python3 tools/analyze_audio.py samples/source/song.mp3 --no-beats
@@ -246,11 +247,11 @@ Commands:
 
 ```sh
 python3 tools/analyze_audio.py samples/source/99instrumentals-acoustic-guitar-648253.mp3 \
-  -o /tmp/opencode/analyzer-test/99instrumentals-acoustic-guitar-648253.json
+  -o the analyzer output directory99instrumentals-acoustic-guitar-648253.json
 python3 tools/analyze_audio.py samples/source/arctsound-suspense-dark-647921.mp3 \
-  -o /tmp/opencode/analyzer-test/arctsound-suspense-dark-647921.json
+  -o the analyzer output directoryarctsound-suspense-dark-647921.json
 python3 tools/analyze_audio.py samples/source/gr0za-christmas-christmas-music-639246.mp3 \
-  -o /tmp/opencode/analyzer-test/gr0za-christmas-christmas-music-639246.json
+  -o the analyzer output directorygr0za-christmas-christmas-music-639246.json
 ```
 
 The analyzer took 0.42–1.52 s per file (the DP metrical check adds one beat
@@ -311,7 +312,7 @@ would visibly drift. The analyzer's output is a better starting point.
 
 ### 5.3 Synthetic click-track sanity check
 
-To validate the metrical-level logic, `/tmp/opencode/analyzer-test/synthetic/`
+To validate the metrical-level logic, `the analyzer output directorysynthetic/`
 contains 20 s click tracks at 60, 72, 90, 100, 120, 140, 160 and 180 BPM, each
 with a weaker offbeat at half the beat period. The analyzer chose:
 
@@ -429,9 +430,9 @@ Encoder delay/padding can create a small mismatch (not seen on these files).
 
 ### 7.1 Primary path: permissive pure-Rust DSP
 
-Add an `analysis` module to the existing `rust-cli/` scaffold (which is
-currently dependency-free). The module can be feature-gated so the phase-0
-front end still builds offline:
+Add an `analysis` module to a portable CLI scaffold (the removed phase-0
+scaffold, documented in `docs/archive/portable-cli.md`, was dependency-free).
+The module can be feature-gated so a future front end still builds offline:
 
 | Stage | Crate | License | Notes |
 |---|---|---|---|

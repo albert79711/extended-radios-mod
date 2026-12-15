@@ -1,8 +1,10 @@
+> **Archived:** historical note kept for reference. Current docs are indexed in [`docs/README.md`](README.md) and the root [`README.md`](../../README.md).
+
 # Porting the RPF9 / audio-config extractor into the builder
 
 Status: research + working prototype. `tools/rpf_audio.py` exists and was tested
 against the local 1.0.2.1 Scarlett dump. `tools/build_bundle.py` was **not**
-modified. No game data was written outside `/tmp/opencode/rpf-audio-test/`.
+modified. No game data was written outside `a local temp test directory`.
 
 ## Recommendation (short version)
 
@@ -25,7 +27,7 @@ Do not delete `tools/gta6x_extract.py` yet.
 
 Checked:
 
-* `/workshop/title_game_mods/base_game_binaries/explorer/LICENSE`
+* `a local gta6-explorer checkout (MIT LICENSE)`
   — MIT, Copyright (c) 2026 HolyRoses.
 * `.../explorer/THIRD_PARTY_NOTICES.md`
   — the RPF9 cipher in `gta6x/rpf9_crypto.py`, encrypted framing in
@@ -172,8 +174,8 @@ The module refuses:
 ## 4. Test results
 
 Environment: Python 3.14.4, Linux, local dump at
-`/workshop/title_game_mods/base_game_binaries/base_game/`. Inputs were read
-only; all outputs are under `/tmp/opencode/rpf-audio-test/`.
+`a local game dump`. Inputs were read
+only; all outputs are under `a local temp test directory`.
 
 ### Directory parity
 
@@ -220,14 +222,14 @@ python3 tools/rpf_audio.py inspect \
   --archive .../base_game/audio.rpf --exe .../base_game/game_scarlett_master.exe --json
 python3 tools/rpf_audio.py stock \
   --audio-rpf .../base_game/audio.rpf --exe .../base_game/game_scarlett_master.exe \
-  --output-dir /tmp/opencode/rpf-audio-test/stock-port
+  --output-dir a local temp test directorystock-port
 python3 tools/gta6x_extract.py --gta6x-dir .../explorer \
   --archive .../base_game/audio.rpf --entry 14 \
-  --output /tmp/opencode/rpf-audio-test/stock-gta6x/audio14.rpf \
+  --output a local temp test directorystock-gta6x/audio14.rpf \
   --exe .../base_game/game_scarlett_master.exe
 # ... then entries 6 and 15 from audio14.rpf
-sha256sum /tmp/opencode/rpf-audio-test/stock-port/*.bin \
-          /tmp/opencode/rpf-audio-test/stock-gta6x/*.bin
+sha256sum a local temp test directorystock-port/*.bin \
+          a local temp test directorystock-gta6x/*.bin
 ```
 
 ---
@@ -370,4 +372,4 @@ Notes on the diff:
 * Added: `docs/research/rpf-audio-port.md` (this file)
 * Not modified: `tools/build_bundle.py`, `tools/gta6x_extract.py`, game data,
   upstream explorer
-* Test outputs: `/tmp/opencode/rpf-audio-test/` (not part of the repository)
+* Test outputs: `a local temp test directory` (not part of the repository)

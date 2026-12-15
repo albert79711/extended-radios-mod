@@ -29,9 +29,9 @@ Command line::
 
     python3 tools/rpf_audio.py inspect --archive audio.rpf --exe game.exe
     python3 tools/rpf_audio.py extract --archive audio.rpf --exe game.exe \\
-        --entry 14 --output /tmp/audio14.rpf
+        --entry 14 --output audio14.rpf
     python3 tools/rpf_audio.py stock --audio-rpf audio.rpf --exe game.exe \\
-        --output-dir /tmp/stock
+        --output-dir stock
 
 What is ported
 --------------

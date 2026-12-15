@@ -1,12 +1,14 @@
+> **Archived:** probe-era note kept for reference. Current setup is in the root README.
+
 # Installing custom audio-config buffers
 
 > Status: the read-level install below is **not reachable** because the config
 > loads before the DLL. The implemented route patches the live category tables
-> instead; see [`runtime-library.md`](runtime-library.md). This page keeps the
+> instead; see [`runtime-library.md`](../runtime-library.md). This page keeps the
 > loader evidence that led there.
 
 The offline builder now produces a valid family-86/166 pair with `song1..song100`
-(see [`identity-chain.md`](identity-chain.md)). The remaining piece is installing
+(see [`identity-chain.md`](../identity-chain.md)). The remaining piece is installing
 those buffers at runtime without an RPF.
 
 ## What the loader research found
@@ -37,7 +39,7 @@ The declared decoded size comes from the entry vtable `+0xa0` →
 image; the risk is a stale declared size causing the consumer to allocate less
 than the patched resource needs.
 
-The full call graph is in [`research/config-loader.md`](research/config-loader.md).
+The full call graph is in [`research/config-loader.md`](config-loader.md).
 
 ## Running the probe
 

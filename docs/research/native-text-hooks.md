@@ -1,3 +1,5 @@
+> **Status:** implemented in `probe/src/ui.rs`; see [`../runtime-library.md`](../runtime-library.md) and [`../song-meta.md`](../song-meta.md).
+
 # Native song/artist text hooks (1.0.2.1)
 
 Two shipping mods solve the "song title and artist on the radio wheel" problem
@@ -8,7 +10,7 @@ we do **not** use, but their text hooks are directly relevant.
   repo, reference only)
 * `EmberReD/viceradio` (ViceHook, Rust; AGPL-3.0-only, reference only)
 
-The reference trees are under `/workshop/title_game_mods/references/`.
+The reference trees were local research checkouts and are not part of this repository.
 
 ## Preferred: the native song/artist getters
 

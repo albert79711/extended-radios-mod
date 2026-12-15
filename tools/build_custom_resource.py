@@ -19,7 +19,7 @@ Example:
     python3 tools/build_custom_resource.py \
         --family86 family86.bin --family166 family166.bin \
         --station 0x89290e4e --name song1 --seconds 215.5 \
-        --out-dir /tmp/song1 --gta6x ../base_game_binaries/explorer
+        --out-dir out/song1 --gta6x /path/to/gta6-explorer
 
 The tool writes `family86_custom.bin`, `family166_custom.bin` and
 `manifest.json`, then validates the new station path and provider duration with

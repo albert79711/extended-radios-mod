@@ -27,7 +27,7 @@ known-good loose-AWC profile: 128k CBR is silent above ~160 s, while 120k has
 been verified through 308.6 s / 11 blocks.
 
 The tool also builds the family-86/166 records and the runtime libraries, then
-optionally copies the probe DLL/config and writes a bundle report. It does not
+copies the runtime DLL/config from dist/ and writes a bundle report. It does not
 modify any RPF and does not include stock config/audio in the repository.
 
 The stock resources are not in the repo. Pass either:
@@ -40,12 +40,15 @@ The stock resources are not in the repo. Pass either:
 Example, straight from an installed game dump:
 
     python3 tools/build_bundle.py \\
-        --target ~/Music/gta-radio \\
+        --target library-work/prepared \\
         --game-dir ~/Games/GTA6 \\
-        --out ~/gta-radio-bundle
+        --out library-work/dist
+
+The clean runtime (extended-radios.dll + extended-radios.ini) is taken
+from dist/ (built by ./build.sh) unless --dll / --ini are supplied.
 
     # bundle/
-    #   extended-radios-probe.dll
+    #   extended-radios.dll
     #   extended-radios.ini
     #   extended-radios/<station>/library.bin
     #   extended-radios/<station>/<leaf>.awc
@@ -76,6 +79,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 import awc_mux  # noqa: E402
+import local_config  # noqa: E402
 import build_runtime_library  # noqa: E402
 import make_awc_from_audio  # noqa: E402
 import radio_meta  # noqa: E402
@@ -557,27 +561,27 @@ def run(cmd: list[str], what: str, cwd: Path | None = None) -> None:
 
 def copy_runtime(out: Path, stations: list[dict], args: argparse.Namespace) -> list[str]:
     warnings: list[str] = []
-    dll = Path(args.dll).expanduser() if args.dll else (
-        ROOT / "probe/target/x86_64-pc-windows-msvc/release/extended_radios_probe.dll"
-    )
-    if dll.is_file():
-        shutil.copy2(dll, out / "extended-radios-probe.dll")
-    else:
-        warnings.append(
-            f"probe DLL not found ({dll}); copy extended-radios-probe.dll manually"
+    default_dll = ROOT / "dist" / "extended-radios.dll"
+    default_ini = ROOT / "dist" / "extended-radios.ini"
+    dll = Path(args.dll).expanduser() if args.dll else default_dll
+    if not dll.is_file():
+        raise SystemExit(
+            f"runtime DLL not found: {dll}. Run ./build.sh to create dist/ or pass --dll FILE."
         )
+    shutil.copy2(dll, out / "extended-radios.dll")
 
-    ini = Path(args.ini).expanduser() if args.ini else ROOT / "probe/config-library.ini"
-    if ini.is_file():
-        text = ini.read_text()
-        text = re.sub(r"(?m)^library_station\s*=.*\n?", "", text)
-        # Do not bake relative paths into the INI. The DLL resolves the
-        # defaults beside itself, which is what the AWC serve hook needs.
-        text = re.sub(r"(?m)^library_dir\s*=.*\n?", "", text)
-        text = re.sub(r"(?m)^library_awc_dir\s*=.*\n?", "", text)
-        (out / "extended-radios.ini").write_text(text)
-    else:
-        warnings.append(f"config ini not found ({ini}); copy extended-radios.ini manually")
+    ini = Path(args.ini).expanduser() if args.ini else default_ini
+    if not ini.is_file():
+        raise SystemExit(
+            f"runtime INI not found: {ini}. Run ./build.sh to create dist/ or pass --ini FILE."
+        )
+    text = ini.read_text()
+    text = re.sub(r"(?m)^library_station\s*=.*\n?", "", text)
+    # Do not bake relative paths into the INI. The DLL resolves the
+    # defaults beside itself, which is what the AWC serve hook needs.
+    text = re.sub(r"(?m)^library_dir\s*=.*\n?", "", text)
+    text = re.sub(r"(?m)^library_awc_dir\s*=.*\n?", "", text)
+    (out / "extended-radios.ini").write_text(text)
     return warnings
 
 
@@ -643,7 +647,7 @@ def write_report(
 
 Copy the contents of this folder into the game's `mods` folder:
 
-  extended-radios-probe.dll
+  extended-radios.dll
   extended-radios.ini
   extended-radios/<station>/library.bin
   extended-radios/<station>/<leaf>.awc
@@ -664,39 +668,24 @@ per-song details.
 
 
 def find_gta6x(explicit: str | None) -> Path | None:
-    """Return a gta6x checkout directory, or None when the package is installed."""
+    """Return a configured gta6x checkout, or None when the package is installed."""
     if explicit:
         candidate = Path(explicit).expanduser().resolve()
+    else:
+        configured = local_config.path_setting("gta6x_dir")
+        candidate = configured.expanduser().resolve() if configured else None
+    if candidate is not None:
         if (candidate / "gta6x").is_dir():
             return candidate
-        raise SystemExit(f"--gta6x-dir {candidate} does not contain the gta6x package")
-
-    env = os.environ.get("GTA6X_DIR")
-    if env:
-        candidate = Path(env).expanduser().resolve()
-        if (candidate / "gta6x").is_dir():
-            return candidate
-        raise SystemExit(f"GTA6X_DIR={env} does not contain the gta6x package")
-
-    candidates = [
-        ROOT.parent / "base_game_binaries/explorer",
-        ROOT.parent / "explorer",
-        ROOT.parent / "gta6-explorer",
-        ROOT.parent.parent / "base_game_binaries/explorer",
-        Path.cwd() / "base_game_binaries/explorer",
-        Path.cwd() / "explorer",
-    ]
-    for candidate in candidates:
-        if (candidate / "gta6x").is_dir():
-            return candidate.resolve()
+        raise SystemExit(f"gta6x checkout {candidate} does not contain the gta6x package")
     if importlib.util.find_spec("gta6x") is not None:
         return None  # installed package; `python -m gta6x` works from anywhere
-    searched = "\n  ".join(str(path) for path in candidates)
     raise SystemExit(
         "gta6x checkout not found. Auto-extraction needs the gta6x package "
         "(the RPF9/zlib decoder). Pass --gta6x-dir /path/to/gta6-explorer, "
-        "set GTA6X_DIR, install the package, or use --stock-dir with already "
-        "decoded family86.bin/family166.bin.\nSearched:\n  " + searched
+        "set EXTENDED_RADIOS_GTA6X_DIR/GTA6X_DIR, add gta6x_dir to "
+        "extended-radios.local.json, install the package, or use --stock-dir "
+        "with already decoded family86.bin/family166.bin."
     )
 
 
@@ -705,6 +694,9 @@ def temporary_parent(explicit: str | None) -> Path:
     candidates: list[Path] = []
     if explicit:
         candidates.append(Path(explicit).expanduser())
+    configured_temp = local_config.path_setting("temp_dir")
+    if configured_temp is not None:
+        candidates.append(configured_temp)
     system = Path(tempfile.gettempdir())
     candidates.append(system)
     # Windows: %TEMP%; Unix: /tmp; if neither exists, use the user's cache.
@@ -745,7 +737,8 @@ def extract_stock(args: argparse.Namespace, out: Path) -> tuple[Path, Path]:
     if audio_rpf is None:
         raise SystemExit(
             "stock resources are not decoded. Pass --game-dir DIR (DIR/audio.rpf + "
-            "DIR/game_scarlett_master.exe), --audio-rpf FILE, or --stock-dir DIR."
+            "DIR/game_scarlett_master.exe), --audio-rpf FILE, or --stock-dir DIR; "
+            "or set game_dir/stock_dir in extended-radios.local.json."
         )
     if not audio_rpf.is_file():
         raise SystemExit(f"audio.rpf not found: {audio_rpf}")
@@ -1122,7 +1115,7 @@ def main() -> int:
         help="parallel AWC encodes; 0 = auto (up to 16), 1 = sequential",
     )
     ap.add_argument("--bitrate", type=int, default=DEFAULT_BITRATE)
-    ap.add_argument("--dll", help="probe DLL to copy into the bundle")
+    ap.add_argument("--dll", help="runtime DLL to copy into the bundle")
     ap.add_argument("--ini", help="config INI to copy into the bundle")
     ap.add_argument("--no-decode", action="store_true", help="skip Opus sample decoding")
     ap.add_argument("--keep-build", action="store_true", help="keep family bins and batch meta under <out>/build")
@@ -1159,10 +1152,19 @@ def main() -> int:
 
     stock86 = Path(args.family86).expanduser() if args.family86 else None
     stock166 = Path(args.family166).expanduser() if args.family166 else None
-    if args.stock_dir:
-        stock_dir = Path(args.stock_dir).expanduser()
+    stock_dir_arg = args.stock_dir
+    if not stock_dir_arg:
+        configured_stock = local_config.path_setting("stock_dir")
+        if configured_stock is not None:
+            stock_dir_arg = str(configured_stock)
+    if stock_dir_arg:
+        stock_dir = Path(stock_dir_arg).expanduser()
         stock86 = stock86 or stock_dir / "family86.bin"
         stock166 = stock166 or stock_dir / "family166.bin"
+    if not args.game_dir and not args.audio_rpf and not args.family86 and not args.family166:
+        configured_game = local_config.path_setting("game_dir")
+        if configured_game is not None:
+            args.game_dir = str(configured_game)
     if not stock86 or not stock86.is_file() or not stock166 or not stock166.is_file():
         stock86, stock166 = extract_stock(args, args.out)
     stock86 = stock86.resolve()

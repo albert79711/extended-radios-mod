@@ -1,10 +1,12 @@
+> **Archived:** historical note kept for reference. Current docs are indexed in [`docs/README.md`](README.md) and the root [`README.md`](../../README.md).
+
 # ViceHook API: what it does and does not expose
 
 Inspected 2026-12-11:
 
 * `Kerosene/sdk/vicehook` — the 0.3.2 `larp-support` SDK bundled with Kerosene.
 * `0x000NULL/vicehook` — upstream v0.6 (MIT), cloned under
-  `/workshop/title_game_mods/references/vicehook`.
+  `a local vicehook reference checkout`.
 
 ## Exports
 

@@ -30,7 +30,7 @@ Pipeline (all pure NumPy):
 Examples::
 
     python3 tools/analyze_audio.py track.mp3
-    python3 tools/analyze_audio.py track.mp3 -o /tmp/track.meta.json
+    python3 tools/analyze_audio.py track.mp3 -o track.meta.json
     python3 tools/analyze_audio.py track.mp3 --no-beats --section-beats 64
 
 The analyzer never writes beside the source file unless ``--out`` points there.

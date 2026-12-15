@@ -1,3 +1,5 @@
+> **Status:** findings implemented via UI hooks and family-166 provider/wave records; current runtime details are in [`../runtime-library.md`](../runtime-library.md).
+
 # Radio identity: title, artist and duration
 
 Target: `game_scarlett_master.exe` 1.0.2.1, image base `0x140000000`.
@@ -144,7 +146,7 @@ Do not expect family-86 to provide a title/artist string. It does not.
 The alternative audio route (ViceRadio) is a deck sound takeover with a PCM
 ring buffer. It is reference only and **not** our fallback: it replaces the
 deck's source, which is invasive when many sources share a native station. See
-[`custom-radio-reference.md`](custom-radio-reference.md).
+[`custom-radio-reference.md`](../archive/custom-radio-reference.md).
 
 ## Open questions
 

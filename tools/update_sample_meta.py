@@ -22,8 +22,8 @@ Example:
 
 Or apply a real analysis produced by `tools/analyze_audio.py`:
 
-    python3 tools/analyze_audio.py song.mp3 --no-beats -o /tmp/song.meta.json
-    python3 tools/update_sample_meta.py samples/flash_fm --analysis /tmp/song.meta.json
+    python3 tools/analyze_audio.py song.mp3 --no-beats -o song.meta.json
+    python3 tools/update_sample_meta.py samples/flash_fm --analysis song.meta.json
 """
 from __future__ import annotations
 

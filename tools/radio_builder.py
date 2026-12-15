@@ -5,7 +5,7 @@ Run it from the repository root:
 
     python3 tools/radio_builder.py
 
-It prompts for a source tree (default: ``library-template``), a prepared
+It prompts for a source tree (default: ``library/music``), a prepared
 working tree, a bundle output folder and the stock/game source, then runs
 ``prepare_audio.py`` and ``build_bundle.py`` while streaming colour-coded logs.
 
@@ -22,8 +22,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import local_config
+
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_SOURCE = ROOT / "library-template"
+DEFAULT_SOURCE = ROOT / "library" / "music"
 DEFAULT_PREPARED = ROOT / "library-work" / "prepared"
 DEFAULT_OUT = ROOT / "library-work" / "dist"
 STOCK_DIR = ROOT / "stock"
@@ -179,25 +181,35 @@ def station_audio(source: Path) -> list[tuple[str, int]]:
 
 def default_source() -> Path:
     for candidate in (
-        ROOT / "library-work" / "music",
-        ROOT / "library-template",
         ROOT / "library" / "music",
-        ROOT / "music",
     ):
         if station_audio(candidate):
             return candidate
     return DEFAULT_SOURCE
 
 
-def find_game_dir() -> Path | None:
-    candidates = [
-        ROOT.parent / "base_game_binaries" / "base_game",
-        ROOT.parent / "base_game",
-        Path.cwd() / "base_game",
-    ]
-    for path in candidates:
-        if (path / "audio.rpf").is_file() and (path / "game_scarlett_master.exe").is_file():
-            return path
+def detect_packaged_game_dir() -> Path | None:
+    """When installed as <game>/radios-builder, detect the parent game folder."""
+    if ROOT.name.lower() != "radios-builder":
+        return None
+    parent = ROOT.parent
+    if validate_game_dir(parent):
+        return parent
+    return None
+
+
+def configured_game_dir() -> Path | None:
+    path = local_config.path_setting("game_dir")
+    if path is not None:
+        return path if validate_game_dir(path) else None
+    packaged = detect_packaged_game_dir()
+    return packaged
+
+
+def configured_stock_dir() -> Path | None:
+    path = local_config.path_setting("stock_dir")
+    if path is not None:
+        return path if validate_stock_dir(path) else None
     return None
 
 
@@ -221,22 +233,35 @@ def choose_stock(args: argparse.Namespace, interactive: bool) -> tuple[str, Path
             raise SystemExit(f"--game-dir {path} needs audio.rpf and game_scarlett_master.exe")
         return "game", path
 
-    detected_game = find_game_dir()
-    if validate_stock_dir(STOCK_DIR):
-        if not interactive or ask_yes_no(
-            f"Use decoded stock config in {STOCK_DIR}?", default=True
-        ):
-            return "stock", STOCK_DIR
-    if detected_game is not None:
-        if not interactive or ask_yes_no(
-            f"Extract stock config from {detected_game}?", default=True
-        ):
-            return "game", detected_game
-    if not interactive:
-        raise SystemExit("no stock config: pass --stock-dir or --game-dir")
+    configured_stock = configured_stock_dir()
+    configured_game = configured_game_dir()
+    repo_stock = STOCK_DIR if validate_stock_dir(STOCK_DIR) else None
 
-    warn("no decoded stock/ pair or game folder was detected")
-    game = ask_path("Game folder containing audio.rpf", detected_game or ROOT.parent, must_exist=True)
+    for candidate in (configured_stock, repo_stock):
+        if candidate is not None:
+            source = "local config/env" if candidate == configured_stock else "repo stock/"
+            if not interactive or ask_yes_no(
+                f"Use decoded stock config in {candidate} ({source})?", default=True
+            ):
+                return "stock", candidate
+    if configured_game is not None:
+        if not interactive or ask_yes_no(
+            f"Extract stock config from {configured_game}?", default=True
+        ):
+            return "game", configured_game
+    if not interactive:
+        raise SystemExit(
+            "no stock config: pass --stock-dir or --game-dir, set a game_dir/"
+            "stock_dir path in extended-radios.local.json, or set "
+            "EXTENDED_RADIOS_GAME_DIR / EXTENDED_RADIOS_STOCK_DIR"
+        )
+
+    warn("no configured or repo-local stock config was found")
+    game = ask_path(
+        "Game folder containing audio.rpf",
+        configured_game or Path.cwd(),
+        must_exist=True,
+    )
     if not validate_game_dir(game):
         raise SystemExit(f"{game} does not contain audio.rpf + game_scarlett_master.exe")
     return "game", game
@@ -313,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", help="bundle output folder")
     ap.add_argument("--stock-dir", help="folder with decoded family86.bin/family166.bin")
     ap.add_argument("--game-dir", help="game folder with audio.rpf + game_scarlett_master.exe")
-    ap.add_argument("--dll", help="probe DLL to copy into the bundle")
+    ap.add_argument("--dll", help="runtime DLL to copy into the bundle")
     ap.add_argument("--ini", help="config INI to copy into the bundle")
     ap.add_argument("--jobs", type=int, default=None, help="parallel jobs (default: auto)")
     ap.add_argument("--encoder", choices=("auto", "ffmpeg", "libopus"), default=None)
@@ -328,6 +353,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--yes", action="store_true", help="skip the final confirmation")
     ap.add_argument("--dry-run", action="store_true", help="print commands without running them")
     ap.add_argument("--no-color", action="store_true", help="disable ANSI colours")
+    ap.add_argument("--no-save-config", action="store_true", help="do not save chosen paths/options")
     args = ap.parse_args(argv)
 
     _USE_COLOR = (
@@ -342,13 +368,24 @@ def main(argv: list[str] | None = None) -> int:
     print()
 
     interactive = not args.non_interactive
+    settings = local_config.load_local_config()
+    config_file = local_config.config_path()
+    if interactive and config_file.is_file():
+        dim(f"loaded saved options from {config_file}")
 
+    def cfg_path(key: str) -> Path | None:
+        value = settings.get(key)
+        if isinstance(value, str) and value.strip():
+            return Path(value).expanduser().resolve()
+        return None
+
+    default_source_path = cfg_path("source_dir") or default_source()
     if args.source:
         source = Path(args.source).expanduser().resolve()
     elif interactive:
-        source = ask_path("Source music tree", default_source(), must_exist=True)
+        source = ask_path("Source music tree", default_source_path, must_exist=True)
     else:
-        source = default_source()
+        source = default_source_path
     if not source.is_dir():
         raise SystemExit(f"source tree not found: {source}")
 
@@ -356,8 +393,8 @@ def main(argv: list[str] | None = None) -> int:
         print()
         fail(f"no audio found under {source}")
         print("  Add audio to one or more station folders, for example:")
-        print("    library-template/flash_fm/My Song.mp3")
-        print("  See library-template/README.md for the folder list.")
+        print("    library/music/flash_fm/My Song.mp3")
+        print("  See library/music/README.md for the folder list.")
         if not interactive:
             return 2
         while not station_audio(source):
@@ -367,18 +404,18 @@ def main(argv: list[str] | None = None) -> int:
     elif args.no_prepare and not station_audio(source):
         dim("source has no audio; will use the existing prepared tree")
 
+    default_prepared = cfg_path("prepared_dir") or DEFAULT_PREPARED
+    default_out = cfg_path("out_dir") or DEFAULT_OUT
     prepared = (
         Path(args.prepared).expanduser().resolve()
         if args.prepared
-        else (ask_path("Prepared working tree", DEFAULT_PREPARED, create=True) if interactive else DEFAULT_PREPARED)
+        else (ask_path("Prepared working tree", default_prepared) if interactive else default_prepared)
     )
     out = (
         Path(args.out).expanduser().resolve()
         if args.out
-        else (ask_path("Bundle output folder", DEFAULT_OUT, create=True) if interactive else DEFAULT_OUT)
+        else (ask_path("Bundle output folder", default_out) if interactive else default_out)
     )
-    prepared.mkdir(parents=True, exist_ok=True)
-    out.mkdir(parents=True, exist_ok=True)
     if prepared == source or source in prepared.parents or prepared in source.parents:
         raise SystemExit("prepared tree must be separate from the source tree")
     if out == prepared or prepared in out.parents:
@@ -395,8 +432,8 @@ def main(argv: list[str] | None = None) -> int:
             print()
             fail(f"no audio found under {source}")
             print("  Add audio to one or more station folders, for example:")
-            print("    library-template/flash_fm/My Song.mp3")
-            print("  See library-template/README.md for the folder list.")
+            print("    library/music/flash_fm/My Song.mp3")
+            print("  See library/music/README.md for the folder list.")
             return 2
     print()
     print(paint(BOLD, f"Found {sum(count for _, count in stations)} files in {len(stations)} station folders:"))
@@ -407,14 +444,33 @@ def main(argv: list[str] | None = None) -> int:
     if interactive and not args.no_prepare:
         do_prepare = ask_yes_no("Prepare the source tree now?", default=True)
 
-    overwrite = args.overwrite
-    fade_out = args.fade_out if args.fade_out is not None else 2.0
-    target_lufs = args.target_lufs or "auto"
-    analyze = not args.no_analyze
-    jobs = args.jobs
-    encoder = args.encoder or "auto"
-    skip_decode = args.skip_decode
-    keep_build = args.keep_build
+    def cfg_float(key: str, default: float) -> float:
+        value = settings.get(key)
+        try:
+            return float(value) if value is not None else default
+        except (TypeError, ValueError):
+            return default
+
+    def cfg_int(key: str) -> int | None:
+        value = settings.get(key)
+        try:
+            return int(value) if value is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    def cfg_bool(key: str, default: bool = False) -> bool:
+        value = settings.get(key)
+        return bool(value) if isinstance(value, bool) else default
+
+    overwrite = args.overwrite or cfg_bool("overwrite", False)
+    fade_out = args.fade_out if args.fade_out is not None else cfg_float("fade_out", 2.0)
+    target_lufs = args.target_lufs or str(settings.get("target_lufs") or "auto")
+    analyze = False if args.no_analyze else cfg_bool("analyze", True)
+    jobs = args.jobs if args.jobs is not None else cfg_int("jobs")
+    saved_encoder = str(settings.get("encoder") or "auto")
+    encoder = args.encoder or (saved_encoder if saved_encoder in {"auto", "ffmpeg", "libopus"} else "auto")
+    skip_decode = args.skip_decode or cfg_bool("skip_decode", False)
+    keep_build = args.keep_build or cfg_bool("keep_build", False)
 
     if do_prepare and interactive:
         print()
@@ -463,6 +519,32 @@ def main(argv: list[str] | None = None) -> int:
         if not ask_yes_no("Run this plan?", default=True):
             print("cancelled")
             return 0
+
+    if args.dry_run:
+        pass
+    else:
+        prepared.mkdir(parents=True, exist_ok=True)
+        out.mkdir(parents=True, exist_ok=True)
+        if not args.no_save_config:
+            updates: dict = {
+                "source_dir": str(source),
+                "prepared_dir": str(prepared),
+                "out_dir": str(out),
+                "fade_out": fade_out,
+                "target_lufs": target_lufs,
+                "analyze": analyze,
+                "encoder": encoder,
+                "jobs": jobs if jobs is not None else 0,
+                "skip_decode": skip_decode,
+                "keep_build": keep_build,
+                "overwrite": overwrite,
+            }
+            if stock_kind == "stock":
+                updates["stock_dir"] = str(stock_path)
+            else:
+                updates["game_dir"] = str(stock_path)
+            saved = local_config.save_local_config(updates)
+            dim(f"saved options to {saved}")
 
     if do_prepare:
         command: list[object] = [
@@ -520,7 +602,7 @@ def main(argv: list[str] | None = None) -> int:
     print("  2. Tune to each station you filled and let a track change.")
     print("  3. If something is silent, check extended-radios.log beside the DLL.")
     print()
-    print("Audio and prepared files stay outside git; only the template skeleton is tracked.")
+    print("Audio and prepared files stay outside git; only the library/music skeleton is tracked.")
     return 0
 
 

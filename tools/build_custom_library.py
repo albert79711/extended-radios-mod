@@ -9,10 +9,10 @@ provider/wave, duration and channel id, and one station entry.
 Example:
 
     python3 tools/build_custom_library.py \
-        --family86 /tmp/family86.bin --family166 /tmp/family166.bin \
+        --family86 stock/family86.bin --family166 stock/family166.bin \
         --station 0x89290e4e --count 100 --seconds 215.5 \
-        --out-dir /tmp/custom_library \
-        --gta6x ../base_game_binaries/explorer
+        --out-dir out/custom_library \
+        --gta6x /path/to/gta6-explorer
 
 The manifest is consumed by the future runtime installer and by
 `tools/make_test_awc.py`; this tool does not encode audio.

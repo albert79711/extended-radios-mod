@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "extended-radios-probe"
+name = "extended-radios"
 version = "0.15.3"
 dependencies = [
  "windows-sys",

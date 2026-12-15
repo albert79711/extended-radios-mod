@@ -1,11 +1,13 @@
+> **Reference:** static disassembly snapshot for build 1.0.2.1; not a status document.
+
 # Track map, registry, and metadata lookup table — static disassembly
 
-Binary: `/workshop/title_game_base/game_scarlett_master.exe` (Xbox/Scarlett 1.0.2.1,
+Binary: `game_scarlett_master.exe` (Xbox/Scarlett 1.0.2.1,
 PE x64, preferred base `0x140000000`). All addresses below are **RVAs**.
 
 Tooling: Python `pefile` + `capstone`; function boundaries cross-checked against `.pdata`
-(`RVA 0xABCF000`). The probe log `/workshop/title_game_mods/logs/extended-radios.log`
-(probe 0.11.3, 37-track Flash run) is used only as corroboration, not as the primary source.
+(`RVA 0xABCF000`). An earlier probe log (`extended-radios.log`, probe 0.11.3,
+37-track Flash run) is used only as corroboration, not as the primary source.
 
 Names such as `AddTrack` are descriptive; only the addresses are authoritative.
 

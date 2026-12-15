@@ -1,3 +1,5 @@
+> **Status:** implemented in `probe/src/radio.rs` (marker parser detour at `0x18718E0`); see [`../runtime-library.md`](../runtime-library.md).
+
 # Radio markers: parser, metadata source, and the beat consumer
 
 Target: `game_scarlett_master.exe` (Xbox/Scarlett 1.0.2.1, image base
@@ -115,7 +117,7 @@ the music/station records and wave-slot table, but **no raw `BEAT`/`TRACKID`
 tags**; the compiled marker child is still produced by the loader from its
 52-byte source records (or from the referenced AWC `0xBD` data).
 
-The local `base_game_binaries/explorer` can therefore extract/parse the config
+A local gta6-explorer checkout can therefore extract/parse the config
 (`music --config`) and the AWC `0xBD` chunks (`awc --radio`), but it does not
 yet decode the compiled `markers` child. That child remains the runtime/probe
 target; the config extraction is useful for station/song identity, payload
@@ -430,7 +432,7 @@ closest published material is:
 - **rage-tools-vi** AWC docs:
   <https://github.com/lynxnathan/rage-tools-vi/blob/main/docs/extraction/audio.md>.
   Chunk packing and the `0x76` format descriptor.
-- **gta6-explorer** / local `base_game_binaries/explorer/gta6x/`:
+- **gta6-explorer** (local checkout / `gta6x` package):
   <https://github.com/HolyRoses/gta6-explorer>.
   Local parsers for `0xBD` markers, music records and the schema-86 graph, but
   not the compiled child.

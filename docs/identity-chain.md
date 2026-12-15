@@ -1,6 +1,6 @@
 # Track identity chain and offline cloning
 
-Status: **offline clone validated**, runtime install still open.
+Status: **reference — record chain and offline cloning are implemented.** Live runtime installation is described in [`runtime-library.md`](runtime-library.md); this note keeps the decoded layout/chain evidence.
 
 This document records the exact chain from a station pool entry to a playable AWC, the serialized
 tables that back it, and the first working offline clone. It is the basis for replacing donor
@@ -212,7 +212,7 @@ Run against the decoded resources:
 python3 tools/build_custom_resource.py \
   --family86 family86.bin --family166 family166.bin \
   --station 0x89290e4e --name song1 --seconds 215.5 \
-  --out-dir /tmp/song1 --gta6x ../base_game_binaries/explorer
+  --out-dir out/song1 --gta6x /path/to/gta6-explorer
 ```
 
 Observed result:
@@ -285,7 +285,9 @@ The offline resource is consistent, but the game currently loads the stock famil
 3. **Runtime record allocation.** Build the clones in heap memory, append a handle-table entry, and
    patch the reference tables. This is the most invasive and least proven option.
 
-The next experiment should identify the family-86 load path. The native report gives the source:
+Historical probe note (superseded — the runtime now installs the live category tables; see [`runtime-library.md`](runtime-library.md)):
+
+The next experiment was to identify the family-86 load path. The native report gives the source:
 `audio.rpf` archive 15 / entry 6, offset 7,651,328, stored size 3,523,152, decoded size 11,030,779,
 169 zlib chunks, no cipher, hash64 `721304c4e3b39fd6`. The archive open is at `0xFC21C0`
 (it checks the `RPF9` magic and allocates a 0x60-byte archive object); the directory parser is
@@ -309,10 +311,6 @@ needed either way.
 
 ## Remaining identity work
 
-- Install the generated family-86/166 buffers at runtime (resource-load hook or
-  in-memory base patch). The offline record build and validation are done.
-- Find the title/artist source (credit or config record) and return `.meta` values.
-- Confirm the in-game handle construction from the 19-bit station entry.
-- Test on a second station and with a second clone in the same resource.
-- Extend the manifest with the AWC file and per-song user metadata; the current
-  `manifest.json` carries the handles, record offsets, duration and channel id.
+The runtime install, per-song family-166 provider/wave records and title/artist
+UI hooks are implemented in [`runtime-library.md`](runtime-library.md). Remaining
+work is tracked in [`roadmap.md`](roadmap.md) and [`known-issues.md`](known-issues.md).

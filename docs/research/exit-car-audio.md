@@ -1,3 +1,5 @@
+> **Status:** active investigation for known issue #2 in [`../known-issues.md`](../known-issues.md).
+
 # Exit-car radio investigation
 
 Status: **reproduced intermittently**; see the 2026-12-13 failure below.
@@ -46,7 +48,7 @@ This note is the test matrix and the probe points to use before changing code.
 Run each case on a clean save/vehicle, with the debug INI:
 
 ```text
-probe/config-library-debug.ini -> mods/extended-radios.ini
+probe/extended-radios-debug.ini -> mods/extended-radios.ini
 ```
 
 It enables `trace_submixes=on`, `trace_audio_chain=on`, `trace_awc=on`, and a
@@ -215,7 +217,7 @@ Next tests:
 
 ## 2026-12-12 comparison
 
-The next run (`logs/extended-radios.new.log`) did **not** reproduce the stop:
+A later log run (`extended-radios.new.log`) did **not** reproduce the stop:
 
 - native exit on Honey FM: `last ... custom=no`, radio continued;
 - custom exit on CircoLoco: `last ... custom=yes`, radio continued;

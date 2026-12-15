@@ -1,8 +1,10 @@
+> **Reference:** static scheduler analysis for build 1.0.2.1; historical donor-era notes remain for evidence.
+
 # Radio scheduler: program/track selection path
 
 Target: `game_scarlett_master.exe` (Xbox/Scarlett 1.0.2.1), image base `0x140000000`.
 All addresses below are RVAs. The analysis is static (pefile + capstone), cross-checked
-against the live probe log (`logs/extended-radios.log`) and the decoded family-86 audio
+against a live probe log (`extended-radios.log`) and the decoded family-86 audio
 config (`family86.bin`, 11,030,779 bytes, family 86).
 
 **Short version:** the station scheduler does **not** walk the station metadata track array

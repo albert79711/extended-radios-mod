@@ -1,3 +1,5 @@
+> **Archived:** historical note kept for reference. Current docs are indexed in [`docs/README.md`](README.md) and the root [`README.md`](../../README.md).
+
 # Custom-radio references
 
 Reference read on 2026-12-11:
@@ -19,8 +21,8 @@ Repositories:
   `c9c9f6d65b09a7276653ce457077bca4d7448bcd`)
 
 Local reference trees:
-`/workshop/title_game_mods/references/viceradio` and
-`/workshop/title_game_mods/references/kunaiss-custom-radio`.
+`a local viceradio reference checkout` and
+`a local kunaiss reference checkout`.
 
 ## What it actually does
 
@@ -82,7 +84,7 @@ provider/wave stream.
 
 This is the concrete answer to our open UI question. Two routes are proven;
 the entity-keyed getter route is preferred for native stations. Full details
-and prologues are in [`native-text-hooks.md`](native-text-hooks.md).
+and prologues are in [`native-text-hooks.md`](../research/native-text-hooks.md).
 
 Kunaiss hooks the native getters and a dictionary lookup:
 
@@ -146,7 +148,7 @@ fill function.
 * Title/artist has a proven, minimal implementation. Prefer the entity-keyed
   getters `0x04C0BBD0`/`0x04C0BD00` plus the dictionary lookup `0x04FFE10`
   (Kunaiss), not a global "current song" hook; see
-  [`native-text-hooks.md`](native-text-hooks.md).
+  [`native-text-hooks.md`](../research/native-text-hooks.md).
 * The PCM audio paths are reference only. We are **not** adopting them: they
   replace or overwrite decoded audio, which is invasive on native stations that
   many sources share, and PCM hacking is explicitly out of scope.

@@ -1,3 +1,5 @@
+> **Archived:** probe-era note kept for reference. Current setup is in the root README.
+
 # Portable CLI for the custom-radio builder
 
 Status: **phase 0 scaffold** (`rust-cli/`). The scaffold prompts for the source

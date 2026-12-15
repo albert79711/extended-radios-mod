@@ -1,3 +1,5 @@
+> **Reference:** RVA/structure reference with probe-era notes. Current runtime behavior is in [`runtime-library.md`](runtime-library.md); current setup is in the root README.
+
 # Modding reference
 
 Everything here is for `game_scarlett_master.exe` Xbox/Scarlett **1.0.2.1**
@@ -553,7 +555,7 @@ positions (from RMS/energy and onset/BPM analysis) or the character reaction may
 now a first-class part of the writer, not an optional extra.
 
 To test: compare a custom AWC with and without the energy/beat markers; observe the in-vehicle
-reaction. Add findings to `docs/exploration.md`.
+reaction. Add findings to `docs/research/` or update `docs/runtime-library.md`.
 
 ## Rules
 

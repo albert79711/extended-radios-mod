@@ -36,7 +36,7 @@ clone from a multi-station source tree (trim, fade, native loudness match, and
 missing sidecars), run:
 
 ```sh
-python3 tools/prepare_audio.py samples /tmp/opencode/prepared-samples \
+python3 tools/prepare_audio.py samples library-work/prepared-samples \
   --only flash_fm
 ```
 
@@ -50,7 +50,7 @@ Build the deployable bundle with:
 ./probe/build-local.sh
 ```
 
-The generated bundle is `probe/dist/`; it is ignored and never committed.
+The generated sample bundle is `probe/sample-bundle/`; it is ignored and never committed. The clean runtime build is `dist/` (`./build.sh`).
 
 ## Native reference
 

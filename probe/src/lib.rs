@@ -1,11 +1,11 @@
-//! Extended Radios probe DLL.
+//! Extended Radios runtime DLL.
 //!
-//! This is a read-only exploration probe for the Xbox `game_scarlett_master.exe` 1.0.2.1 build
-//! under larp/CNF (or another mod host that loads `mods\*.dll`). It installs a handful of entry
-//! hooks around the title's radio station manager and writes `extended-radios.log` beside itself.
-//!
-//! It deliberately does not write game memory, replace audio, or change the radio. The next step
-//! after this probe is an injector built on the same station/track structures.
+//! Targets the Xbox `game_scarlett_master.exe` 1.0.2.1 build under larp/CNF (or another
+//! mod host that loads `mods\*.dll`). The shipping `preset=library` installs custom
+//! audio-config records into the live tables, serves loose AWCs and exposes marker/UI
+//! hooks, while stock songs and game archives stay untouched. Diagnostic presets and
+//! trace switches remain available for debugging; `extended-radios.log` is written beside
+//! the DLL.
 
 #![allow(non_snake_case, static_mut_refs, dead_code, clippy::missing_safety_doc)]
 
@@ -94,6 +94,9 @@ pub struct Config {
     /// building synthetic pool entries (`preset=map`).
     pub trace_lookups: bool,
     pub trace_submixes: bool,
+    /// Log the per-sound state machine for custom sounds only (`0x4F99710`).
+    /// Capture point for the station-switch jumpback.
+    pub trace_voice: bool,
     pub trace_audio_chain: bool,
     /// Log the scheduler's candidate expansion and the draw-time history
     /// checks (`0x245F090`, `0x1140BB0`, `0x1140C40`). Bounded output.
@@ -215,6 +218,7 @@ impl Default for Config {
             trace_track_lookup: false,
             trace_lookups: false,
             trace_submixes: false,
+            trace_voice: false,
             trace_audio_chain: false,
             trace_sched: false,
             trace_awc: false,
@@ -579,6 +583,8 @@ fn load_config() -> Config {
             "trace_lookups" if off => c.trace_lookups = false,
             "trace_submixes" if on => c.trace_submixes = true,
             "trace_submixes" if off => c.trace_submixes = false,
+            "trace_voice" if on => c.trace_voice = true,
+            "trace_voice" if off => c.trace_voice = false,
             "trace_audio_chain" if on => c.trace_audio_chain = true,
             "trace_audio_chain" if off => c.trace_audio_chain = false,
             "trace_sched" if on => c.trace_sched = true,
@@ -796,7 +802,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
             .open(&file);
     }
     log(&format!(
-        "Extended Radios probe {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} lookups={} submixes={} audio_chain={} sched={} awc={} awc_paths={} awc_all={} patch_id={} host_probe={} serve={} poll={}ms heartbeat={}s redump={}s post_init={} source_filter=\"{}\" donor_slots={} donor_leaves={}",
+        "Extended Radios {VERSION} loaded (pid {}); ini={} ({}) preset={:?} experiment_meta={:?}; config dump_on_start={} add_track={} update={} update_all={} lookup={} lookups={} submixes={} voice={} audio_chain={} sched={} awc={} awc_paths={} awc_all={} patch_id={} host_probe={} serve={} poll={}ms heartbeat={}s redump={}s post_init={} source_filter=\"{}\" donor_slots={} donor_leaves={}",
         unsafe { GetCurrentProcessId() },
         SELF_PATH
             .get()
@@ -816,6 +822,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         config.trace_track_lookup,
         config.trace_lookups,
         config.trace_submixes,
+        config.trace_voice,
         config.trace_audio_chain,
         config.trace_sched,
         config.trace_awc,

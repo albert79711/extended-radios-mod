@@ -1,3 +1,5 @@
+> **Historical reference:** exploration/probe-era evidence for build 1.0.2.1. Current behavior is in [`runtime-library.md`](runtime-library.md) and the root README.
+
 # Exploration notes
 
 Build: `game_scarlett_master.exe`, Xbox/Scarlett **1.0.2.1**, PE timestamp `0x6AF783D4`,
@@ -414,8 +416,8 @@ appears in its strings), so probe 0.10.8 asked the title's own device layer to o
 (the probe DLL) under several path forms. Result:
 
 ```
-[host] "R:\Game\larp22\mods\extended-radios-probe.dll" status=0x108a size=0x48a00
-[host] "mods/extended-radios-probe.dll"                status=0x108b size=0x48a00
+[host] "<game>\mods\extended-radios.dll" status=0x108a size=0x48a00
+[host] "mods/extended-radios.dll"                status=0x108b size=0x48a00
 [host] "platform:/mods/..."                            status=0xffffffff size=0x0
 ```
 

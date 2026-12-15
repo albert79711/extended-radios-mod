@@ -85,11 +85,12 @@ consumer treats a zero value as 8 beats, so the derived BPM/phase is wrong.
 A grid entry needs value `1` (one beat until the next entry), or better, use
 sparse `beat_sections` with the real beat count.
 
-**Status:** `beat_sections` is the target schema and is emitted by the native
-reference extractor. The current builder still writes each `beats` entry with
-value `0`; that is the known bug to fix before custom beats can drive the dance
-path. The AWC marker path is also still not read by the live loose-AWC loader,
-so runtime injection or metadata-bank registration is required as well.
+**Status:** `beat_sections` is the native-shaped schema and is emitted by the
+analyzer/native reference extractor. The builder writes sparse `BEAT` events
+from the sidecar, and the runtime marker detour (`0x18718E0`) writes the
+compiled `0xBD` bank child before the stock parser runs, so the game builds its
+own mood/beat/TRACKID timelines. Avoid writing full beat grids with `BEAT`
+value `0`; use sparse beat sections or explicit beat counts.
 
 ## Fallback chain
 
@@ -357,44 +358,35 @@ array; every artist becomes one kind-7 tag.
 The batch file is builder input only. `library.bin` version 2 embeds the
 normalized `title`/`artist`/`bpm` per song, so the DLL never parses JSON.
 
-## Display caveat
+## Display and marker injection
 
 Title/artist *identity* (`kind-12` bank name + `kind-7` artist tags) is real and
 is what the scheduler's anti-repeat gate compares. The station's on-screen title
-is a different path and is not yet identified.
+and artist are served by separate UI hooks.
 
 Names in this game behave like IDs: every observed song name in the native
-catalog hashes to `joaat(lowercase text)` (`gta6x`'s `radio_catalog.json` has 1681
-such entries, e.g. `i_am_in_love -> 0x009e0c2f`). The stored bank string is the
-key; the human title/artist is separate metadata. A synthetic name such as
-`song1` is unique and therefore collision-free, but it has **no text-table
-entry**, so the UI has nothing to resolve it to. This is why the bank/tag text
-does not appear on screen even though the scheduler reads it.
+catalog hashes to `joaat(lowercase text)`. The stored bank string is the key;
+the human title/artist is separate metadata. A synthetic name such as `song1`
+is unique and collision-free, but has no stock text-table entry.
 
-`0x04C0BBD0`/`0x04C0BD00` **are** the native song/artist label-hash getters.
-They call `0x02462C30(program)` for a numeric text id, format it as `"%dS"` /
-`"%dA"`, and hash the resulting string. The `%dS`/`%dA` formatting is the label
-naming scheme, not a sound-id helper. The game then resolves that hash through
-the dictionary lookup `0x04FFE10`.
+`0x04C0BBD0`/`0x04C0BD00` are the native song/artist label-hash getters. They
+call `0x02462C30(program)` for a numeric text id, format it as `"%dS"` / `"%dA"`,
+and hash the resulting string. The game resolves that hash through the
+dictionary lookup `0x04FFE10`.
 
 `probe/src/ui.rs` hooks the two getters directly. For an entity whose live
 slot hash (`0x04C088C0(entity)`) is one of our custom slots, it returns the
 song's synthetic `S`/`A` label; stock answers pass through unchanged. The
-dictionary hook then serves the matching title/artist from `library.bin` v2.
-Because the decision is per entity, player cars, NPC cars and world radios can
-each resolve the song they are actually playing; there is no global "current
-song". The marker/energy timelines and the UI strings are therefore two
-separate injection points:
+dictionary hook serves the matching title/artist from `library.bin` v2. Because
+the decision is per entity, player cars, NPC cars and world radios each resolve
+the song they are actually playing; there is no global "current song".
 
-* numeric mood/beat markers -> currently written only into each AWC `0xBD`
-  chunk, which the live loose path does not parse; the runtime metadata bank
-  still needs an injection point;
-* title/artist strings -> the song/artist getter + dictionary hooks.
-
-The `.meta`/batch metadata is the builder source. `library.bin` v2 carries the
-normalized strings and BPM for the DLL. The AWC carries the markers, but the
-engine reads them through a compiled metadata table, so the loose path needs a
-runtime bank injection before the mood/beat timelines can match the audio.
+Numeric mood/beat markers come from the AWC `0xBD` chunk. The marker parser
+detour at `0x18718E0` copies the non-BEAT events into the compiled child and
+writes sparse BEAT sections before calling the stock parser, so the native
+mood/beat/TRACKID timelines are built by the game itself. `library.bin` v2
+carries the normalized strings and BPM for the DLL. See
+[`runtime-library.md`](runtime-library.md) for the current runtime flow.
 
 ### Marker parser diagnostics
 

@@ -24,9 +24,11 @@ markers and UI labels, and leaves stock songs and game archives unchanged.
    the runtime hook or table change that blocks it.
 4. **Check handheld radio volume (#4).** Confirm whether this is a mod
    regression before you change anything.
-5. **Fix the stock-pool restore (#5).** Find what replaces or rebuilds the
-   station pool. Confirm whether a save load, restart, station change or
-   vehicle exit starts it. Check the install and registration log lines.
+5. **Fix the stock-pool restore (#5).** The shipped reconcile worker repairs
+   the observed table/wrapper drift, but the cause is still open. Find what
+   replaces or rebuilds the station pool and whether a save load, restart,
+   station change or vehicle exit triggers it. Check the install,
+   registration and `[reconcile]` log lines; A/B with `library_reconcile=off`.
 6. **Release hardening.** Keep the clean DLL/INI build fail-closed. Validate
    title build and signatures before hook install. Keep local paths in local
    config only. Test multi-station and premixed playback.

@@ -54,10 +54,21 @@ the stock radio/music volume settings and submix levels.
 Sometimes the game restores a station's original radio pool. The custom songs
 leave the rotation and are not heard again. The cause is not known.
 
+Mitigation: the shipped INI enables a runtime reconcile worker
+(`library_reconcile=on`, `library_reconcile_seconds=2`). It periodically
+verifies the family-86/166 category tables and each station's group `0xB2`
+wrapper vector, then reinstalls or re-registers only what is missing. This
+repairs the observable state but does not prove what reset it. See
+[`runtime-library.md`](runtime-library.md#runtime-reconcile).
+
 Checks for the next test run:
 
 - Does `extended-radios.log` show the library install and wrapper registration
   for the affected station?
+- Does the log show a `[reconcile]` reset/missing-wrapper line when it happens,
+  or does the state drift without one?
+- Does `library_reconcile=off` reproduce the loss without recovery, confirming
+  the A/B difference?
 - Does the station use the stock pool count again?
 - Does a save load, game restart, station change or vehicle exit trigger it?
 - Does removing and reinstalling the bundle restore the custom songs?

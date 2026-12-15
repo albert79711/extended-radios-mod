@@ -196,6 +196,11 @@ pub struct Config {
     pub library_station: u32,
     /// Log the planned sizes/rows but do not write any memory.
     pub library_dry_run: bool,
+    /// Periodically verify the live library tables and each station's group
+    /// `0xB2` wrapper vector, repairing what the game restored/rebuilt.
+    pub library_reconcile: bool,
+    /// Seconds between reconcile checks when `library_reconcile` is on.
+    pub library_reconcile_seconds: u64,
     /// Experimental: replace the custom track's compiled `0xBD` bank child with
     /// the DLL's sparse section array before the native marker parser runs.
     /// Off by default; the vector bridge remains the fallback.
@@ -263,6 +268,8 @@ impl Default for Config {
             library_awc_dir: String::new(),
             library_station: 0x8929_0E4E,
             library_dry_run: false,
+            library_reconcile: false,
+            library_reconcile_seconds: 2,
             marker_bank_write: false,
             ui_custom_song_marker: true,
             ui_custom_song_prefix: "[c] ".into(),
@@ -676,6 +683,11 @@ fn load_config() -> Config {
             "library_awc_dir" => c.library_awc_dir = v.to_string(),
             "library_dry_run" if on => c.library_dry_run = true,
             "library_dry_run" if off => c.library_dry_run = false,
+            "library_reconcile" if on => c.library_reconcile = true,
+            "library_reconcile" if off => c.library_reconcile = false,
+            "library_reconcile_seconds" => {
+                c.library_reconcile_seconds = v.parse::<u64>().unwrap_or(c.library_reconcile_seconds).max(1)
+            }
             "marker_bank_write" if on => c.marker_bank_write = true,
             "marker_bank_write" if off => c.marker_bank_write = false,
             "ui_custom_song_marker" if on => c.ui_custom_song_marker = true,
@@ -864,9 +876,10 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     }
     if config.library_enable {
         log(&format!(
-            "library: dir=\"{}\" path=\"{}\" awc_dir=\"{}\" dry_run={}",
+            "library: dir=\"{}\" path=\"{}\" awc_dir=\"{}\" dry_run={} reconcile={} reconcile_seconds={}",
             config.library_dir, config.library_path, config.library_awc_dir,
-            config.library_dry_run,
+            config.library_dry_run, config.library_reconcile,
+            config.library_reconcile_seconds,
         ));
     }
     if config.redirect_awc {

@@ -256,8 +256,11 @@ runtime reference.
 4. **Handheld radio volume seems low.** Some users report low volume. This is
    not confirmed as a mod bug and needs a comparison with vanilla.
 5. **The radio pool can return to the stock songs.** Sometimes the game
-   restores a station's original pool. The custom songs leave the rotation and
-   are not heard again. This is intermittent and not diagnosed.
+   restores a station's original pool and the custom songs leave the rotation.
+   This is intermittent and the cause is not diagnosed. The shipped config
+   enables a reconcile worker that repairs the live tables and station wrapper
+   lists when it detects a reset; disable it with `library_reconcile=off` for
+   A/B testing.
 
 Details and investigation status are in
 [`docs/known-issues.md`](docs/known-issues.md). Current priorities are in

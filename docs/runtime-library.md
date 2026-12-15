@@ -68,6 +68,43 @@ therefore builds expanded copies and does not write into the stock regions.
 The installer skips a song when its loose `<leaf>.awc` is missing. The record
 still exists in the table, but the station does not get it.
 
+## Runtime reconcile
+
+The shipped production and debug INIs enable the periodic reconcile worker:
+
+```ini
+library_reconcile=on
+library_reconcile_seconds=2
+```
+
+The worker starts after the initial install completes (or finishes) and checks
+the live state on that interval. `library_reconcile=off` keeps the old
+one-shot behavior for A/B tests; `library_dry_run=on` never reconciles.
+
+Each pass verifies:
+
+- **Family-86 table (manager 2, category 0):** the live data size and row count
+  must match a known install stage (`0` = stock, or a prefix of the loaded
+  libraries in sorted path order), and the appended custom data tail must still
+  match the loaded library bytes. On a reset or partial rebuild, the worker
+  clears stale offsets/caches and reinstalls the missing libraries in order.
+- **Family-166 table (manager 1, category 0):** the live data size, row count
+  and alternate-pair count must match the expected stage. If the game reset or
+  partially rebuilt it, the worker appends only the missing provider/wave
+  records. When family-86 is reinstalled but family-166 is still intact, the
+  deterministic provider offsets are reused instead of appending duplicates.
+- **Station wrapper vectors:** for each library station, the worker finds the
+  `0xB2` group node in `station+0x3B8` (`0x3C0` bucket count) and scans the
+  16-byte wrapper entries. It resolves each custom song's wrapper pointer from
+  the live family-86 row table and calls `AddTrack` only for wrappers missing
+  from that vector. A missing node is recreated by `AddTrack` as needed.
+
+The worker logs only on changes or once per 30 seconds for an unchanged
+problem, with lines prefixed `[reconcile]`. If a table is in an unknown state
+(not stock and not one of this bundle's stages), it logs and waits instead of
+writing. The reconcile worker is a recovery mitigation for issue #5; it does
+not prove what resets the pool in the first place.
+
 ## Record layout and handles
 
 ### Family-86 (manager 2, category 0)
@@ -191,6 +228,10 @@ lines include:
 [library] installed: data=... rows=...
 [library] family-166 installed ... providers=...
 [library] registered N/N custom wrappers on station 0x...
+[reconcile] armed: interval=2s libraries=...
+[reconcile] station 0x... group 0x002000b2: N of M custom wrappers missing ...
+[reconcile] family-86 category reset/partial: ...; reinstalling libraries in order
+[reconcile] family-166 category partial/reset: ...; appending missing provider records
 [meta] served <leaf>: ...
 [ui] served custom text label=...
 [playlist] ... -> "...\<leaf>.awc" ... reopen=...
@@ -205,6 +246,9 @@ Problems:
   This is normal while stock rows settle.
 - `handle ... did not resolve` — a wrapper reference does not match the
   installed table.
+- `[reconcile] family-86 category state is not a known library stage` — the
+  live table was rebuilt into a shape this bundle does not recognize; the DLL
+  waits rather than writing over it. Check for a mismatched or stale bundle.
 - `[install] ... 0 hooks` or no `[library]` lines — wrong or stale DLL, title
   build mismatch, or hooks not ready. Check the log beside the DLL.
 

@@ -1,4 +1,4 @@
-> **Archived:** historical note kept for reference. Current docs are indexed in [`docs/README.md`](README.md) and the root [`README.md`](../../README.md).
+> **Archived:** historical note kept for reference. Current docs are indexed in [`docs/README.md`](../README.md) and the root [`README.md`](../../README.md).
 
 # Custom-radio references
 

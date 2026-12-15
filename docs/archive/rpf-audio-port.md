@@ -1,4 +1,4 @@
-> **Archived:** historical note kept for reference. Current docs are indexed in [`docs/README.md`](README.md) and the root [`README.md`](../../README.md).
+> **Archived:** historical note kept for reference. Current docs are indexed in [`docs/README.md`](../README.md) and the root [`README.md`](../../README.md).
 
 # Porting the RPF9 / audio-config extractor into the builder
 
@@ -147,9 +147,9 @@ CLI:
 ```bash
 python3 tools/rpf_audio.py inspect --archive audio.rpf --exe game_scarlett_master.exe
 python3 tools/rpf_audio.py extract --archive audio.rpf --exe game_scarlett_master.exe \
-    --entry 14 --output /tmp/audio14.rpf
+    --entry 14 --output audio14.rpf
 python3 tools/rpf_audio.py stock --audio-rpf audio.rpf --exe game_scarlett_master.exe \
-    --output-dir /tmp/stock
+    --output-dir stock
 ```
 
 `read_directory` accepts `start`/`length`, so `extract_stock_audio` reads the

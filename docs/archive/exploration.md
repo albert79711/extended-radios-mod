@@ -1,4 +1,4 @@
-> **Historical reference:** exploration/probe-era evidence for build 1.0.2.1. Current behavior is in [`runtime-library.md`](runtime-library.md) and the root README.
+> **Archived:** early exploration and probe-era evidence for build 1.0.2.1. Current behavior is in [`../runtime-library.md`](../runtime-library.md). Current docs are indexed in [`../README.md`](../README.md).
 
 # Exploration notes
 
@@ -231,7 +231,7 @@ native in-vehicle music reaction, not part of the pool append.
 Every one of the 800 song AWCs carries `LOW`, `MEDIUM` and `HIGH` section markers plus `BEAT`
 positions (tag hashes: `0x0c801d6c`, `0x74e06fac`, `0x3a423fe8`, `0xe89ae78c`). In the original
 package these are compiled into the audio metadata table; the live loose-AWC path bypasses
-`ADAT`, so it does not read the chunk directly (see `docs/song-meta.md`). The parser at
+`ADAT`, so it does not read the chunk directly (see [`../song-meta.md`](../song-meta.md)). The parser at
 `0x1871d19` maps the three tags to levels 1/2/3 and calls `0x1872150`, which builds a 12-byte-entry
 mood timeline at `object+0xa8/+0xac/+0xb0`; `BEAT` goes to a separate timeline at
 `+0xc8/+0xcc/+0xd0`. `INTRO` and `OUTRO` use levels 4 and 5 in the same timeline. The BEAT float
@@ -300,7 +300,7 @@ The IDs are stored as `i16` arrays at `g_RadioAudioEntity + 0xBEC8`:
 
 The init function formats `"RadioDjSc_%d"`, `"RadioDSP_%d"`, `"Radio_M_%d"`, `"Radio_S_%d"` and
 looks each name up in the audio entity system. This is direct evidence that the host/DJ, music and
-speech are separate audio entities, not a single baked track. See `host-voice.md`.
+speech are separate audio entities, not a single baked track. See [`../host-voice.md`](../host-voice.md).
 
 The custom-radio mod's `audMixerSubmix::SetOutputVolumes` hook (`0x04EEDE30`) independently
 confirms the split: it mutes the 32 radio submixes by ID while leaving engine/voice/SFX alone.
@@ -408,7 +408,7 @@ to declare the id of the bank name it is served as.
 > runtime-installed slot. The live run selected `song1`'s slot while the streamer still asked for
 > the stock provider's file. The stream name id comes from the family-166 provider/wave record
 > (`[stream+4] -> 0x140048A40 -> 0x140048BA0`), so a custom AWC must match the wave name that the
-> custom provider points at. See `runtime-library.md`.
+> custom provider points at. See [`../runtime-library.md`](../runtime-library.md).
 
 The remaining problem is the byte source, not the format. LARP only loads DLL mods; it has no data
 overlay. The title itself uses a `platform:/` device for loose files (`platform:/data/ui/loose/...`
@@ -473,7 +473,7 @@ descriptor: `{blocks, chunk_bytes, channels}`, 16-byte channel records (`id`, `s
 48000, codec `0x0b` Opus, mono/stereo), and data blocks of `[u16 length][Opus packet]` records
 packed into 2 KiB subblocks. `midnight_sun.awc` uses 6 × `0x80000` blocks, 254 subblocks per full
 block, and an `0xa3` seek table of cumulative sample counts. The exact layout is in
-[`modding-reference.md`](modding-reference.md#awc-container-what-a-custom-track-must-be).
+[`modding-reference.md`](../modding-reference.md#awc-container).
 
 Probe 0.10 adds `preset=awc` / `trace_awc`, which logs the bank name at `0x48BA0` for every AWC the
 running title requests. That confirms the offline table and is the hook point for serving a
@@ -569,5 +569,5 @@ python3 tools/pe_tools.py disasm /path/to/game_scarlett_master.exe 0x25A8140 0x3
 - [gta6-explorer](https://github.com/HolyRoses/gta6-explorer) (`MIT`) — RPF9/AWC/config research and
   the recovered station/recording catalog; its `radio_catalog.json` is the source of the station
   hashes and song names used in `tools/join_log.py`.
-- The first-person mod in `../first-person-mod` — the live hook mechanism (`hook.rs`), PE image
-  finder, and memory-read helpers reused by the probe.
+- The first-person mod — the live hook mechanism (`hook.rs`), PE image finder, and
+  memory-read helpers reused by the probe.

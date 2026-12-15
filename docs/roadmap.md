@@ -1,48 +1,51 @@
 # Roadmap
 
-Current priorities for the working mod. Known issues are described in
-[`known-issues.md`](known-issues.md); historical plans and test logs are in
+Current priorities for the working mod. Current bugs are in
+[`known-issues.md`](known-issues.md). Historical plans and test logs are in
 [`archive/roadmap-2026-12.md`](archive/roadmap-2026-12.md).
 
 ## Current state
 
-The mod works end-to-end for the shipping path: the offline builder produces
-per-station `library.bin` files and loose `*.awc` audio, and the runtime DLL
-installs cloned family-86/166 records into the live audio-config tables,
-registers them with the station, serves the loose AWCs, supplies native marker
-data and custom UI labels, and leaves stock songs and game archives intact.
+The shipping path works from end to end. The offline builder writes
+`library.bin` files and loose `*.awc` audio for each station. The runtime DLL
+installs cloned family-86/166 records into the live audio-config tables. It
+registers the records with the station, serves the loose AWCs, supplies
+markers and UI labels, and leaves stock songs and game archives unchanged.
 
 ## Priorities
 
-1. **Fix the latent global music mute** (#1) — reproduce with a minimal hook
-   set, confirm whether the player timeline advances while audio is silent,
-   and rule out table-install/submix side effects.
-2. **Fix music stopping after leaving a vehicle** (#2) — run the existing
-   exit-car test matrix, compare DLL-present vs DLL-removed, and isolate the
-   hook or stream teardown path responsible.
-3. **Fix silent in-game clubs** (#3) — confirm what vanilla club music uses
-   and isolate which runtime hook/table change breaks it.
-4. **Check handheld radio volume against vanilla** (#4) — confirm whether it is
-   a real mod regression before changing anything.
-5. **Release hardening** — keep the clean DLL/INI build fail-closed, validate
-   the title build/signatures before installing hooks, keep local paths in
-   local config only, and test multi-station/premixed playback.
-6. **Audio quality** — use exact beat sections where available, record native
-   loudness baselines, and improve metadata/tag fallback for files without
-   `.meta` sidecars.
+1. **Fix the global music mute (#1).** Reproduce it with a minimal hook set.
+   Check whether the timeline advances while the audio is silent. Rule out
+   table-install and submix side effects.
+2. **Fix music stop on vehicle exit (#2).** Run the exit-car test matrix.
+   Compare runs with and without the DLL. Isolate the hook or stream teardown
+   path that causes it.
+3. **Fix silent in-game clubs (#3).** Confirm how stock club music plays. Find
+   the runtime hook or table change that blocks it.
+4. **Check handheld radio volume (#4).** Confirm whether this is a mod
+   regression before you change anything.
+5. **Fix the stock-pool restore (#5).** Find what replaces or rebuilds the
+   station pool. Confirm whether a save load, restart, station change or
+   vehicle exit starts it. Check the install and registration log lines.
+6. **Release hardening.** Keep the clean DLL/INI build fail-closed. Validate
+   title build and signatures before hook install. Keep local paths in local
+   config only. Test multi-station and premixed playback.
+7. **Audio quality.** Use exact beat sections where they are available. Record
+   loudness baselines from stock songs. Improve metadata and tag fallback for
+   files without `.meta` sidecars.
 
 ## Out of scope for now
 
-- Writing an RPF or replacing stock archive data.
-- New standalone stations or custom radio-wheel entries.
-- External music-player fallback.
-- Optional stock-song removal.
-- Supporting game builds other than the verified 1.0.2.1 build without new
-  signatures/verification.
+- Write an RPF or replace stock archive data.
+- Add standalone stations or custom radio-wheel entries.
+- Use an external music player as a fallback.
+- Remove optional stock songs.
+- Support game builds other than the verified 1.0.2.1 build without new
+  signatures and verification.
 
 ## Done when
 
-A user drops ordinary audio files into a station folder under `library/music/`,
+A user puts ordinary audio files in a station folder under `library/music/`,
 runs the builder, installs the bundle, and hears the new songs in the native
-station rotation with their own title/artist/duration. Stock songs remain, no
-game archive is modified, and the known regression bugs above are resolved.
+station rotation with their own title, artist and duration. Stock songs stay,
+no game archive changes, and the known bugs above are fixed.

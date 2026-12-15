@@ -430,7 +430,8 @@ def main() -> int:
             "hash is 0x200000 | (value & 0x1fffffff) as logged by the probe.",
             "slotHash is the kind-15 wave slot observed when a track plays.",
             "awcNameHash is joaat(lowercase native name); its low 29 bits are the AWC",
-            "channel/stream id. The engine finds the file by the stored bank name, not this hash.",
+            "channel/stream id. The engine builds the path from the stream name id "
+            "(the provider/wave record at runtime), not by hashing the AWC name.",
             "observedPlays candidates are duration matches (+-0.5 s); membership helps "
             "but a foreign appended entry can violate it.",
             "nativeSlot is authoritative when present: the kind-15 slot resolves through "
@@ -438,7 +439,7 @@ def main() -> int:
             "The game builds '<dir><bankName>.awc' at RVA 0x48BA0; the member is found "
             "through the mounted device table, not by hashing the AWC name.",
             "Live bank names are full virtual paths: "
-            "'Core.RadioStation.<station_key>\\<lowercase leaf>' (probe 0.10).",
+            "'Core.RadioStation.<station_key>\\<lowercase leaf>' (recorded from the live title).",
         ],
         "stations": stations_out,
         "native_awc_requests": [
@@ -616,7 +617,7 @@ def main() -> int:
                     )
                 handle.write("\n")
             if station["awcRequests"]:
-                handle.write("Live AWC requests (probe 0.10):\n\n")
+                handle.write("Live AWC requests (recorded from the live title):\n\n")
                 for request in station["awcRequests"]:
                     handle.write(f"- `{request['awcPath']}`\n")
                 handle.write("\n")

@@ -1,11 +1,12 @@
 # Archived documentation
 
-These documents are retired probe-era, historical or superseded notes. They are
-kept for evidence and reference only. Current docs are indexed in
+These documents are retired probe-era, historical or superseded notes. Keep them
+for evidence and reference only. Do not treat them as current behavior. Current docs are indexed in
 [`../README.md`](../README.md); current setup is in the root
 [`README.md`](../../README.md), [`library/music/README.md`](../../library/music/README.md)
 and [`probe/README.md`](../../probe/README.md).
 
+- [`exploration.md`](exploration.md) — early manager, track-list, audio-config and loose-file exploration.
 - [`probe.md`](probe.md) — historical probe presets, config keys and log format.
 - [`probe-bundles.md`](probe-bundles.md) — historical `dist-*` test bundles and results.
 - [`config-install.md`](config-install.md) — early config-loader install idea (superseded by the runtime table install).

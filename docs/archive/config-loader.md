@@ -1,4 +1,4 @@
-> **Archived:** historical note kept for reference. Current docs are indexed in [`docs/README.md`](README.md) and the root [`README.md`](../../README.md).
+> **Archived:** historical note kept for reference. Current docs are indexed in [`docs/README.md`](../README.md) and the root [`README.md`](../../README.md).
 
 # Audio-config resource load path and buffer-substitution feasibility
 
@@ -36,8 +36,8 @@ So the docs' "audio.rpf offset 7,651,328" is the **inner-archive-relative** offs
 absolute file offset is `7,651,328 + 8,192 = 7,659,520`. "Archive 15/entry 6" in the
 older notes is wrong for the root index; the verified pair is **archive 14 / entry 6**
 (family-86) and **archive 14 / entry 15** (family-166). `CONFIRMED` by gta6x extraction:
-`/tmp/fam86.bin` is 11,030,779 bytes and starts
-`56 00 00 00 f3 0e 6d 00 ea 88 5a 04 ...`; `/tmp/fam166.bin` is 15,574,463 bytes and
+`fam86.bin` is 11,030,779 bytes and starts
+`56 00 00 00 f3 0e 6d 00 ea 88 5a 04 ...`; `fam166.bin` is 15,574,463 bytes and
 starts `a6 00 00 00 6f 2e 92 00 ea 88 5a 04 ...`.
 
 Family-86 decoded header (`CONFIRMED`; family-166 shares only the first two lines):
@@ -65,7 +65,7 @@ the stock buffer; it should be `04 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00`
 Family-166 does **not** have this footer at `8 + data_size`: its bytes there are
 `5c 1e 00 00 50 02 00 00 00 00 00 00 01 00 00 00 ...`. Family-166 therefore has a
 different index/section layout (or a different `data_size` meaning). Do not assume a
-common footer for the two resources. `CONFIRMED` from `/tmp/fam166.bin`; the exact
+common footer for the two resources. `CONFIRMED` from `fam166.bin`; the exact
 family-166 layout remains `UNCONFIRMED` and is handled by its own offline builder.
 
 ---

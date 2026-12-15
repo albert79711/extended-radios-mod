@@ -137,7 +137,7 @@ The 23:11 run of the same bundle confirmed it: four consecutive customs played
 to their natural end (`airtime=121.9/121.9/122.2/121.8 s`), with the Flash FM
 splash/news overlays muxed on top. So 2.1 MB and 4 full blocks are fine; the
 169 s/6-block/2.9 MB shape is the remaining failure. See
-`docs/research/awc-stream-stop.md` §12.
+[`docs/research/awc-stream-stop.md`](../research/awc-stream-stop.md).
 
 ## Library v2 identity logging (2026-12-11)
 

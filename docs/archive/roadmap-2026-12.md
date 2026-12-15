@@ -1,9 +1,9 @@
-> **Archived:** historical note kept for reference. Current docs are indexed in [`docs/README.md`](README.md) and the root [`README.md`](../../README.md).
+> **Archived:** historical note kept for reference. Current docs are indexed in [`../README.md`](../README.md) and the root [`README.md`](../../README.md).
 
 # Roadmap
 
 This is the working plan for the shipping mod, not a research log. Historical evidence lives in
-[`exploration.md`](../exploration.md), [`modding-reference.md`](../modding-reference.md) and
+[`exploration.md`](exploration.md), [`modding-reference.md`](../modding-reference.md) and
 [`radio-catalog.md`](../radio-catalog.md).
 
 ## Goal

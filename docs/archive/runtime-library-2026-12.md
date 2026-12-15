@@ -1,4 +1,4 @@
-> **Archived:** historical note kept for reference. Current docs are indexed in [`docs/README.md`](README.md) and the root [`README.md`](../../README.md).
+> **Archived:** historical note kept for reference. Current docs are indexed in [`docs/README.md`](../README.md) and the root [`README.md`](../../README.md).
 
 # Runtime custom-song library
 
@@ -425,7 +425,7 @@ The lower-level commands remain useful for experiments:
 python3 tools/build_custom_library.py \
     --family86 family86.bin --family166 family166.bin \
     --station 0x89290e4e --count 100 --seconds 215.5 \
-    --out-dir out/library --gta6x /path/to/gta6-explorer
+    --out-dir out/library --gta6x <gta6-explorer>
 
 python3 tools/build_runtime_library.py \
     --family86 out/library/family86_custom.bin \

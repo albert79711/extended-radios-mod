@@ -141,18 +141,18 @@ starts. The shell should never scrape human log text.
 ```json
 {
   "schema": 1,
-  "source": "C:/Users/me/Music/gta-radio",
+  "source": "music/gta-radio",
   "station_folder": "flash_fm",
   "station": "0x89290e4e",
-  "out": "C:/Users/me/gta-radio-bundle",
-  "stock": { "kind": "dir", "path": "C:/mods/stock" },
+  "out": "out/gta-radio-bundle",
+  "stock": { "kind": "dir", "path": "mods/stock" },
   "options": {
     "bitrate": 120000,
     "jobs": 0,
     "encoder": "auto",
     "decode_check": true
   },
-  "probe": { "dll": "C:/mods/extended-radios-probe.dll" }
+  "probe": { "dll": "mods/extended-radios.dll" }
 }
 ```
 

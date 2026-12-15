@@ -142,6 +142,17 @@ the runtime table from the serialized rows and index. The shipping runtime
 instead copies the live category tables and appends `library.bin` tails. See
 [`runtime-library.md`](runtime-library.md).
 
+Cloning the family-86 data region changes `category+0x10` while station
+objects keep stock-buffer pointers in `station+0x360` (metadata) and
+`station+0x380` (kind-0x15 station root), and the pointer-keyed station-root
+map at `manager+0xc90` is built from those stock pointers. Venue/station-set
+matching (`0x7AF4E0` -> `0x7AF9A0`) compares the cached stock root with a
+kind-0x15 root resolved through the live manager (the new clone), so the
+runtime normalizes clone pointers back to the stock coordinate space for that
+comparison. The same normalization is applied in the station-by-metadata scan
+at `0x53CF6B0`, which compares `station+0x360` against a resolved metadata
+record pointer. See [`runtime-library.md`](runtime-library.md#hook-surface).
+
 ## Offline builders
 
 | Tool | Role |

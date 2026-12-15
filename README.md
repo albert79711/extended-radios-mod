@@ -255,12 +255,9 @@ runtime reference.
    playing. This is intermittent and not diagnosed yet.
 2. **Music can stop when you leave a vehicle.** Exiting a vehicle with the
    radio on can sometimes stop the music. This is also intermittent.
-3. **In-game clubs are silent.** Clubs should play their normal stock music,
-   but with the mod installed they play no music. The mod appears to cause
-   this.
-4. **Handheld radio volume seems low.** Some users report low volume. This is
+3. **Handheld radio volume seems low.** Some users report low volume. This is
    not confirmed as a mod bug and needs a comparison with vanilla.
-5. **The radio pool can return to the stock songs.** Sometimes the game
+4. **The radio pool can return to the stock songs.** Sometimes the game
    restores a station's original pool and the custom songs leave the rotation.
    This is intermittent and the cause is not diagnosed. The shipped config
    enables a reconcile worker that repairs the live tables and station wrapper

@@ -50,6 +50,18 @@ pub const RVA_NAME_BY_ID: usize = 0x0004_8D80;
 /// Public entry: a five-byte `jmp 0x48D80`; patched so custom name ids can be
 /// served without touching the stock name pool.
 pub const RVA_NAME_BY_ID_PUBLIC: usize = 0x0004_8A40;
+/// Station-set/venue root membership test: `(stock root, live candidate root)`.
+/// Station objects cache the stock family-86 pointer; config lookups after the
+/// library clones resolve the same record inside the live clone. This compares
+/// raw pointers through the manager's pointer-keyed map (`manager+0xc90`), so
+/// the two coordinate spaces must be normalized when a clone is installed.
+pub const RVA_VENUE_ROOT_MATCH: usize = 0x07AF_9A0;
+/// `(manager, metadata_record_ptr) -> audRadioStation *`: linear scan of the
+/// manager's station array comparing `station+0x360` (the stock metadata
+/// pointer cached at Init) with the resolved metadata record pointer. After
+/// the family-86 clone, callers resolve the record inside the live clone, so
+/// the metadata pointer needs the same normalization as the station root.
+pub const RVA_STATION_BY_METADATA: usize = 0x053C_F6B0;
 /// The `call 0x144DD3550` inside `AddTrack`; wrapping it captures the kind-15
 /// slot record the group key resolves to.
 pub const RVA_ADD_TRACK_SLOT_CALL: usize = 0x014D_8929;
@@ -195,6 +207,10 @@ const ENTRY_SCHED_EXPAND: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x53];
 const ENTRY_SCHED_DRAW: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56];
 const ENTRY_LOOKUP_HASH: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x30];
 const ENTRY_NAME_BY_ID: &[u8] = &[0x56, 0x48, 0x83, 0xEC, 0x20];
+// `0x7AF9A0`: cmp rcx, rdx; je +0x1f (three-byte cmp + two-byte je).
+const ENTRY_VENUE_ROOT_MATCH: &[u8] = &[0x48, 0x39, 0xD1, 0x74, 0x1F];
+// `0x53CF6B0`: test rdx, rdx; je +0x2a.
+const ENTRY_STATION_BY_METADATA: &[u8] = &[0x48, 0x85, 0xD2, 0x74, 0x2A];
 const ENTRY_STREAM_SOUND: &[u8] = &[0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x50, 0x01, 0x00, 0x00];
 // `0x4F99710`: push rsi; push rdi; sub rsp,0x28.
 const ENTRY_SOUND_STATE: &[u8] = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28];
@@ -279,6 +295,12 @@ static SEEN_AWC_STREAMS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static HOOK_ADAT_PARSE: AtomicU64 = AtomicU64::new(0);
 static HOOK_MARKER_PARSE: AtomicU64 = AtomicU64::new(0);
 static MARKER_PARSE_ORIG: AtomicUsize = AtomicUsize::new(0);
+static VENUE_ROOT_MATCH_ORIG: AtomicUsize = AtomicUsize::new(0);
+static STATION_BY_METADATA_ORIG: AtomicUsize = AtomicUsize::new(0);
+static VENUE_MATCH_NORMALIZED: AtomicU64 = AtomicU64::new(0);
+static VENUE_MATCH_SUCCEEDED: AtomicU64 = AtomicU64::new(0);
+static METADATA_LOOKUP_NORMALIZED: AtomicU64 = AtomicU64::new(0);
+static METADATA_LOOKUP_SUCCEEDED: AtomicU64 = AtomicU64::new(0);
 static MARKER_INJECTED: AtomicU64 = AtomicU64::new(0);
 static SEEN_ADAT_PARSE: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
 /// `(hash, caller)` pairs already logged by the hash→key lookup.
@@ -1295,7 +1317,8 @@ unsafe extern "C" fn before_station_init(regs: *mut Regs) {
         return;
     }
     let hash = station_hash(station);
-    if !is_known_station(hash) {
+    let trace_all = CONFIG.get().is_some_and(|c| c.trace_update_all);
+    if !is_known_station(hash) && !trace_all {
         SKIPPED_STATIONS.fetch_add(1, Ordering::Relaxed);
         return;
     }
@@ -1353,7 +1376,8 @@ unsafe extern "C" fn before_add_track(regs: *mut Regs) {
         return;
     }
     let station_hash = station_hash(station);
-    if !is_known_station(station_hash) && station != player_station() {
+    let trace_all = CONFIG.get().is_some_and(|c| c.trace_update_all);
+    if !is_known_station(station_hash) && station != player_station() && !trace_all {
         return;
     }
     // The experiment station must log every call, including duplicates that
@@ -1392,9 +1416,14 @@ unsafe extern "C" fn before_station_update(regs: *mut Regs) {
     if !trace_all && station != player_station() {
         return;
     }
-    // The update hook must not call into the title: it may already hold the
-    // program lock. Read the worker's cached active program instead.
-    let program = player_program();
+    // For the player's station use the worker-cached active program. When
+    // trace_update_all is on, read this station's own active program so hidden
+    // venue/club stations can be observed too.
+    let program = if trace_all {
+        get_active_program(station)
+    } else {
+        player_program()
+    };
     let current = if program > 0x10000 {
         u64_at(program + PROGRAM_CURRENT_TRACK).unwrap_or(0) as usize
     } else {
@@ -3684,6 +3713,74 @@ unsafe extern "C" fn name_by_id_detour(id: u32) -> usize {
     unsafe { original(id) }
 }
 
+/// Entry detour for the venue/station-set root comparison (`0x7AF9A0`).
+/// Station objects keep `station+0x380` pointers into the original stock
+/// family-86 buffer, and the pointer-keyed children map at `manager+0xc90` was
+/// built from those same stock pointers. Config lookups after the library
+/// swaps in a cloned family-86 data buffer resolve candidates in the clone.
+/// Normalize both roots to the stock coordinate space before the original
+/// comparison so hidden venue stations still match and their audio sources can
+/// start.
+unsafe extern "C" fn venue_root_match_detour(root: usize, target: usize) -> u8 {
+    let orig = VENUE_ROOT_MATCH_ORIG.load(Ordering::Acquire);
+    if orig == 0 {
+        return 0;
+    }
+    let (norm_root, norm_target, changed) =
+        crate::library::normalize_venue_root_pointers(root, target);
+    let f: unsafe extern "C" fn(usize, usize) -> u8 = unsafe { std::mem::transmute(orig) };
+    let mut ret = unsafe { f(norm_root, norm_target) };
+    // If a future title rebuild keys the map in the live clone coordinate
+    // space instead, fall back to the unmodified pointers rather than forcing
+    // a false negative.
+    if changed && ret == 0 {
+        ret = unsafe { f(root, target) };
+    }
+    if changed {
+        let count = VENUE_MATCH_NORMALIZED.fetch_add(1, Ordering::Relaxed);
+        if count < 8 {
+            log(&format!(
+                "[venue] normalized root=0x{root:x}->0x{norm_root:x} target=0x{target:x}->0x{norm_target:x} match={ret}"
+            ));
+        }
+        if ret != 0 && VENUE_MATCH_SUCCEEDED.fetch_add(1, Ordering::Relaxed) == 0 {
+            log("[venue] normalized station root match succeeded");
+        }
+    }
+    ret
+}
+
+/// Entry detour for the station-by-metadata-pointer lookup (`0x53CF6B0`).
+/// Station objects cache the stock family-86 metadata pointer at Init
+/// (`station+0x360`), while config/metadata lookups after the family-86 clone
+/// resolve the same record inside the live clone. Normalize the candidate
+/// metadata pointer back to the stock coordinate space before the original
+/// linear scan so venue/script station lookups still find their station.
+unsafe extern "C" fn station_by_metadata_detour(manager: usize, metadata: usize) -> usize {
+    let orig = STATION_BY_METADATA_ORIG.load(Ordering::Acquire);
+    if orig == 0 || metadata == 0 {
+        return 0;
+    }
+    let norm = crate::library::normalize_live_pointer(metadata);
+    let f: unsafe extern "C" fn(usize, usize) -> usize = unsafe { std::mem::transmute(orig) };
+    let mut station = unsafe { f(manager, norm) };
+    if station == 0 && norm != metadata {
+        station = unsafe { f(manager, metadata) };
+    }
+    if norm != metadata {
+        let count = METADATA_LOOKUP_NORMALIZED.fetch_add(1, Ordering::Relaxed);
+        if count < 8 {
+            log(&format!(
+                "[venue] normalized metadata lookup metadata=0x{metadata:x}->0x{norm:x} station=0x{station:x}"
+            ));
+        }
+        if station != 0 && METADATA_LOOKUP_SUCCEEDED.fetch_add(1, Ordering::Relaxed) == 0 {
+            log("[venue] normalized metadata pointer lookup succeeded");
+        }
+    }
+    station
+}
+
 fn radio_slot(base: usize, id: u32) -> Option<String> {
     let at = base + RVA_RADIO_AUDIO_ENTITY + RADIO_SLOTS_BASE;
     for (kind, off) in [
@@ -3965,6 +4062,30 @@ pub fn install(base: usize) -> Result<String, String> {
     }
 
     if CONFIG.get().is_some_and(|c| c.library_enable) {
+        match hook_entry_call(
+            base + RVA_STATION_BY_METADATA,
+            ENTRY_STATION_BY_METADATA,
+            station_by_metadata_detour as *const () as usize,
+            "station by metadata lookup",
+        ) {
+            Ok((patch, original)) => {
+                STATION_BY_METADATA_ORIG.store(original, Ordering::Release);
+                patches.push(patch);
+            }
+            Err(error) => notes.push(error),
+        }
+        match hook_entry_call(
+            base + RVA_VENUE_ROOT_MATCH,
+            ENTRY_VENUE_ROOT_MATCH,
+            venue_root_match_detour as *const () as usize,
+            "venue station root match",
+        ) {
+            Ok((patch, original)) => {
+                VENUE_ROOT_MATCH_ORIG.store(original, Ordering::Release);
+                patches.push(patch);
+            }
+            Err(error) => notes.push(error),
+        }
         let (mut ui_patches, mut ui_notes) = crate::ui::patches(base);
         patches.append(&mut ui_patches);
         notes.append(&mut ui_notes);

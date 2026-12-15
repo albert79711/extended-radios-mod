@@ -57,6 +57,11 @@ const CAT_STRIDE: usize = 0xF8;
 const CAT_DATA_BASE: usize = 0x10;
 const CAT_DATA_SIZE: usize = 0x18;
 const CAT_ALT_TABLE: usize = 0x28;
+/// 256-entry `{u32 base, u32 count}` directory into `CAT_ALT_TABLE`, keyed by
+/// the low byte of the record key. The runtime binary-searches the directory's
+/// slice of the alternate table when the manager's `+0xd6` bit 0 is set.
+const CAT_ALT_DIRECTORY: usize = 0x58;
+const ALT_BUCKETS: usize = 256;
 const CAT_CAPACITY: usize = 0x90;
 const CAT_COUNT: usize = 0x94;
 const CAT_TABLE: usize = 0x98;
@@ -127,6 +132,78 @@ static CUSTOM_ROW_BASE: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) fn custom_row_base() -> usize {
     CUSTOM_ROW_BASE.load(Ordering::Relaxed)
+}
+
+/// Original stock family-86 data buffer and the live (possibly cloned) buffer.
+/// Station objects cache metadata/root pointers into the stock buffer at Init
+/// (`station+0x360`/`+0x380`), and the venue/station-set pointer map at
+/// `manager+0xc90` is keyed by those stock pointers. After the installer swaps
+/// in a cloned data buffer, lookups return pointers into the clone; a venue
+/// station match compares the two and fails unless the clone pointer is mapped
+/// back to the stock coordinate space.
+static F86_STOCK_BASE: AtomicUsize = AtomicUsize::new(0);
+static F86_STOCK_SIZE: AtomicUsize = AtomicUsize::new(0);
+static F86_LIVE_BASE: AtomicUsize = AtomicUsize::new(0);
+static F86_LIVE_SIZE: AtomicUsize = AtomicUsize::new(0);
+
+fn remember_family86_stock(data_base: usize, data_size: usize) {
+    if data_base < 0x1_0000 || data_size == 0 {
+        return;
+    }
+    if F86_STOCK_BASE
+        .compare_exchange(0, data_base, Ordering::AcqRel, Ordering::Relaxed)
+        .is_ok()
+    {
+        F86_STOCK_SIZE.store(data_size, Ordering::Release);
+    }
+}
+
+fn remember_family86_live(data_base: usize, data_size: usize) {
+    if data_base < 0x1_0000 || data_size == 0 {
+        return;
+    }
+    F86_LIVE_BASE.store(data_base, Ordering::Release);
+    F86_LIVE_SIZE.store(data_size, Ordering::Release);
+}
+
+/// Translate one pointer that addresses the live cloned family-86 data back to
+/// the original stock buffer's coordinate space. Station objects cache stock
+/// pointers (`station+0x360` metadata, `station+0x380` station root) and the
+/// venue/station-set pointer maps are keyed by those stock pointers. Config
+/// lookups after a clone return pointers into the live clone; normalizing them
+/// to the stock coordinate space keeps pointer-identity comparisons working.
+pub(crate) fn normalize_live_pointer(ptr: usize) -> usize {
+    let stock_base = F86_STOCK_BASE.load(Ordering::Acquire);
+    let stock_size = F86_STOCK_SIZE.load(Ordering::Acquire);
+    let live_base = F86_LIVE_BASE.load(Ordering::Acquire);
+    let live_size = F86_LIVE_SIZE.load(Ordering::Acquire);
+    if stock_base == 0
+        || stock_size == 0
+        || live_base == 0
+        || live_size == 0
+        || live_base == stock_base
+    {
+        return ptr;
+    }
+    if ptr >= live_base && ptr < live_base.saturating_add(live_size) {
+        let offset = ptr - live_base;
+        if offset < stock_size {
+            return stock_base + offset;
+        }
+    }
+    ptr
+}
+
+/// Translate both station-root pointers used by the venue/station-set
+/// comparison back to the original stock buffer's coordinate space.
+pub(crate) fn normalize_venue_root_pointers(
+    root: usize,
+    target: usize,
+) -> (usize, usize, bool) {
+    let new_root = normalize_live_pointer(root);
+    let new_target = normalize_live_pointer(target);
+    let changed = new_root != root || new_target != target;
+    (new_root, new_target, changed)
 }
 
 /// Called by the streamer's name lookup hook. Returns a stable NUL-terminated
@@ -451,32 +528,79 @@ pub(crate) fn marker_grid(slot: u32) -> Option<(String, u32, u32)> {
 /// `serve_playlist_dir`) and checks both the flat folder and one station
 /// subfolder. Used by the bank overlay to copy the AWC's own `0xBD` marker
 /// bytes into the compiled child.
-pub(crate) fn awc_path(name: &str) -> Option<String> {
-    let cfg = CONFIG.get()?;
-    let dir = if !cfg.library_awc_dir.is_empty() {
-        resolve_path(&cfg.library_awc_dir)
-    } else if !cfg.serve_playlist_dir.is_empty() {
-        resolve_path(&cfg.serve_playlist_dir)
-    } else {
-        return None;
-    };
-    let flat = dir.join(format!("{name}.awc"));
-    if flat.is_file() {
-        return Some(flat.to_string_lossy().into_owned());
-    }
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        let mut entries: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
-        entries.sort();
-        for entry in entries {
-            if entry.is_dir() {
-                let nested = entry.join(format!("{name}.awc"));
-                if nested.is_file() {
-                    return Some(nested.to_string_lossy().into_owned());
+/// Leaf -> loose AWC path. Built once so reconcile/register/startup do not
+/// rescan the mods folder for every song on every pass.
+static AWC_FILES: OnceLock<HashMap<String, String>> = OnceLock::new();
+
+fn awc_files() -> &'static HashMap<String, String> {
+    AWC_FILES.get_or_init(|| {
+        let mut map = HashMap::new();
+        let Some(cfg) = CONFIG.get() else {
+            return map;
+        };
+        let dir = if !cfg.library_awc_dir.is_empty() {
+            resolve_path(&cfg.library_awc_dir)
+        } else if !cfg.serve_playlist_dir.is_empty() {
+            resolve_path(&cfg.serve_playlist_dir)
+        } else {
+            return map;
+        };
+        let mut add_file = |path: &Path, flat: bool| {
+            if !path.is_file()
+                || !path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("awc"))
+            {
+                return;
+            }
+            let Some(stem) = path.file_stem() else { return };
+            let key = stem.to_string_lossy().to_ascii_lowercase();
+            // Flat files take precedence over nested station folders.
+            if flat {
+                map.insert(key, path.to_string_lossy().into_owned());
+            } else {
+                map.entry(key).or_insert_with(|| path.to_string_lossy().into_owned());
+            }
+        };
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            let mut entries: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+            entries.sort();
+            for entry in &entries {
+                if entry.is_file() {
+                    add_file(entry, false);
+                }
+            }
+            for entry in &entries {
+                if entry.is_dir() {
+                    if let Ok(children) = std::fs::read_dir(entry) {
+                        let mut children: Vec<_> =
+                            children.flatten().map(|child| child.path()).collect();
+                        children.sort();
+                        for child in &children {
+                            add_file(child, false);
+                        }
+                    }
                 }
             }
         }
-    }
-    None
+        // Re-insert the flat files so they win over nested ones regardless of
+        // hash-map insertion order.
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            let mut entries: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+            entries.sort();
+            for entry in &entries {
+                if entry.is_file() {
+                    add_file(entry, true);
+                }
+            }
+        }
+        map
+    })
+}
+
+pub(crate) fn awc_path(name: &str) -> Option<String> {
+    let key = name.to_ascii_lowercase();
+    awc_files().get(&key).cloned()
 }
 
 /// Compact display identity for one loaded song, used when the AWC path or the
@@ -900,7 +1024,10 @@ fn install_f166(
     let songs = lib.songs.len();
     let new_data_size = data_size + songs * F166_RECORD_LEN;
     let new_count = count + songs;
-    let new_alt_count = alt_count + songs * 2;
+    let new_alt_count = songs
+        .checked_mul(2)
+        .and_then(|pairs| alt_count.checked_add(pairs))
+        .ok_or(Outcome::Fatal)?;
     if new_data_size > 0x00ff_ffff {
         log(&format!(
             "[library] family-166 data size 0x{new_data_size:x} exceeds the 24-bit ref limit"
@@ -920,8 +1047,8 @@ fn install_f166(
              rows={count} cap={capacity} alt={alt_count}@0x{alt_table:x} names={name_count}"
         ));
         log(&format!(
-            "[library] family-166 dry run: would append {} records, {} rows, {} alt pairs; \
-             first name id 0x{:08x} path {:?}",
+            "[library] family-166 dry run: would append {} records, {} rows, {} alt pairs \
+             (sorted index + rebuilt directory); first name id 0x{:08x} path {:?}",
             songs,
             songs,
             songs * 2,
@@ -940,13 +1067,36 @@ fn install_f166(
     );
     let mut new_data = vec![0u8; new_data_size];
     let mut new_table = vec![0u8; new_count * 10];
-    let mut new_alt = vec![0u8; new_alt_count * 8];
+    let mut stock_alt = vec![0u8; alt_count * 8];
     if !mem::bytes(data, &mut new_data[..data_size])
         || !mem::bytes(table, &mut new_table[..count * 10])
-        || !mem::bytes(alt_table, &mut new_alt[..alt_count * 8])
+        || !mem::bytes(alt_table, &mut stock_alt)
     {
         log("[library] could not read the family-166 stock tables");
         return Err(Outcome::Retry);
+    }
+    let mut alt_pairs: Vec<(u32, u32)> = stock_alt
+        .chunks_exact(8)
+        .map(|entry| {
+            (
+                u32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]]),
+                u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]),
+            )
+        })
+        .collect();
+    let provider_keys: Vec<u32> = lib
+        .rows
+        .chunks_exact(10)
+        .filter(|row| u16::from_le_bytes([row[8], row[9]]) == 1)
+        .map(|row| u32::from_le_bytes([row[0], row[1], row[2], row[3]]))
+        .collect();
+    if provider_keys.len() != songs {
+        log(&format!(
+            "[library] family-166 found {} provider marker rows for {} songs",
+            provider_keys.len(),
+            songs
+        ));
+        return Err(Outcome::Fatal);
     }
 
     let mut providers = Vec::with_capacity(songs);
@@ -974,29 +1124,49 @@ fn install_f166(
             .copy_from_slice(&(wave_offset as u32).to_le_bytes());
         new_table[row_at + 8..row_at + 10].copy_from_slice(&1u16.to_le_bytes());
 
-        // The provider key comes from the family-86 provider marker row.
-        let provider_row = (i * 4 + 3) * 10;
-        let provider_key = u32::from_le_bytes([
-            lib.rows[provider_row],
-            lib.rows[provider_row + 1],
-            lib.rows[provider_row + 2],
-            lib.rows[provider_row + 3],
-        ]);
-        let alt_at = (alt_count + i * 2) * 8;
-        new_alt[alt_at..alt_at + 4].copy_from_slice(&provider_key.to_le_bytes());
-        new_alt[alt_at + 4..alt_at + 8]
-            .copy_from_slice(&(provider_offset as u32).to_le_bytes());
-        new_alt[alt_at + 8..alt_at + 12].copy_from_slice(&wave_key.to_le_bytes());
-        new_alt[alt_at + 12..alt_at + 16]
-            .copy_from_slice(&(wave_offset as u32).to_le_bytes());
-
+        alt_pairs.push((provider_keys[i], provider_offset as u32));
+        alt_pairs.push((wave_key, wave_offset as u32));
         providers.push(provider_offset as u32);
     }
 
-    let (Some(new_data_ptr), Some(new_table_ptr), Some(new_alt_ptr)) = (
+    // The key index is grouped by key low byte, then sorted by full key inside
+    // each bucket, and the 256-entry directory points at those bucket slices.
+    // The legacy installer appended pairs unsorted behind the directory, so
+    // key lookup could not find custom providers/waves through this path.
+    alt_pairs.sort_unstable_by_key(|&(key, _)| (key & 0xff, key >> 8));
+    if alt_pairs.len() != new_alt_count {
+        log(&format!(
+            "[library] family-166 alt pair count {} != expected {new_alt_count}",
+            alt_pairs.len()
+        ));
+        return Err(Outcome::Fatal);
+    }
+    let mut new_alt = Vec::with_capacity(new_alt_count * 8);
+    for &(key, offset) in &alt_pairs {
+        new_alt.extend_from_slice(&key.to_le_bytes());
+        new_alt.extend_from_slice(&offset.to_le_bytes());
+    }
+    let mut counts = [0u32; ALT_BUCKETS];
+    for &(key, _) in &alt_pairs {
+        counts[(key & 0xff) as usize] = counts[(key & 0xff) as usize].saturating_add(1);
+    }
+    let mut new_dir = Vec::with_capacity(ALT_BUCKETS * 8);
+    let mut base = 0u32;
+    for &count in &counts {
+        new_dir.extend_from_slice(&base.to_le_bytes());
+        new_dir.extend_from_slice(&count.to_le_bytes());
+        base = base.saturating_add(count);
+    }
+    if base as usize != new_alt_count {
+        log("[library] family-166 alternate directory count mismatch");
+        return Err(Outcome::Fatal);
+    }
+
+    let (Some(new_data_ptr), Some(new_table_ptr), Some(new_alt_ptr), Some(new_dir_ptr)) = (
         alloc_game(new_data_size),
         alloc_game(new_table.len()),
         alloc_game(new_alt.len()),
+        alloc_game(new_dir.len()),
     ) else {
         log("[library] family-166 game allocator returned null");
         return Err(Outcome::Fatal);
@@ -1009,13 +1179,15 @@ fn install_f166(
             new_table.len(),
         );
         std::ptr::copy_nonoverlapping(new_alt.as_ptr(), new_alt_ptr as *mut u8, new_alt.len());
+        std::ptr::copy_nonoverlapping(new_dir.as_ptr(), new_dir_ptr as *mut u8, new_dir.len());
     }
 
     let size_word = (new_alt_count as u64) << 32 | new_data_size as u64;
     if !mem::write_u64(cat + CAT_DATA_BASE, new_data_ptr as u64)
-        || !mem::write_u64(cat + CAT_DATA_SIZE, size_word)
         || !mem::write_u64(cat + CAT_TABLE, new_table_ptr as u64)
         || !mem::write_u64(cat + CAT_ALT_TABLE, new_alt_ptr as u64)
+        || !mem::write_u64(cat + CAT_ALT_DIRECTORY, new_dir_ptr as u64)
+        || !mem::write_u64(cat + CAT_DATA_SIZE, size_word)
         || !mem::write_u32(cat + CAT_CAPACITY, new_count as u32)
         || !mem::write_u32(cat + CAT_COUNT, new_count as u32)
     {
@@ -1024,8 +1196,9 @@ fn install_f166(
     }
     log(&format!(
         "[library] family-166 installed: data=0x{new_data_ptr:x} (0x{new_data_size:x}) \
-         table=0x{new_table_ptr:x} rows={new_count} alt=0x{new_alt_ptr:x} ({new_alt_count}) \
-         names={name_count} first_id=0x{:08x} first_path={:?}",
+         table=0x{new_table_ptr:x} rows={new_count} alt=0x{new_alt_ptr:x} ({new_alt_count}, \
+         sorted + directory=0x{new_dir_ptr:x}) names={name_count} first_id=0x{:08x} \
+         first_path={:?}",
         lib.songs.first().map_or(0, |song| song.name_id),
         paths[0].to_string_lossy()
     ));
@@ -1062,6 +1235,8 @@ fn install(index: usize, libraries: &[Library], dry: bool) -> Outcome {
     if data_base < 0x1_0000 || table < 0x1_0000 {
         return Outcome::Retry;
     }
+    remember_family86_stock(data_base, data_size);
+    remember_family86_live(data_base, data_size);
     if data_size != lib.stock_data_size || count != lib.stock_rows {
         log(&format!(
             "[library] category 0 does not match the library: \
@@ -1312,6 +1487,7 @@ fn install(index: usize, libraries: &[Library], dry: bool) -> Outcome {
     let base_data_size = libraries.first().map_or(data_size, |library| library.stock_data_size);
     let base_rows = libraries.first().map_or(count, |library| library.stock_rows);
     publish_custom_range(new_data_ptr, new_data_size, base_data_size, base_rows);
+    remember_family86_live(new_data_ptr, new_data_size);
     log(&format!(
         "[library] installed: data=0x{new_data_ptr:x} (0x{new_data_size:x}) \
          table=0x{new_table_ptr:x} rows={new_count} template b=0x{:08x} tag={} \
@@ -1368,33 +1544,51 @@ fn text_at(address: usize, max: usize) -> String {
         .collect()
 }
 
+/// Resolve a wrapper handle through the config manager. `0x04DD3330` maps a
+/// packed handle to a category-relative record reference and `0x04DD3390`
+/// returns the live record pointer.
+fn resolve_handle_record(mgr: usize, handle: u32) -> Option<usize> {
+    let base = crate::base();
+    if base < 0x1_0000 {
+        return None;
+    }
+    type ResolveRefFn = unsafe extern "C" fn(u32, *mut u32);
+    type ResolveRecordFn = unsafe extern "C" fn(usize, u32) -> usize;
+    let resolve_ref: ResolveRefFn = unsafe { std::mem::transmute(base + RVA_RESOLVE_REF) };
+    let resolve_record: ResolveRecordFn =
+        unsafe { std::mem::transmute(base + RVA_RESOLVE_RECORD) };
+    let mut data_ref = u32::MAX;
+    unsafe { resolve_ref(handle, &mut data_ref) };
+    if data_ref == u32::MAX {
+        return None;
+    }
+    let record = unsafe { resolve_record(mgr, data_ref) };
+    (record >= 0x1_0000).then_some(record)
+}
+
+/// The station track map is keyed by the kind-1C record's `+8` key
+/// (`0x2be42a81`), not by the wrapper's group handle (`0x002000b2`).
+fn music_group_node_key(manager: usize) -> Option<u32> {
+    let record = resolve_handle_record(manager, MUSIC_GROUP_HANDLE)?;
+    let key = mem::u32(record + 8)?;
+    (key != 0).then_some(key)
+}
+
 /// Resolve one wrapper handle and register it through the title's own
 /// `AddTrack`, exactly as the station-init loop does for stock entries.
 fn register_one(mgr: usize, station: usize, handle: u32) -> Option<usize> {
     let base = crate::base();
-    type ResolveRefFn = unsafe extern "C" fn(u32, *mut u32);
-    type ResolveRecordFn = unsafe extern "C" fn(usize, u32) -> usize;
-    type AddTrackFn = unsafe extern "C" fn(usize, usize, u32, u32);
-    let resolve_ref: ResolveRefFn = unsafe { std::mem::transmute(base + RVA_RESOLVE_REF) };
-    let resolve_record: ResolveRecordFn =
-        unsafe { std::mem::transmute(base + RVA_RESOLVE_RECORD) };
+    type AddTrackFn = unsafe extern "C" fn(usize, usize, u32, u32, u8, u8);
     let add_track: AddTrackFn = unsafe { std::mem::transmute(base + RVA_ADD_TRACK) };
-    let mut data_ref = u32::MAX;
-    unsafe { resolve_ref(handle, &mut data_ref) };
-    if data_ref == u32::MAX {
-        log(&format!("[library] handle 0x{handle:08x} did not resolve"));
-        return None;
-    }
-    let record = unsafe { resolve_record(mgr, data_ref) };
+    let record = resolve_handle_record(mgr, handle)?;
     if record < 0x1_0000 {
-        log(&format!(
-            "[library] handle 0x{handle:08x} ref 0x{data_ref:08x} has no record"
-        ));
+        log(&format!("[library] handle 0x{handle:08x} has no record"));
         return None;
     }
     // Stock metadata entries carry 0 in the third word; station init derives
-    // the same zero flags from it.
-    unsafe { add_track(station, record, 0, 0) };
+    // the same zero flags from it. AddTrack takes six arguments: the last two
+    // are per-entry flag bytes. Passing only four left them as stack garbage.
+    unsafe { add_track(station, record, 0, 0, 0, 0) };
     Some(record)
 }
 
@@ -2058,9 +2252,10 @@ fn reconcile_station(
     index: usize,
     lib: &Library,
     fam: &Family86State,
+    group_key: u32,
     state: &mut ReconcileLog,
 ) {
-    let node = match find_group_node(station, MUSIC_GROUP_HANDLE) {
+    let node = match find_group_node(station, group_key) {
         Ok(node) => node,
         Err(()) => {
             state.log(
@@ -2160,7 +2355,7 @@ fn reconcile_station(
         format!(
             "[reconcile] station 0x{:08x} group 0x{:08x}: {} of {total} custom wrappers missing (node={}); calling AddTrack for missing wrappers",
             lib.station,
-            MUSIC_GROUP_HANDLE,
+            group_key,
             missing.len(),
             if node.is_some() {
                 format!("present count={node_count}")
@@ -2173,10 +2368,10 @@ fn reconcile_station(
     if base < 0x1_0000 {
         return;
     }
-    type AddTrackFn = unsafe extern "C" fn(usize, usize, u32, u32);
+    type AddTrackFn = unsafe extern "C" fn(usize, usize, u32, u32, u8, u8);
     let add_track: AddTrackFn = unsafe { std::mem::transmute(base + RVA_ADD_TRACK) };
     for wrapper in missing {
-        unsafe { add_track(station, wrapper, 0, 0) };
+        unsafe { add_track(station, wrapper, 0, 0, 0, 0) };
     }
 }
 
@@ -2357,7 +2552,22 @@ fn reconcile_once(libraries: &[Library], state: &mut ReconcileLog) {
     let base_data_size = libraries.first().map_or(fam.data_size, |library| library.stock_data_size);
     let base_rows = libraries.first().map_or(fam.rows, |library| library.stock_rows);
     publish_custom_range(fam.data_base, fam.data_size, base_data_size, base_rows);
+    remember_family86_live(fam.data_base, fam.data_size);
 
+    let Some(manager) = get_manager() else {
+        state.log(
+            "manager-missing",
+            "[reconcile] audio-config manager is not available yet; will retry".into(),
+        );
+        return;
+    };
+    let Some(group_key) = music_group_node_key(manager) else {
+        state.log(
+            "group-key-missing",
+            "[reconcile] music group record key could not be resolved; will retry".into(),
+        );
+        return;
+    };
     for (index, library) in libraries.iter().enumerate() {
         let Some(station) = find_station(base, library.station) else {
             state.log(
@@ -2369,7 +2579,7 @@ fn reconcile_once(libraries: &[Library], state: &mut ReconcileLog) {
             );
             continue;
         };
-        reconcile_station(station, index, library, &fam, state);
+        reconcile_station(station, index, library, &fam, group_key, state);
     }
 }
 

@@ -24,6 +24,7 @@ pipeline.
 - [`disasm-scheduler.md`](disasm-scheduler.md) — scheduler selection path analysis.
 - [`disasm-trackmap.md`](disasm-trackmap.md) — track map, registry, and metadata lookup analysis.
 - [`radio-catalog.md`](radio-catalog.md) — generated station and song catalog.
+- [`research/club-venue-audio.md`](research/club-venue-audio.md) — hidden venue/club station model and family-86 pointer-identity fix (resolved).
 
 ## Active research notes
 

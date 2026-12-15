@@ -305,7 +305,10 @@ fn station_object(hash: u32) -> Option<usize> {
         .get(&hash)
         .copied()
     {
-        return Some(station);
+        let meta = mem::u64(station + 0x360).unwrap_or(0) as usize;
+        if meta >= 0x1_0000 && mem::u32(meta + 0x08) == Some(hash) {
+            return Some(station);
+        }
     }
     let station = library::find_station(crate::base(), hash)?;
     cache

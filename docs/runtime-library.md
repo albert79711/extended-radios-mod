@@ -31,6 +31,26 @@ The production `preset=library` config installs only the hooks it needs:
   child for a custom AWC before the stock parser runs. The game then builds its
   native mood, beat and `TRACKID` timelines. If the bank write fails, the hook
   writes the beat vector directly as a fallback.
+- **Venue station-root match** — a detour at `0x7AF9A0`
+  (`venue station root match`). Station objects cache stock family-86
+  metadata/root pointers (`station+0x360` / `+0x380`), and the pointer-keyed
+  station-set map at `manager+0xc90` uses those stock pointers. Because the
+  installer clones the family-86 data buffer, config lookups resolve the same
+  records inside the live clone. The detour maps live-clone roots back to the
+  original stock buffer before the original pointer comparison, so hidden
+  venue stations keep matching their emitters and start streaming. With no
+  clone (dry run) the normalization is a no-op.
+- **Station by metadata lookup** — a detour at `0x53CF6B0`
+  (`station by metadata lookup`). This linear scan finds the station object
+  whose cached `station+0x360` metadata pointer equals a candidate metadata
+  record pointer. It has the same clone-boundary mismatch: the cached pointer
+  is in the stock buffer while copied/looked-up metadata records are in the
+  live clone. The detour normalizes the candidate pointer back to the stock
+  coordinate space before the scan. Both hooks were verified live in
+  `trace-awc 4`: the station-root hook restored most hidden venue streams,
+  and the metadata lookup hook restored Nine1Nine's hidden station
+  `0x131e8287` (`MIDNIGHT_SUN` and `LEAN_ON` AWC/marker requests, audible in
+  the club).
 - **UI labels** — hooks at `0x4C0BBD0` (song title), `0x4C0BD00` (artist) and
   the dictionary lookup `0x4FFE10` return labels from `library.bin` when the
   active slot is custom. Stock answers pass through unchanged. The production
@@ -57,10 +77,18 @@ therefore builds expanded copies and does not write into the stock regions.
 2. Copy the stock family-86 data region and 10-byte row table with the game
    allocator. Append the library records and rows. Swap the category pointers
    (`+0x10`, `+0x18`, `+0x90`, `+0x94`, `+0x98`). The old stock buffer stays
-   allocated, so cached pointers into it stay valid.
-3. Append family-166 providers and waves, normal rows, and alternate-pair
-   entries to manager 1 category 0. Update the table pointers and counts. Patch
-   the custom family-86 provider rows to point at the new provider offsets.
+   allocated, so cached pointers into it stay valid as memory, but they no
+   longer equal pointers resolved through the new category base. The installer
+   records the original stock base/size and updates the live base/size so the
+   `0x7AF9A0` venue-root hook can normalize pointer-identity comparisons
+   (see the hook surface).
+3. Append family-166 providers and waves and normal rows to manager 1
+   category 0. Merge the custom provider/wave keys into the alternate-pair
+   table (`+0x28`), sorted by key low byte then full key, and rebuild the
+   256-entry `{u32 base, u32 count}` range directory at `category+0x58`. The
+   alternate count therefore grows by two pairs per song. Update the table,
+   alternate-table and directory pointers and counts. Patch the custom
+   family-86 provider rows to point at the new provider offsets.
 4. For each song with a matching loose AWC, resolve its wrapper handle and call
    the game's `AddTrack` on the initialized station. Registration is
    deduplicated by wrapper pointer, so retries are safe.
@@ -88,16 +116,22 @@ Each pass verifies:
   libraries in sorted path order), and the appended custom data tail must still
   match the loaded library bytes. On a reset or partial rebuild, the worker
   clears stale offsets/caches and reinstalls the missing libraries in order.
+  Each pass also records the live family-86 data base/size for the venue-root
+  and station-by-metadata pointer normalization hooks.
 - **Family-166 table (manager 1, category 0):** the live data size, row count
-  and alternate-pair count must match the expected stage. If the game reset or
-  partially rebuilt it, the worker appends only the missing provider/wave
-  records. When family-86 is reinstalled but family-166 is still intact, the
-  deterministic provider offsets are reused instead of appending duplicates.
-- **Station wrapper vectors:** for each library station, the worker finds the
-  `0xB2` group node in `station+0x3B8` (`0x3C0` bucket count) and scans the
-  16-byte wrapper entries. It resolves each custom song's wrapper pointer from
-  the live family-86 row table and calls `AddTrack` only for wrappers missing
-  from that vector. A missing node is recreated by `AddTrack` as needed.
+  and grow-by-two-per-song alternate-pair count must match the expected stage.
+  If the game reset or partially rebuilt it, the worker appends only the missing
+  provider/wave records (rebuilding the sorted index and directory). When
+  family-86 is reinstalled but family-166 is still intact, the deterministic
+  provider offsets are reused instead of appending duplicates.
+- **Station wrapper vectors:** for each library station, the worker resolves
+  the kind-1C group record from wrapper group handle `0x002000b2` and looks up
+  that record's `+8` key (`0x2be42a81`) in `station+0x3B8` (`0x3C0` bucket
+  count), then scans the 16-byte wrapper entries. It resolves each custom
+  song's wrapper pointer from the live family-86 row table and calls `AddTrack`
+  only for wrappers missing from that vector. A missing node is recreated by
+  `AddTrack` as needed. `AddTrack` is called with all six arguments, including
+  the two byte flags set to zero.
 
 The worker logs only on changes or once per 30 seconds for an unchanged
 problem, with lines prefixed `[reconcile]`. If a table is in an unknown state
@@ -142,18 +176,25 @@ anti-repeat check treat each custom song as a separate identity.
 
 ### Family-166 (manager 1, category 0)
 
-The live normal row table has about 198k rows. The alternate table is sorted by
-key. Record shapes:
+The live normal row table has about 198k rows. The alternate table is grouped
+by the low byte of the key, sorted by full key within each bucket, and indexed
+by a 256-entry `{u32 base, u32 count}` range directory at `category+0x58`
+(`0x800` bytes). The runtime key lookup (`0x4E7E380`/`0x4E7E3B0`) selects the
+bucket by `key & 0xff` and binary-searches `alt[base..base+count)` by full key.
+Record shapes:
 
 - provider: 25 bytes; duration at `+15`, wave handle at `+21`;
 - wave: 21 bytes; synthetic name id at `+2`, wave name hash at `+6`;
 - normal rows: 10-byte `{key, ref, tag}` entries;
-- alternate table: key to offset pairs.
+- alternate table: 8-byte `{key, u32 data offset}` pairs;
+- range directory: 256 × `{u32 base, u32 count}` entries.
 
-The installer appends one provider and one wave per song. It adds the wave
-normal row and alternate entries, then points the family-86 provider row at
-the new provider. The stock name pool stays unchanged. The stream-name hook
-serves the per-song path from a synthetic id.
+The installer appends one provider, one wave and one wave normal row per song.
+Provider and wave keys must also be present in the alternate table so the
+streamer can resolve the provider/wave by key; the installer sorts the combined
+table and rebuilds the directory. It then points the family-86 provider marker
+row at the new provider offset. The stock name pool stays unchanged. The
+stream-name hook serves the per-song path from a synthetic id.
 
 ## Serving and audio format
 
@@ -229,7 +270,7 @@ lines include:
 [library] family-166 installed ... providers=...
 [library] registered N/N custom wrappers on station 0x...
 [reconcile] armed: interval=2s libraries=...
-[reconcile] station 0x... group 0x002000b2: N of M custom wrappers missing ...
+[reconcile] station 0x... group 0x2be42a81: N of M custom wrappers missing ...
 [reconcile] family-86 category reset/partial: ...; reinstalling libraries in order
 [reconcile] family-166 category partial/reset: ...; appending missing provider records
 [meta] served <leaf>: ...
@@ -240,7 +281,10 @@ lines include:
 Problems:
 
 - `category 0 does not match the library` — wrong game build or table layout;
-  the DLL writes nothing.
+  the DLL writes nothing. This also appears during `library_dry_run=on` after
+  planning the first library, because each library header carries cumulative
+  stock sizes while dry mode leaves the live category at the stock stage; the
+  dry-run planner currently aborts there but writes nothing.
 - `no stock provider row for template key` — family-166 layout mismatch.
 - `row resolver still running` / `row table changed` — the worker retries.
   This is normal while stock rows settle.

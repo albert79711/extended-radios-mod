@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
-"""Build the GitHub-release `radios-builder` folder and zip.
+"""Build the release `radios-builder` folder and zip, optionally publishing.
 
 Run after building the clean runtime (``./build.sh``):
 
     python3 scripts/build-release.py
     python3 scripts/build-release.py --build-dll
     python3 scripts/build-release.py --out-dir release
+    python3 scripts/build-release.py --publish --build-dll
+
+Publishing uses the Forgejo API. Authentication comes from FORGEJO_TOKEN (or
+EXTENDED_RADIOS_RELEASE_TOKEN) in the environment, or from a chmod 600 file at
+~/.config/extended-radios/release-token. The API base and repository can be
+overridden with FORGEJO_URL and FORGEJO_REPO; otherwise they are derived from
+the origin git remote.
 
 Output:
 
@@ -39,13 +46,20 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+TOKEN_ENV_VARS = ("FORGEJO_TOKEN", "EXTENDED_RADIOS_RELEASE_TOKEN")
+TOKEN_FILE = Path.home() / ".config" / "extended-radios" / "release-token"
+USER_AGENT = "extended-radios-release/1.0"
 
 # Only the tools needed by the end-user prepare/build path (plus legacy gta6x
 # extraction for explicit fallback). Developer/research scripts live in
@@ -291,11 +305,258 @@ def write_zip(folder: Path, zip_path: Path, arc_root: str) -> str:
     return digest
 
 
+def git_output(*args: str) -> str:
+    result = subprocess.run(
+        ["git", *args],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    return result.stdout.strip()
+
+
+def forgejo_coordinates() -> tuple[str, str]:
+    """Return (base_url, owner/repo), with environment overrides."""
+    base_url = (
+        os.environ.get("FORGEJO_URL")
+        or os.environ.get("EXTENDED_RADIOS_FORGEJO_URL")
+        or ""
+    ).strip()
+    repo = (os.environ.get("FORGEJO_REPO") or "").strip().removesuffix(".git")
+    if not base_url or not repo:
+        try:
+            remote = git_output("remote", "get-url", "origin")
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise SystemExit(
+                "--publish cannot derive the Forgejo repository from git; "
+                "set FORGEJO_URL and FORGEJO_REPO"
+            ) from exc
+        host = ""
+        path = ""
+        if "://" in remote:
+            parsed = urllib.parse.urlparse(remote)
+            host = parsed.hostname or ""
+            path = parsed.path.lstrip("/")
+        elif ":" in remote and "@" in remote:
+            host_part, path = remote.split(":", 1)
+            host = host_part.rsplit("@", 1)[-1]
+        else:
+            raise SystemExit(
+                f"--publish cannot parse origin remote {remote!r}; "
+                "set FORGEJO_URL and FORGEJO_REPO"
+            )
+        path = path.strip("/").removesuffix(".git")
+        if host.startswith("ssh."):
+            host = "git." + host[4:]
+        if not base_url:
+            base_url = f"https://{host}"
+        if not repo:
+            repo = path
+    base_url = base_url.rstrip("/")
+    if not base_url or repo.count("/") != 1 or not all(repo.split("/")):
+        raise SystemExit(
+            f"invalid Forgejo target: url={base_url!r} repo={repo!r}; "
+            "set FORGEJO_URL and FORGEJO_REPO"
+        )
+    return base_url, repo
+
+
+def release_token() -> str:
+    for name in TOKEN_ENV_VARS:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    if TOKEN_FILE.is_file():
+        if os.name == "posix":
+            mode = TOKEN_FILE.stat().st_mode & 0o777
+            if mode & 0o077:
+                print(
+                    f"warning: token file {TOKEN_FILE} has mode {mode:o}; "
+                    f"run chmod 600 {TOKEN_FILE}",
+                    file=sys.stderr,
+                )
+        value = TOKEN_FILE.read_text(encoding="utf-8").strip()
+        if value:
+            return value
+        raise SystemExit(f"token file is empty: {TOKEN_FILE}")
+    raise SystemExit(
+        "--publish requires FORGEJO_TOKEN (or EXTENDED_RADIOS_RELEASE_TOKEN) "
+        f"in the environment, or a chmod 600 token file at {TOKEN_FILE}"
+    )
+
+
+def api_request(
+    method: str,
+    url: str,
+    token: str,
+    *,
+    data: bytes | None = None,
+    headers: dict[str, str] | None = None,
+    allow_not_found: bool = False,
+) -> bytes | None:
+    request_headers = {
+        "Authorization": f"token {token}",
+        "User-Agent": USER_AGENT,
+        "Accept": "application/json",
+    }
+    if headers:
+        request_headers.update(headers)
+    request = urllib.request.Request(url, data=data, headers=request_headers, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return response.read()
+    except urllib.error.HTTPError as exc:
+        if allow_not_found and exc.code == 404:
+            return None
+        detail = exc.read(4000).decode("utf-8", "replace").strip()
+        raise SystemExit(
+            f"Forgejo API {method} {url} failed: HTTP {exc.code}: {detail}"
+        ) from exc
+    except urllib.error.URLError as exc:
+        raise SystemExit(f"Forgejo API {method} {url} failed: {exc.reason}") from exc
+
+
+def api_json(
+    method: str,
+    url: str,
+    token: str,
+    payload: dict | None = None,
+    *,
+    allow_not_found: bool = False,
+) -> dict | list | None:
+    data = None
+    headers = None
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+    raw = api_request(
+        method,
+        url,
+        token,
+        data=data,
+        headers=headers,
+        allow_not_found=allow_not_found,
+    )
+    if not raw:
+        return None
+    return json.loads(raw.decode("utf-8"))
+
+
+def upload_asset(url: str, token: str, path: Path) -> dict:
+    boundary = "----extended-radios-" + hashlib.sha256(os.urandom(32)).hexdigest()[:24]
+    filename = path.name.replace('"', "_")
+    header = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="attachment"; filename="{filename}"\r\n'
+        "Content-Type: application/zip\r\n\r\n"
+    ).encode("utf-8")
+    footer = f"\r\n--{boundary}--\r\n".encode("utf-8")
+    data = header + path.read_bytes() + footer
+    raw = api_request(
+        "POST",
+        url,
+        token,
+        data=data,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    return json.loads(raw.decode("utf-8"))
+
+
+def default_release_body(version: str) -> str:
+    return f"""Extended Radios {version}
+
+Assets:
+- `extended-radios-mod-{version}.zip` — copy `extended-radios.dll` + `extended-radios.ini` into your `mods` folder.
+- `extended-radios-builder-{version}.zip` — packaged `radios-builder` folder for building custom station libraries.
+
+Quick start:
+1. Extract `radios-builder` into the game folder next to `game_scarlett_master.exe` and `audio.rpf`.
+2. Add songs under `library/music/<station>/`.
+3. Run `Build Radio Library.cmd`.
+4. Copy the contents of `library-work/dist/` into the game's `mods` folder.
+
+Targets Xbox/Scarlett 1.0.2.1. See the repository README and `docs/known-issues.md` for requirements and known issues.
+"""
+
+
+def publish_release(
+    base_url: str,
+    repo: str,
+    token: str,
+    version: str,
+    tag: str,
+    assets: list[Path],
+    notes_file: Path | None,
+) -> None:
+    api_base = f"{base_url}/api/v1/repos/{repo}"
+    tag_url = f"{api_base}/releases/tags/{urllib.parse.quote(tag, safe='')}"
+    release = api_json("GET", tag_url, token, allow_not_found=True)
+    if release is None:
+        if notes_file is not None:
+            body = notes_file.read_text(encoding="utf-8")
+        else:
+            body = default_release_body(version)
+        try:
+            target = git_output("rev-parse", "HEAD")
+        except (OSError, subprocess.CalledProcessError):
+            target = ""
+        payload = {
+            "tag_name": tag,
+            "name": f"Extended Radios {version}",
+            "body": body,
+            "draft": False,
+            "prerelease": False,
+        }
+        if target:
+            payload["target_commitish"] = target
+        release = api_json("POST", f"{api_base}/releases", token, payload)
+        if not isinstance(release, dict):
+            raise SystemExit("Forgejo release creation returned no release object")
+        log(f"  release:     created {release.get('html_url') or tag}")
+    else:
+        if not isinstance(release, dict):
+            raise SystemExit("Forgejo release lookup returned an unexpected response")
+        log(f"  release:     using existing {release.get('html_url') or tag}")
+    release_id = release.get("id")
+    if not isinstance(release_id, int):
+        raise SystemExit("Forgejo release response has no numeric id")
+    existing = {
+        asset.get("name"): asset.get("id")
+        for asset in release.get("assets", [])
+        if isinstance(asset, dict)
+    }
+    for asset in assets:
+        existing_id = existing.get(asset.name)
+        if existing_id is not None:
+            log(f"  asset:       replacing {asset.name}")
+            api_request("DELETE", f"{api_base}/releases/{release_id}/assets/{existing_id}", token)
+        query = urllib.parse.urlencode({"name": asset.name})
+        result = upload_asset(f"{api_base}/releases/{release_id}/assets?{query}", token, asset)
+        log(
+            f"  asset:       uploaded {asset.name} -> "
+            f"{result.get('browser_download_url') or '(no url)'}"
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out-dir", default=str(ROOT / "release"), help="output folder (default: release/)")
     ap.add_argument("--build-dll", action="store_true", help="run ./build.sh before packaging")
+    ap.add_argument(
+        "--publish",
+        action="store_true",
+        help="create/update the Forgejo release and upload the built zips",
+    )
+    ap.add_argument("--tag", help="release tag when publishing (default: v<version>)")
+    ap.add_argument("--notes-file", help="markdown file to use as the release body")
     args = ap.parse_args(argv)
+
+    publish_target = None
+    if args.publish:
+        token = release_token()
+        base_url, repo = forgejo_coordinates()
+        publish_target = (base_url, repo, token)
 
     if args.build_dll:
         build_script = ROOT / "build.sh"
@@ -322,6 +583,23 @@ def main(argv: list[str] | None = None) -> int:
     log(f"  builder sha: {digest}")
     log(f"  mod zip:     {mod_zip}")
     log(f"  mod sha:     {mod_digest}")
+    if publish_target is not None:
+        base_url, repo, token = publish_target
+        tag = args.tag or f"v{version}"
+        notes_file = Path(args.notes_file).expanduser().resolve() if args.notes_file else None
+        if notes_file is not None and not notes_file.is_file():
+            raise SystemExit(f"missing release notes file: {notes_file}")
+        log(f"== publishing {tag} to {base_url}/{repo}")
+        publish_release(
+            base_url,
+            repo,
+            token,
+            version,
+            tag,
+            [zip_path, mod_zip],
+            notes_file,
+        )
+        log(f"== published {tag}")
     return 0
 
 

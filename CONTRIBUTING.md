@@ -48,6 +48,9 @@ For sample-bundle changes, run the developer smoke bundle:
   personal audio, `dist/` or `release/` artifacts.
 - Keep known issues in `docs/known-issues.md` honest: a mitigation is not a
   proven root-cause fix.
+- Release publishing (`scripts/build-release.py --publish`) reads its Forgejo
+  token from `FORGEJO_TOKEN` or a mode-600
+  `~/.config/extended-radios/release-token` file. Never commit or log tokens.
 - Describe the game build and test conditions for runtime behavior changes.
 
 ## Pull request scope

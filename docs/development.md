@@ -79,6 +79,19 @@ This creates the ignored `release/` folder with the end-user
 `radios-builder` tree and the release zips. Only files in `TOOL_FILES` in
 `scripts/build-release.py` are copied to the packaged `tools/` directory.
 
+Maintainers publish the zips to Forgejo with:
+
+```sh
+python3 scripts/build-release.py --publish --build-dll
+```
+
+`--publish` creates or reuses the release tag `v<version>` and uploads both
+zips. Authentication is read from `FORGEJO_TOKEN` (or
+`EXTENDED_RADIOS_RELEASE_TOKEN`) in the environment, or from
+`~/.config/extended-radios/release-token` (mode `600`); never commit the
+token. `FORGEJO_URL` and `FORGEJO_REPO` override the defaults derived from the
+`origin` remote, and `--notes-file FILE` sets the release body.
+
 ## Checks and CI
 
 ```sh

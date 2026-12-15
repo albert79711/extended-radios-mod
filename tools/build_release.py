@@ -11,6 +11,7 @@ Output:
 
     release/
       extended-radios-builder-<version>.zip
+      extended-radios-mod-<version>.zip
       radios-builder/
         README.txt
         Build Radio Library.cmd
@@ -28,9 +29,10 @@ Output:
             README.md
             <station folders>/
 
-The folder is designed to be placed at ``<game>/radios-builder``. The
+The builder folder is designed to be placed at ``<game>/radios-builder``. The
 interactive builder detects the parent game folder automatically and saves
-chosen paths/options to ``builder.config.json``.
+chosen paths/options to ``builder.config.json``. The mod zip contains only the
+runtime DLL and INI, ready to copy into a mods folder.
 """
 from __future__ import annotations
 
@@ -262,6 +264,18 @@ def build_builder_tree(builder: Path, version: str) -> None:
         shutil.copy2(license_path, builder / "LICENSE")
 
 
+def write_mod_zip(dist: Path, zip_path: Path) -> str:
+    if zip_path.exists():
+        zip_path.unlink()
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        for name in ("extended-radios.dll", "extended-radios.ini"):
+            source = dist / name
+            if not source.is_file() or source.stat().st_size == 0:
+                raise SystemExit(f"missing runtime file {source}; run ./build.sh first")
+            archive.write(source, name)
+    return hashlib.sha256(zip_path.read_bytes()).hexdigest()
+
+
 def write_zip(folder: Path, zip_path: Path, arc_root: str) -> str:
     if zip_path.exists():
         zip_path.unlink()
@@ -299,11 +313,15 @@ def main(argv: list[str] | None = None) -> int:
 
     zip_path = out_dir / f"extended-radios-builder-{version}.zip"
     digest = write_zip(builder, zip_path, "radios-builder")
+    mod_zip = out_dir / f"extended-radios-mod-{version}.zip"
+    mod_digest = write_mod_zip(builder / "dist", mod_zip)
     count = sum(1 for path in builder.rglob("*") if path.is_file())
     log(f"== built radios-builder {version}: {count} files")
-    log(f"  folder: {builder}")
-    log(f"  zip:    {zip_path}")
-    log(f"  sha256: {digest}")
+    log(f"  folder:      {builder}")
+    log(f"  builder zip: {zip_path}")
+    log(f"  builder sha: {digest}")
+    log(f"  mod zip:     {mod_zip}")
+    log(f"  mod sha:     {mod_digest}")
     return 0
 
 

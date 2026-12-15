@@ -188,6 +188,7 @@ Default output:
 ```text
 release/
   extended-radios-builder-<version>.zip
+  extended-radios-mod-<version>.zip
   radios-builder/
     README.txt
     Build Radio Library.cmd
@@ -200,10 +201,11 @@ release/
     library/music/<station folders>
 ```
 
-The zip contains the `radios-builder/` folder, ready to extract into the game
-folder. It includes only the end-user tools and an empty `library/music`
-skeleton, never personal audio or local config. `./probe/build-local.sh` is the
-developer-only synthetic sample smoke test.
+The builder zip contains the `radios-builder/` folder, ready to extract into the
+game folder. It includes only the end-user tools and an empty `library/music`
+skeleton, never personal audio or local config. The mod zip contains just
+`extended-radios.dll` + `extended-radios.ini` for copying into `mods/`.
+`./probe/build-local.sh` is the developer-only synthetic sample smoke test.
 
 ## How the DLL works
 

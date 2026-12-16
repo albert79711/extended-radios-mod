@@ -320,7 +320,52 @@ container defect.
 Wait for a normal program change with a custom song at position 0 to test a
 clean start. A restart can only catch a mid-track attach.
 
-## 6. Confidence
+Observed again in the 0.16.1 run: tuning into a custom track already in progress
+can leave only the final AWC block playing (Riva: 28.9 s for a 28.68 s final
+block; Locked In A Cage: 12.2 s for a 12.04 s final block). `trace_voice=on`
+logs the sound block index/range fields and the `0xFC1B0` computed range to
+confirm whether the caller selects the final block.
+
+## 6. Last-block root cause (static disassembly, 2026-12-16)
+
+The custom-AWC block schedule itself is parsed correctly. `0x1104C0` reads
+`0x48` into `bank+0xD0` and `0xA3` into `bank+0xD8`; for the 10-block
+`iyah_may_good_citizen...` file the descriptor has 10 blocks, chunk `0x80000`,
+48 kHz stereo, 28,563,840 samples, and `A3[9]=0x191d600` (274.32 s).
+
+The bug is the **event time** passed to the block selector:
+
+```text
+0x43D3310 entity update
+  -> 0x4F1E610(entity)
+       special timebase path (([entity+0x38] & 0xC) == 4)
+       -> vtable[entity]+0x30 = 0x14A5D40
+            if [entity+0x188] == 0:
+              bank = 0x145181DF0(word[entity+0x7C])
+              ebx = 0x14A5DE0(bank+0xD0)       ; full duration in ms
+  -> event+0x18 = time
+  -> 0x43B23B0(bank, event)
+       0x1488C10(descriptor, A3, time, channels) -> block index 9
+       0x11CA840(streamList, {id, block=9}, ...)
+```
+
+`0x14A5DE0` computes full descriptor duration (`samples*1000/(rate*channels)`
+= 297,540 ms here). When `[entity+0x188]` is zero, the fallback overwrites the
+event time with the end of the track, so the scheduler requests only the final
+block. `0.16.6` implements the narrow custom-gated correction at `0x43B23B0`: a
+pre-hook reads synthetic custom id `[[bank+0xC0]+4]`, computes the descriptor
+duration, and when the event time is the duration-end fallback it replaces
+`event+0x18` with the live custom track position cached by the player poll
+(or `0.0` when the custom id is not the active track slot, i.e. a preload of
+the next track). Other event times pass through unchanged. The correction logs
+`[voice] block-time fix ... from=... to=...` with `trace_voice=on`. It is
+built and targeted at the observed `block=N-1` cases; it still needs live
+verification.
+
+The remaining open question is why custom stream entities arrive with
+`[entity+0x188] == 0` while stock often takes the normal timestamp path.
+
+## 7. Confidence
 
 | Claim | Confidence |
 |---|---|

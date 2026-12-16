@@ -61,6 +61,22 @@ runtime/extended-radios-debug.ini -> mods/extended-radios.ini
 It enables `trace_submixes=on`, `trace_voice=on`, `trace_audio_chain=on`,
 `trace_awc=on` and a larger log cap. Expect a large log.
 
+`trace_voice=on` is deduplicated for custom sounds: it installs three
+low-volume diagnostics and logs only state/field changes or failures:
+
+- `[voice]` from the `0x4F99710` sound state machine: state, voice slot, block
+  index (`sound+8`), base/max length/stride (`+0x90/+0x94/+0x98`), data pointer
+  (`+0xA0`) and release flag (`+0xAA`).
+- `[voice] build` from `0xFC1B0`: the block index and the range offset/length
+  the title computes before opening the stream.
+- `[voice] alloc FAIL` from the `0x4F99773` call to `0xFC120`: logged once per
+  blocked sound with the free-slot queue capacity/head/tail and whether it is
+  empty. This is the check for global music silence when `[tick] stream=` stops
+  advancing.
+
+For a focused stream-cut trace, turn only `trace_voice=on` (and optionally
+`trace_awc=on`) rather than enabling every debug trace.
+
 | Case | Setup | Exit during | What to record |
 |---|---|---|---|
 | A | DLL removed | stock music | Baseline stock behavior |

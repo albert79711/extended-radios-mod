@@ -38,19 +38,34 @@ The production `preset=library` config installs only the hooks it needs:
   installer clones the family-86 data buffer, config lookups resolve the same
   records inside the live clone. The detour maps live-clone roots back to the
   original stock buffer before the original pointer comparison, so hidden
-  venue stations keep matching their emitters and start streaming. With no
-  clone (dry run) the normalization is a no-op.
+  venue stations keep matching their emitters and start streaming. The entry
+  starts with an argument guard (`cmp rcx, rdx; je`); the hook patches those
+  five bytes and calls the unpatched body at `+5`, while the detour handles
+  the equal-pointer fast path itself. With no clone (dry run) the
+  normalization is a no-op.
 - **Station by metadata lookup** — a detour at `0x53CF6B0`
   (`station by metadata lookup`). This linear scan finds the station object
   whose cached `station+0x360` metadata pointer equals a candidate metadata
   record pointer. It has the same clone-boundary mismatch: the cached pointer
   is in the stock buffer while copied/looked-up metadata records are in the
   live clone. The detour normalizes the candidate pointer back to the stock
-  coordinate space before the scan. Both hooks were verified live in
-  `trace-awc 4`: the station-root hook restored most hidden venue streams,
-  and the metadata lookup hook restored Nine1Nine's hidden station
-  `0x131e8287` (`MIDNIGHT_SUN` and `LEAN_ON` AWC/marker requests, audible in
-  the club).
+  coordinate space before the scan. This entry also starts with a guard
+  (`test rdx, rdx; je`), so it uses the same body-at-`+5` hook contract and
+  handles the null case itself. Both hooks were verified live in `trace-awc
+  4`: the station-root hook restored most hidden venue streams, and the
+  metadata lookup hook restored Nine1Nine's hidden station `0x131e8287`
+  (`MIDNIGHT_SUN` and `LEAN_ON` AWC/marker requests, audible in the club).
+  Copying a guard branch into a generic trampoline is unsafe: its relative
+  displacement would land inside the trampoline page when taken (`0.16.5`
+  fixes that startup/load crash).
+- **Config-source presence toggle** — a detour at `0x025ABC60` (`0.16.5`).
+  The game's save-load unload/revalidate path calls this with the category
+  validity state and then `0x019804F0(mode=0)` invalidates rows whose tag
+  matches the manager kind (custom rows). The detour calls the original
+  first, then immediately copies the cached family-86 custom row slices back
+  into the same canonical table buffer when the category still points at it.
+  It does not allocate or repoint; resets/repoints remain on the reconcile
+  fallback.
 - **UI labels** — hooks at `0x4C0BBD0` (song title), `0x4C0BD00` (artist) and
   the dictionary lookup `0x4FFE10` return labels from `library.bin` when the
   active slot is custom. Stock answers pass through unchanged. The production
@@ -71,27 +86,31 @@ The live audio-config manager has separate managers for family-86 (manager 2)
 and family-166 (manager 1). Stock capacity equals row count. The installer
 therefore builds expanded copies and does not write into the stock regions.
 
-1. Wait for the station's track map (`station+0x3C0 != 0`). This means station
-   init has finished. Wait for the family-166 row table to settle. Then read
-   the family-86 table until three reads in a row are the same.
-2. Copy the stock family-86 data region and 10-byte row table with the game
-   allocator. Append the library records and rows. Swap the category pointers
-   (`+0x10`, `+0x18`, `+0x90`, `+0x94`, `+0x98`). The old stock buffer stays
-   allocated, so cached pointers into it stay valid as memory, but they no
-   longer equal pointers resolved through the new category base. The installer
-   records the original stock base/size and updates the live base/size so the
-   `0x7AF9A0` venue-root hook can normalize pointer-identity comparisons
-   (see the hook surface).
-3. Append family-166 providers and waves and normal rows to manager 1
-   category 0. Merge the custom provider/wave keys into the alternate-pair
-   table (`+0x28`), sorted by key low byte then full key, and rebuild the
-   256-entry `{u32 base, u32 count}` range directory at `category+0x58`. The
-   alternate count therefore grows by two pairs per song. Update the table,
-   alternate-table and directory pointers and counts. Patch the custom
-   family-86 provider rows to point at the new provider offsets.
-4. For each song with a matching loose AWC, resolve its wrapper handle and call
-   the game's `AddTrack` on the initialized station. Registration is
-   deduplicated by wrapper pointer, so retries are safe.
+1. Wait for the first station's track map (`station+0x3C0 != 0`). This means
+   station init has finished. Wait for the family-166 row table to settle,
+   then read the family-86 table until three reads in a row are the same.
+   Validate that the loaded libraries form one cumulative layout (each
+   library's stock size/rows equals the previous stage).
+2. Build one canonical family-166 clone for all loaded libraries: append every
+   provider/wave record, merge all custom keys into the alternate-pair table
+   (`+0x28`), sort by key low byte then full key, and rebuild the 256-entry
+   `{u32 base, u32 count}` range directory at `category+0x58`. Publish the new
+   data/table/alternate/directory pointers and counts once.
+3. Build one canonical family-86 clone for all loaded libraries: copy the stock
+   data region and 10-byte row table once, append every library's records and
+   rows, patch provider marker rows to the batch provider offsets, and swap
+   the category pointers (`+0x10`, `+0x18`, `+0x90`, `+0x94`, `+0x98`) once.
+   The old stock buffer stays allocated so cached stock pointers remain valid
+   as memory, but no longer equal pointers resolved through the new base. The
+   installer records the original stock base/size and updates the live
+   base/size so the `0x7AF9A0` venue-root hook can normalize pointer-identity
+   comparisons (see the hook surface). It also caches the canonical row table
+   bytes and table pointer for in-place save-reload repair.
+4. For each station/song with a matching loose AWC, resolve its wrapper handle
+   from the serialized library row and call the game's `AddTrack` on that
+   initialized station. All stations use the same canonical data/table
+   pointers, so registration deduplication by wrapper pointer holds across
+   retries and reconciles.
 
 The installer skips a song when its loose `<leaf>.awc` is missing. The record
 still exists in the table, but the station does not get it.
@@ -112,26 +131,40 @@ one-shot behavior for A/B tests; `library_dry_run=on` never reconciles.
 Each pass verifies:
 
 - **Family-86 table (manager 2, category 0):** the live data size and row count
-  must match a known install stage (`0` = stock, or a prefix of the loaded
-  libraries in sorted path order), and the appended custom data tail must still
-  match the loaded library bytes. On a reset or partial rebuild, the worker
-  clears stale offsets/caches and reinstalls the missing libraries in order.
+  must match stock (`0`) or the final canonical stage, and the appended custom
+  data tail must still match the loaded library bytes. On a reset to stock,
+  the worker reinstalls the canonical clone once and clears stale caches. The
+  installer keeps a copy of the full canonical row table and its pointer. If
+  the live row count/data tail still look installed but the custom table rows
+  no longer match (observed during a save reload, where the game writes
+  `0xffffffff` into custom row refs in place), reconcile waits for two checks
+  to avoid racing the loader, then restores the custom row slices into the
+  same table buffer in place so any game-side cached table pointer stays
+  valid. Only if the category points at a different buffer does it allocate a
+  fresh table and repoint `category+0x98`. Wrapper-row lookup failures log the
+  live row bytes plus the cached library row bytes for diagnosis.
   Each pass also records the live family-86 data base/size for the venue-root
   and station-by-metadata pointer normalization hooks.
 - **Family-166 table (manager 1, category 0):** the live data size, row count
-  and grow-by-two-per-song alternate-pair count must match the expected stage.
-  If the game reset or partially rebuilt it, the worker appends only the missing
-  provider/wave records (rebuilding the sorted index and directory). When
-  family-86 is reinstalled but family-166 is still intact, the deterministic
-  provider offsets are reused instead of appending duplicates.
+  and grow-by-two-per-song alternate-pair count must match stock or the final
+  canonical stage. If the game reset it to stock, the worker appends one
+  canonical batch of all provider/wave records (rebuilding the sorted index
+  and directory). When family-86 is reinstalled but family-166 is still
+  intact, the deterministic provider offsets are reused instead of appending
+  duplicates.
+- **Save-reload event path:** the config-source toggle detour restores custom
+  family-86 rows in place immediately after `0x025ABC60`. The two-check
+  debounced restore below remains the fallback if another path rewrites the
+  rows without going through that toggle.
 - **Station wrapper vectors:** for each library station, the worker resolves
   the kind-1C group record from wrapper group handle `0x002000b2` and looks up
   that record's `+8` key (`0x2be42a81`) in `station+0x3B8` (`0x3C0` bucket
   count), then scans the 16-byte wrapper entries. It resolves each custom
-  song's wrapper pointer from the live family-86 row table and calls `AddTrack`
-  only for wrappers missing from that vector. A missing node is recreated by
-  `AddTrack` as needed. `AddTrack` is called with all six arguments, including
-  the two byte flags set to zero.
+  song's wrapper pointer from the library's serialized row slice relative to
+  the canonical family-86 data base (not from the live row table, which may be
+  mid-rewrite), and calls `AddTrack` only for wrappers missing from that
+  vector. A missing node is recreated by `AddTrack` as needed. `AddTrack` is
+  called with all six arguments, including the two byte flags set to zero.
 
 The worker logs only on changes or once per 30 seconds for an unchanged
 problem, with lines prefixed `[reconcile]`. If a table is in an unknown state
@@ -211,6 +244,12 @@ The loose-file path can open an AWC at the start of its current block instead
 of the exact sample position when you change stations. This is a seek
 granularity detail, not the cause of the known mute or exit-car issues. See
 [`research/loose-file-serve.md`](research/loose-file-serve.md).
+
+`0.16.6` also corrects the custom stream time before block selection
+(`0x43B23B0`): when the timebase fallback reports the full track duration, the
+pre-hook substitutes the active custom track position cached by the player
+poll (or 0 for a preloaded next track). Stock streams are untouched and
+`trace_voice=on` logs the correction as `[voice] block-time fix ...`.
 
 ## Offline builder
 

@@ -302,6 +302,11 @@ pub fn trampoline(entry: usize, prologue: &[u8]) -> Result<usize, String> {
 /// Like [`hook_entry`], but the entry jumps to a normal `extern "C"` detour instead of
 /// running a pre-hook. Returns the patch and an address the detour can call for the
 /// original function. The detour owns the return value and may skip the original.
+///
+/// The copied prologue must not contain a relative branch that can be taken: a
+/// branch copied into the trampoline keeps its old displacement and lands inside
+/// the trampoline page instead of the original function. Use
+/// [`hook_entry_call_body`] for entries whose prologue is an argument guard.
 pub fn hook_entry_call(
     entry: usize,
     prologue: &[u8],
@@ -311,6 +316,20 @@ pub fn hook_entry_call(
     let original = trampoline(entry, prologue)?;
     let patch = hook_abs_jump(entry, prologue, target, what)?;
     Ok((patch, original))
+}
+
+/// Patch `entry` to jump to `target` and return `entry + prologue.len()` as the
+/// original body. This is only for a prologue that is a pure argument guard
+/// (`cmp/je`, `test/je`, ...): the detour must handle the guarded case itself,
+/// and call the returned body only when falling through the guard was valid.
+pub fn hook_entry_call_body(
+    entry: usize,
+    prologue: &[u8],
+    target: usize,
+    what: &'static str,
+) -> Result<(Patch, usize), String> {
+    let patch = hook_abs_jump(entry, prologue, target, what)?;
+    Ok((patch, entry + prologue.len()))
 }
 
 /// The patch that turns the entry `entry`, whose first bytes must be `prologue` (whole,

@@ -263,6 +263,10 @@ runtime reference.
    enables a reconcile worker that repairs the live tables and station wrapper
    lists when it detects a reset; disable it with `library_reconcile=off` for
    A/B testing.
+5. **Custom tracks can start at their final AWC block.** Joining a custom
+   track mid-track or transitioning between custom tracks can play only the
+   final block. `0.16.6` adds a custom-gated block-time correction; it is
+   built but awaiting live verification.
 
 Details and investigation status are in
 [`docs/known-issues.md`](docs/known-issues.md). Current priorities are in

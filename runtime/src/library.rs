@@ -145,6 +145,14 @@ static F86_STOCK_BASE: AtomicUsize = AtomicUsize::new(0);
 static F86_STOCK_SIZE: AtomicUsize = AtomicUsize::new(0);
 static F86_LIVE_BASE: AtomicUsize = AtomicUsize::new(0);
 static F86_LIVE_SIZE: AtomicUsize = AtomicUsize::new(0);
+/// Copy of the last installed family-86 full row table. A save reload can
+/// replace the live table pointer/contents while leaving the data size, row
+/// count and custom data tail intact; reconcile uses this snapshot to restore
+/// the custom rows before re-registering station wrappers.
+static F86_TABLE_SNAPSHOT: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+/// Pointer of the table buffer we last installed/restored. Repairing that
+/// buffer in place keeps any game-side cached table pointer valid.
+static F86_TABLE_PTR: AtomicUsize = AtomicUsize::new(0);
 
 fn remember_family86_stock(data_base: usize, data_size: usize) {
     if data_base < 0x1_0000 || data_size == 0 {
@@ -196,10 +204,7 @@ pub(crate) fn normalize_live_pointer(ptr: usize) -> usize {
 
 /// Translate both station-root pointers used by the venue/station-set
 /// comparison back to the original stock buffer's coordinate space.
-pub(crate) fn normalize_venue_root_pointers(
-    root: usize,
-    target: usize,
-) -> (usize, usize, bool) {
+pub(crate) fn normalize_venue_root_pointers(root: usize, target: usize) -> (usize, usize, bool) {
     let new_root = normalize_live_pointer(root);
     let new_target = normalize_live_pointer(target);
     let changed = new_root != root || new_target != target;
@@ -524,6 +529,24 @@ pub(crate) fn marker_grid(slot: u32) -> Option<(String, u32, u32)> {
     None
 }
 
+/// Map a live track's slot key back to the synthetic stream-name id. The
+/// block scheduler receives only the stream id, so this lets the last-block
+/// correction tell whether the active program is this custom track or a
+/// preload of the next one.
+pub(crate) fn custom_name_id_for_slot(slot: u32) -> Option<u32> {
+    let libraries = LIBRARIES.get()?.as_ref()?;
+    for library in libraries {
+        if let Some(song) = library
+            .songs
+            .iter()
+            .find(|song| joaat_exact(&format!("{}_SLOT", song.name)) == slot)
+        {
+            return Some(song.name_id);
+        }
+    }
+    None
+}
+
 /// Loose AWC path for one custom leaf. Uses `library_awc_dir` (or the legacy
 /// `serve_playlist_dir`) and checks both the flat folder and one station
 /// subfolder. Used by the bank overlay to copy the AWC's own `0xBD` marker
@@ -559,7 +582,8 @@ fn awc_files() -> &'static HashMap<String, String> {
             if flat {
                 map.insert(key, path.to_string_lossy().into_owned());
             } else {
-                map.entry(key).or_insert_with(|| path.to_string_lossy().into_owned());
+                map.entry(key)
+                    .or_insert_with(|| path.to_string_lossy().into_owned());
             }
         };
         if let Ok(entries) = std::fs::read_dir(&dir) {
@@ -841,7 +865,9 @@ fn f166_stage(base: F166Base, libraries: &[Library]) -> Option<usize> {
     }
     for (index, library) in libraries.iter().enumerate() {
         let songs = library.songs.len();
-        layout.data_size = layout.data_size.checked_add(songs.checked_mul(F166_RECORD_LEN)?)?;
+        layout.data_size = layout
+            .data_size
+            .checked_add(songs.checked_mul(F166_RECORD_LEN)?)?;
         layout.rows = layout.rows.checked_add(songs)?;
         layout.alt_count = layout.alt_count.checked_add(songs.checked_mul(2)?)?;
         if live == layout {
@@ -855,7 +881,9 @@ fn songs_before(libraries: &[Library], index: usize) -> Option<usize> {
     libraries
         .get(..index)?
         .iter()
-        .try_fold(0usize, |total, library| total.checked_add(library.songs.len()))
+        .try_fold(0usize, |total, library| {
+            total.checked_add(library.songs.len())
+        })
 }
 
 /// Deterministic family-166 provider offsets for one library, relative to the
@@ -923,12 +951,11 @@ fn clear_custom_range() {
 /// Append a custom provider/wave pair per song to manager 1 category 0. The
 /// loader has already converted the wave ordinals to normal-row handles, so we
 /// write those directly and do not need the serialized locations table.
-fn install_f166(
-    lib: &Library,
+fn install_f166_batch(
+    libraries: &[Library],
     template_ref: u32,
-    _stock_table: &[u8],
     dry: bool,
-) -> Result<Vec<u32>, Outcome> {
+) -> Result<Vec<Vec<u32>>, Outcome> {
     let Some((kind, index, data_base, address)) = find_ref_base(template_ref) else {
         log("[library] family-166 provider ref no longer resolves");
         return Err(Outcome::Retry);
@@ -946,7 +973,15 @@ fn install_f166(
     if mem::u8(cat + CAT_VALID) != Some(1) {
         return Err(Outcome::Retry);
     }
-    let (Some(data), Some(size_q), Some(table), Some(count), Some(capacity), Some(alt_count), Some(alt_table)) = (
+    let (
+        Some(data),
+        Some(size_q),
+        Some(table),
+        Some(count),
+        Some(capacity),
+        Some(alt_count),
+        Some(alt_table),
+    ) = (
         mem::u64(cat + CAT_DATA_BASE),
         mem::u64(cat + CAT_DATA_SIZE),
         mem::u64(cat + CAT_TABLE),
@@ -954,7 +989,8 @@ fn install_f166(
         mem::u32(cat + CAT_CAPACITY),
         mem::u32(cat + CAT_DATA_SIZE + 4),
         mem::u64(cat + CAT_ALT_TABLE),
-    ) else {
+    )
+    else {
         return Err(Outcome::Retry);
     };
     let data = data as usize;
@@ -1014,14 +1050,41 @@ fn install_f166(
     // Synthetic name ids: the stream name lookup hook serves these paths, so
     // the stock name pool is never touched. This scales past the 4990 stock
     // names and cannot break a stock sound.
-    let mut paths = Vec::with_capacity(lib.songs.len());
-    for song in &lib.songs {
-        let path = CString::new(format!("{}\\{}", lib.namespace, song.name))
-            .map_err(|_| Outcome::Fatal)?;
-        paths.push(path);
+    let songs: usize = libraries.iter().map(|lib| lib.songs.len()).sum();
+    if songs == 0 {
+        log("[library] family-166 batch has no songs");
+        return Err(Outcome::Fatal);
     }
+    let mut all_provider_keys = Vec::with_capacity(libraries.len());
+    for lib in libraries {
+        let keys: Vec<u32> = lib
+            .rows
+            .chunks_exact(10)
+            .filter(|row| u16::from_le_bytes([row[8], row[9]]) == 1)
+            .map(|row| u32::from_le_bytes([row[0], row[1], row[2], row[3]]))
+            .collect();
+        if keys.len() != lib.songs.len() {
+            log(&format!(
+                "[library] family-166 found {} provider marker rows for {} songs",
+                keys.len(),
+                lib.songs.len()
+            ));
+            return Err(Outcome::Fatal);
+        }
+        all_provider_keys.push(keys);
+    }
+    let first_song = libraries
+        .iter()
+        .flat_map(|lib| {
+            lib.songs
+                .iter()
+                .map(move |song| (lib.namespace.as_str(), song))
+        })
+        .next();
+    let first_path = first_song
+        .map(|(namespace, song)| format!("{}\\{}", namespace, song.name))
+        .unwrap_or_default();
 
-    let songs = lib.songs.len();
     let new_data_size = data_size + songs * F166_RECORD_LEN;
     let new_count = count + songs;
     let new_alt_count = songs
@@ -1052,10 +1115,10 @@ fn install_f166(
             songs,
             songs,
             songs * 2,
-            lib.songs.first().map_or(0, |song| song.name_id),
-            paths[0].to_string_lossy()
+            first_song.map_or(0, |(_, song)| song.name_id),
+            first_path
         ));
-        return Ok(Vec::new());
+        return Ok(vec![Vec::new(); libraries.len()]);
     }
     let _ = remember_f166_base(
         index,
@@ -1084,49 +1147,41 @@ fn install_f166(
             )
         })
         .collect();
-    let provider_keys: Vec<u32> = lib
-        .rows
-        .chunks_exact(10)
-        .filter(|row| u16::from_le_bytes([row[8], row[9]]) == 1)
-        .map(|row| u32::from_le_bytes([row[0], row[1], row[2], row[3]]))
-        .collect();
-    if provider_keys.len() != songs {
-        log(&format!(
-            "[library] family-166 found {} provider marker rows for {} songs",
-            provider_keys.len(),
-            songs
-        ));
-        return Err(Outcome::Fatal);
-    }
 
-    let mut providers = Vec::with_capacity(songs);
-    for (i, song) in lib.songs.iter().enumerate() {
-        let provider_offset = data_size + i * F166_RECORD_LEN;
-        let wave_offset = provider_offset + 25;
-        let new_wave_row = count + i;
-        let name_id = song.name_id;
-        let wave_key = joaat_exact(&song.name);
+    let mut all_providers = Vec::with_capacity(libraries.len());
+    let mut global_song = 0usize;
+    for (lib_index, lib) in libraries.iter().enumerate() {
+        let provider_keys = &all_provider_keys[lib_index];
+        let mut providers = Vec::with_capacity(lib.songs.len());
+        for (i, song) in lib.songs.iter().enumerate() {
+            let provider_offset = data_size + global_song * F166_RECORD_LEN;
+            let wave_offset = provider_offset + 25;
+            let new_wave_row = count + global_song;
+            let name_id = song.name_id;
+            let wave_key = joaat_exact(&song.name);
 
-        let mut new_provider = provider;
-        new_provider[15..19].copy_from_slice(&song.duration_ms.to_le_bytes());
-        new_provider[21..25]
-            .copy_from_slice(&(0x0010_0000u32 | new_wave_row as u32).to_le_bytes());
-        new_data[provider_offset..provider_offset + 25].copy_from_slice(&new_provider);
+            let mut new_provider = provider;
+            new_provider[15..19].copy_from_slice(&song.duration_ms.to_le_bytes());
+            new_provider[21..25]
+                .copy_from_slice(&(0x0010_0000u32 | new_wave_row as u32).to_le_bytes());
+            new_data[provider_offset..provider_offset + 25].copy_from_slice(&new_provider);
 
-        let mut new_wave = wave;
-        new_wave[2..6].copy_from_slice(&(name_id as u32).to_le_bytes());
-        new_wave[6..10].copy_from_slice(&wave_key.to_le_bytes());
-        new_data[wave_offset..wave_offset + 21].copy_from_slice(&new_wave);
+            let mut new_wave = wave;
+            new_wave[2..6].copy_from_slice(&(name_id as u32).to_le_bytes());
+            new_wave[6..10].copy_from_slice(&wave_key.to_le_bytes());
+            new_data[wave_offset..wave_offset + 21].copy_from_slice(&new_wave);
 
-        let row_at = new_wave_row * 10;
-        new_table[row_at..row_at + 4].copy_from_slice(&wave_key.to_le_bytes());
-        new_table[row_at + 4..row_at + 8]
-            .copy_from_slice(&(wave_offset as u32).to_le_bytes());
-        new_table[row_at + 8..row_at + 10].copy_from_slice(&1u16.to_le_bytes());
+            let row_at = new_wave_row * 10;
+            new_table[row_at..row_at + 4].copy_from_slice(&wave_key.to_le_bytes());
+            new_table[row_at + 4..row_at + 8].copy_from_slice(&(wave_offset as u32).to_le_bytes());
+            new_table[row_at + 8..row_at + 10].copy_from_slice(&1u16.to_le_bytes());
 
-        alt_pairs.push((provider_keys[i], provider_offset as u32));
-        alt_pairs.push((wave_key, wave_offset as u32));
-        providers.push(provider_offset as u32);
+            alt_pairs.push((provider_keys[i], provider_offset as u32));
+            alt_pairs.push((wave_key, wave_offset as u32));
+            providers.push(provider_offset as u32);
+            global_song += 1;
+        }
+        all_providers.push(providers);
     }
 
     // The key index is grouped by key low byte, then sorted by full key inside
@@ -1197,16 +1252,17 @@ fn install_f166(
     log(&format!(
         "[library] family-166 installed: data=0x{new_data_ptr:x} (0x{new_data_size:x}) \
          table=0x{new_table_ptr:x} rows={new_count} alt=0x{new_alt_ptr:x} ({new_alt_count}, \
-         sorted + directory=0x{new_dir_ptr:x}) names={name_count} first_id=0x{:08x} \
-         first_path={:?}",
-        lib.songs.first().map_or(0, |song| song.name_id),
-        paths[0].to_string_lossy()
+         sorted + directory=0x{new_dir_ptr:x}) names={name_count} libraries={} songs={songs} \
+         first_id=0x{:08x} first_path={:?}",
+        libraries.len(),
+        first_song.map_or(0, |(_, song)| song.name_id),
+        first_path
     ));
-    Ok(providers)
+    Ok(all_providers)
 }
 
-fn install(index: usize, libraries: &[Library], dry: bool) -> Outcome {
-    let Some(lib) = libraries.get(index) else {
+fn install_all(libraries: &[Library], dry: bool) -> Outcome {
+    let Some(first) = libraries.first() else {
         return Outcome::Fatal;
     };
     let Some(cat) = find_category() else {
@@ -1215,42 +1271,48 @@ fn install(index: usize, libraries: &[Library], dry: bool) -> Outcome {
     if mem::u8(cat + CAT_VALID) != Some(1) {
         return Outcome::Retry;
     }
-    let (Some(data_base), Some(size_q), Some(table), Some(count), Some(capacity), Some(alt_count), Some(alt_table)) = (
+    let (Some(data_base), Some(size_q), Some(table), Some(count)) = (
         mem::u64(cat + CAT_DATA_BASE),
         mem::u64(cat + CAT_DATA_SIZE),
         mem::u64(cat + CAT_TABLE),
         mem::u32(cat + CAT_COUNT),
-        mem::u32(cat + CAT_CAPACITY),
-        mem::u32(cat + CAT_DATA_SIZE + 4),
-        mem::u64(cat + CAT_ALT_TABLE),
     ) else {
         return Outcome::Retry;
     };
     let data_base = data_base as usize;
     let table = table as usize;
-    let alt_table = alt_table as usize;
     let data_size = (size_q & 0xffff_ffff) as usize;
     let count = count as usize;
-    let capacity = capacity as usize;
     if data_base < 0x1_0000 || table < 0x1_0000 {
         return Outcome::Retry;
     }
     remember_family86_stock(data_base, data_size);
     remember_family86_live(data_base, data_size);
-    if data_size != lib.stock_data_size || count != lib.stock_rows {
-        log(&format!(
-            "[library] category 0 does not match the library: \
-             data=0x{data_size:x} (want 0x{:x}) rows={count} (want {})",
-            lib.stock_data_size, lib.stock_rows
-        ));
-        return Outcome::Fatal;
+
+    // Compute the canonical final layout and verify that every library was
+    // built for the cumulative stage immediately before it.
+    let base_data_size = first.stock_data_size;
+    let base_rows = first.stock_rows;
+    let mut new_data_size = base_data_size;
+    let mut new_count = base_rows;
+    for (index, lib) in libraries.iter().enumerate() {
+        if lib.stock_data_size != new_data_size || lib.stock_rows != new_count {
+            log(&format!(
+                "[library] library {index} layout does not follow the previous stage: \
+                 stock_data=0x{:x} (want 0x{new_data_size:x}) stock_rows={} (want {new_count})",
+                lib.stock_data_size, lib.stock_rows
+            ));
+            return Outcome::Fatal;
+        }
+        let Some(next_data) = new_data_size.checked_add(lib.data.len()) else {
+            return Outcome::Fatal;
+        };
+        let Some(next_rows) = new_count.checked_add(lib.rows.len() / 10) else {
+            return Outcome::Fatal;
+        };
+        new_data_size = next_data;
+        new_count = next_rows;
     }
-    if lib.data.len() > 0x0fff_ffff || lib.rows.len() / 10 > 0x40000 {
-        log("[library] library tail is larger than the 24-bit/19-bit limits");
-        return Outcome::Fatal;
-    }
-    let new_data_size = data_size + lib.data.len();
-    let new_count = count + lib.rows.len() / 10;
     if new_data_size > 0x00ff_ffff {
         log(&format!(
             "[library] new data size 0x{new_data_size:x} exceeds the 24-bit ref limit"
@@ -1264,24 +1326,54 @@ fn install(index: usize, libraries: &[Library], dry: bool) -> Outcome {
         return Outcome::Fatal;
     }
 
-    let planned = PLANNED.fetch_or(1usize << index.min(63), Ordering::AcqRel) & (1usize << index.min(63)) == 0;
-    if planned {
+    // Retry after a completed write: the canonical category is already in
+    // place. Refresh the cached row snapshot rather than allocating another clone.
+    if data_size == new_data_size && count == new_count {
+        let mut table_bytes = vec![0u8; count * 10];
+        if !mem::bytes(table, &mut table_bytes) {
+            return Outcome::Retry;
+        }
+        if !family86_tail_matches(libraries, libraries.len(), data_base, base_data_size) {
+            log("[library] canonical layout matches but the custom data tail is invalid");
+            return Outcome::Fatal;
+        }
+        F86_TABLE_PTR.store(table, Ordering::Release);
+        *F86_TABLE_SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(table_bytes);
+        remember_family86_live(data_base, data_size);
+        return Outcome::Done;
+    }
+    if data_size != base_data_size || count != base_rows {
         log(&format!(
-            "[library] {}: station=0x{:08x} namespace={} cat=0x{cat:x} data=0x{data_base:x} size=0x{data_size:x} \
-             table=0x{table:x} rows={count} capacity={capacity} alt={alt_count}@0x{alt_table:x}",
-            if dry { "dry run" } else { "install" },
-            lib.station,
-            lib.namespace,
+            "[library] category 0 does not match the stock starting point: \
+             data=0x{data_size:x} (want 0x{base_data_size:x}) rows={count} (want {base_rows})"
         ));
-        log(&format!(
-            "[library] {}: data 0x{data_base:x}+0x{data_size:x} -> +0x{new_data_size:x} (+{}); \
-             rows {count} -> {new_count} (+{}); first handle=0x{:08x} last=0x{:08x}",
-            if dry { "would append" } else { "appending" },
-            lib.data.len(),
-            lib.rows.len() / 10,
-            lib.songs.first().map_or(0, |s| s.handle),
-            lib.songs.last().map_or(0, |s| s.handle),
-        ));
+        return Outcome::Fatal;
+    }
+    if libraries
+        .iter()
+        .any(|lib| lib.data.len() > 0x0fff_ffff || lib.rows.len() / 10 > 0x40000)
+    {
+        log("[library] library tail is larger than the 24-bit/19-bit limits");
+        return Outcome::Fatal;
+    }
+
+    for (index, lib) in libraries.iter().enumerate() {
+        let bit = 1usize << index.min(63);
+        if PLANNED.fetch_or(bit, Ordering::AcqRel) & bit == 0 {
+            log(&format!(
+                "[library] {}: library {}/{} station=0x{:08x} namespace={} \
+                 data 0x{data_base:x}+0x{data_size:x} -> +0x{new_data_size:x} (+{}); \
+                 rows {count} -> {new_count} (+{}); template=0x{:08x}",
+                if dry { "dry run" } else { "install" },
+                index + 1,
+                libraries.len(),
+                lib.station,
+                lib.namespace,
+                lib.data.len(),
+                lib.rows.len() / 10,
+                lib.template_key,
+            ));
+        }
     }
 
     // Stock data and table first: a template provider row comes from the live
@@ -1291,13 +1383,7 @@ fn install(index: usize, libraries: &[Library], dry: bool) -> Outcome {
         log("[library] could not read the stock row table");
         return Outcome::Retry;
     }
-    // The loader builds the rows first and resolves their targets in a later
-    // pass (`0xffffffff` -> data ref). Some keys never resolve and legitimately
-    // stay `0xffffffff`, so "all rows resolved" is never true. The station init
-    // already forced the stock rows it uses to resolve, so only require that
-    // the table stops changing across three reads, and that a provider row
-    // (the cross-category target) is usable.
-    let named_template = template_row(&stock_table, lib.template_key);
+    let named_template = template_row(&stock_table, first.template_key);
     let named_ref = named_template
         .map(|row| u32::from_le_bytes([row[4], row[5], row[6], row[7]]))
         .unwrap_or(u32::MAX);
@@ -1317,8 +1403,6 @@ fn install(index: usize, libraries: &[Library], dry: bool) -> Outcome {
         }
         return Outcome::Retry;
     }
-    // Prefer the measured layout donor, but any resolved provider row is a
-    // valid template if that specific key is not linked in this build.
     let template = match named_template {
         Some(row) if named_ref != u32::MAX => row,
         _ => match fallback_provider(&stock_table) {
@@ -1326,7 +1410,7 @@ fn install(index: usize, libraries: &[Library], dry: bool) -> Outcome {
                 let key = u32::from_le_bytes([row[0], row[1], row[2], row[3]]);
                 log(&format!(
                     "[library] template key 0x{:08x} is not linked; using provider row 0x{key:08x}",
-                    lib.template_key
+                    first.template_key
                 ));
                 row
             }
@@ -1356,67 +1440,67 @@ fn install(index: usize, libraries: &[Library], dry: bool) -> Outcome {
             "[library] template ref 0x{template_ref:08x} does not resolve in any manager base"
         ));
     }
+
+    let total_libraries = libraries.len();
     let providers = if let Some(base) = f166_base() {
-        let Some(stage) = f166_stage(base, libraries) else {
-            if RETRIES.fetch_add(1, Ordering::AcqRel) % 5 == 0 {
-                log("[library] family-166 category layout changed; will retry");
-            }
-            return Outcome::Retry;
-        };
-        if stage > index {
-            // These provider records survived the family-86 reset/reinstall.
-            let Some(expected) = expected_f166_providers(base, libraries, index) else {
-                log("[library] family-166 provider offsets exceed the 24-bit ref limit");
-                return Outcome::Fatal;
-            };
-            let cached = F166_PROVIDERS
-                .get()
-                .and_then(|plans| plans.lock().ok().and_then(|plans| plans.get(index).cloned().flatten()));
-            if cached.as_ref() == Some(&expected) {
-                expected
-            } else {
-                let plan = expected;
-                if !dry {
-                    store_f166_plan(index, plan.clone(), libraries.len());
+        match f166_stage(base, libraries) {
+            Some(stage) if stage == total_libraries => {
+                // These provider records survived a family-86 reset/reinstall.
+                let mut all = Vec::with_capacity(total_libraries);
+                for index in 0..total_libraries {
+                    let Some(expected) = expected_f166_providers(base, libraries, index) else {
+                        log("[library] family-166 provider offsets exceed the 24-bit ref limit");
+                        return Outcome::Fatal;
+                    };
+                    all.push(expected);
                 }
-                plan
+                all
             }
-        } else if stage == index {
-            match install_f166(lib, template_ref, &stock_table, dry) {
-                Ok(plan) => {
-                    if !dry {
-                        store_f166_plan(index, plan.clone(), libraries.len());
-                    }
-                    plan
-                }
+            Some(0) => match install_f166_batch(libraries, template_ref, dry) {
+                Ok(plans) => plans,
                 Err(outcome) => return outcome,
+            },
+            Some(stage) => {
+                if RETRIES.fetch_add(1, Ordering::AcqRel) % 5 == 0 {
+                    log(&format!(
+                        "[library] family-166 category is in an unknown partial stage {stage}/{total_libraries}; will retry"
+                    ));
+                }
+                return Outcome::Retry;
             }
-        } else {
-            if RETRIES.fetch_add(1, Ordering::AcqRel) % 5 == 0 {
-                log(&format!(
-                    "[library] family-166 category is behind library {index} (stage {stage}); will retry"
-                ));
+            None => {
+                if RETRIES.fetch_add(1, Ordering::AcqRel) % 5 == 0 {
+                    log("[library] family-166 category layout changed; will retry");
+                }
+                return Outcome::Retry;
             }
-            return Outcome::Retry;
         }
     } else {
-        match install_f166(lib, template_ref, &stock_table, dry) {
-            Ok(plan) => {
-                if !dry {
-                    store_f166_plan(index, plan.clone(), libraries.len());
-                }
-                plan
-            }
+        match install_f166_batch(libraries, template_ref, dry) {
+            Ok(plans) => plans,
             Err(outcome) => return outcome,
         }
     };
-    if !dry && providers.len() != lib.songs.len() {
-        log(&format!(
-            "[library] family-166 installed {} providers for {} songs",
-            providers.len(),
-            lib.songs.len()
-        ));
-        return Outcome::Fatal;
+    if !dry {
+        if providers.len() != total_libraries {
+            log(&format!(
+                "[library] family-166 installed {} provider batches for {} libraries",
+                providers.len(),
+                total_libraries
+            ));
+            return Outcome::Fatal;
+        }
+        for (index, lib) in libraries.iter().enumerate() {
+            if providers[index].len() != lib.songs.len() {
+                log(&format!(
+                    "[library] family-166 installed {} providers for {} songs in library {index}",
+                    providers[index].len(),
+                    lib.songs.len()
+                ));
+                return Outcome::Fatal;
+            }
+            store_f166_plan(index, providers[index].clone(), total_libraries);
+        }
     }
     let unresolved_stock = stock_table
         .chunks_exact(10)
@@ -1433,20 +1517,22 @@ fn install(index: usize, libraries: &[Library], dry: bool) -> Outcome {
 
     let mut new_table = Vec::with_capacity(new_count * 10);
     new_table.extend_from_slice(&stock_table);
-    let mut provider_index = 0usize;
-    for row in lib.rows.chunks_exact(10) {
-        let tag = u16::from_le_bytes([row[8], row[9]]);
-        if tag == 1 {
-            // Provider markers point at the new family-166 provider record.
-            let offset = providers.get(provider_index).copied().unwrap_or(0);
-            provider_index += 1;
-            let mut patched = [0u8; 10];
-            patched[..4].copy_from_slice(&row[..4]);
-            patched[4..8].copy_from_slice(&offset.to_le_bytes());
-            patched[8..10].copy_from_slice(&1u16.to_le_bytes());
-            new_table.extend_from_slice(&patched);
-        } else {
-            new_table.extend_from_slice(row);
+    for (lib_index, lib) in libraries.iter().enumerate() {
+        let mut provider_index = 0usize;
+        let lib_providers = &providers[lib_index];
+        for row in lib.rows.chunks_exact(10) {
+            let tag = u16::from_le_bytes([row[8], row[9]]);
+            if tag == 1 {
+                let offset = lib_providers.get(provider_index).copied().unwrap_or(0);
+                provider_index += 1;
+                let mut patched = [0u8; 10];
+                patched[..4].copy_from_slice(&row[..4]);
+                patched[4..8].copy_from_slice(&offset.to_le_bytes());
+                patched[8..10].copy_from_slice(&1u16.to_le_bytes());
+                new_table.extend_from_slice(&patched);
+            } else {
+                new_table.extend_from_slice(row);
+            }
         }
     }
 
@@ -1455,7 +1541,12 @@ fn install(index: usize, libraries: &[Library], dry: bool) -> Outcome {
         log("[library] could not read the stock data region");
         return Outcome::Retry;
     }
-    new_data[data_size..].copy_from_slice(&lib.data);
+    let mut at = data_size;
+    for lib in libraries {
+        let end = at + lib.data.len();
+        new_data[at..end].copy_from_slice(&lib.data);
+        at = end;
+    }
 
     let (Some(new_data_ptr), Some(new_table_ptr)) =
         (alloc_game(new_data_size), alloc_game(new_table.len()))
@@ -1484,17 +1575,17 @@ fn install(index: usize, libraries: &[Library], dry: bool) -> Outcome {
         log("[library] category fields are not writable");
         return Outcome::Fatal;
     }
-    let base_data_size = libraries.first().map_or(data_size, |library| library.stock_data_size);
-    let base_rows = libraries.first().map_or(count, |library| library.stock_rows);
     publish_custom_range(new_data_ptr, new_data_size, base_data_size, base_rows);
     remember_family86_live(new_data_ptr, new_data_size);
     log(&format!(
         "[library] installed: data=0x{new_data_ptr:x} (0x{new_data_size:x}) \
-         table=0x{new_table_ptr:x} rows={new_count} template b=0x{:08x} tag={} \
-         unresolved stock rows={unresolved_stock}/{count}",
+         table=0x{new_table_ptr:x} rows={new_count} libraries={total_libraries} \
+         template b=0x{:08x} tag={} unresolved stock rows={unresolved_stock}/{count}",
         u32::from_le_bytes([template[4], template[5], template[6], template[7]]),
         u16::from_le_bytes([template[8], template[9]]),
     ));
+    F86_TABLE_PTR.store(new_table_ptr, Ordering::Release);
+    *F86_TABLE_SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(new_table);
     Outcome::Done
 }
 
@@ -1528,7 +1619,11 @@ fn hex_at(address: usize, len: usize) -> String {
     if !mem::bytes(address, &mut bytes) {
         return "<unreadable>".into();
     }
-    bytes.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
+    bytes
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Read a NUL-terminated ASCII string, capped at `max` bytes.
@@ -1540,7 +1635,13 @@ fn text_at(address: usize, max: usize) -> String {
     let len = bytes.iter().position(|b| *b == 0).unwrap_or(max);
     bytes[..len]
         .iter()
-        .map(|b| if b.is_ascii_graphic() || *b == b' ' { *b as char } else { '.' })
+        .map(|b| {
+            if b.is_ascii_graphic() || *b == b' ' {
+                *b as char
+            } else {
+                '.'
+            }
+        })
         .collect()
 }
 
@@ -1555,8 +1656,7 @@ fn resolve_handle_record(mgr: usize, handle: u32) -> Option<usize> {
     type ResolveRefFn = unsafe extern "C" fn(u32, *mut u32);
     type ResolveRecordFn = unsafe extern "C" fn(usize, u32) -> usize;
     let resolve_ref: ResolveRefFn = unsafe { std::mem::transmute(base + RVA_RESOLVE_REF) };
-    let resolve_record: ResolveRecordFn =
-        unsafe { std::mem::transmute(base + RVA_RESOLVE_RECORD) };
+    let resolve_record: ResolveRecordFn = unsafe { std::mem::transmute(base + RVA_RESOLVE_RECORD) };
     let mut data_ref = u32::MAX;
     unsafe { resolve_ref(handle, &mut data_ref) };
     if data_ref == u32::MAX {
@@ -1609,7 +1709,9 @@ fn manager_cats(kind: u32) -> Option<(usize, usize)> {
 /// Read-only: dump one category's struct words, row table and the provider/wave
 /// records it holds. Used to learn the family-166 runtime layout.
 fn dump_category(kind: u32, index: usize, provider_ref: u32) {
-    let Some((cats, _)) = manager_cats(kind) else { return };
+    let Some((cats, _)) = manager_cats(kind) else {
+        return;
+    };
     let cat = cats + index * CAT_STRIDE;
     let rows = mem::u32(cat + CAT_COUNT).unwrap_or(0) as usize;
     let cap = mem::u32(cat + CAT_CAPACITY).unwrap_or(0);
@@ -1628,7 +1730,10 @@ fn dump_category(kind: u32, index: usize, provider_ref: u32) {
         let count = if base == 0xC0 { 7 } else { 8 };
         for i in 0..count {
             let at = base + i * 8;
-            words.push_str(&format!(" +{at:02x}=0x{:016x}", mem::u64(cat + at).unwrap_or(0)));
+            words.push_str(&format!(
+                " +{at:02x}=0x{:016x}",
+                mem::u64(cat + at).unwrap_or(0)
+            ));
         }
         log(&format!("[library] catdump   {words}"));
     }
@@ -1639,7 +1744,9 @@ fn dump_category(kind: u32, index: usize, provider_ref: u32) {
         if (0x1_0000..0x0000_7fff_ffff_ffff).contains(&p) {
             let head = hex_at(p, 16);
             if head != "<unreadable>" {
-                log(&format!("[library] catdump   probe +{at:02x} -> 0x{p:x} {head}"));
+                log(&format!(
+                    "[library] catdump   probe +{at:02x} -> 0x{p:x} {head}"
+                ));
             }
         }
     }
@@ -1652,7 +1759,10 @@ fn dump_category(kind: u32, index: usize, provider_ref: u32) {
         for (i, row) in head.chunks_exact(10).enumerate() {
             log(&format!(
                 "[library] catdump   row[{i}]={}",
-                row.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
+                row.iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
             ));
         }
     }
@@ -1698,7 +1808,9 @@ fn dump_category(kind: u32, index: usize, provider_ref: u32) {
                         "[library] catdump   alt key 0x{key:08x} row[{i}] off=0x{off:08x}"
                     ));
                 } else {
-                    log(&format!("[library] catdump   alt key 0x{target:08x} not found"));
+                    log(&format!(
+                        "[library] catdump   alt key 0x{target:08x} not found"
+                    ));
                 }
             }
         }
@@ -1716,7 +1828,10 @@ fn dump_category(kind: u32, index: usize, provider_ref: u32) {
             log(&format!(
                 "[library] catdump   wave-ordinal row[{index}] key=0x{key:08x} \
                  ref=0x{dref:08x} tag={tag} bytes={}",
-                row.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
+                row.iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
             ));
         }
     }
@@ -1731,7 +1846,10 @@ fn dump_category(kind: u32, index: usize, provider_ref: u32) {
     {
         let mut words = String::new();
         for at in (0x40usize..0x100).step_by(8) {
-            words.push_str(&format!(" +{at:02x}=0x{:016x}", mem::u64(mgr + at).unwrap_or(0)));
+            words.push_str(&format!(
+                " +{at:02x}=0x{:016x}",
+                mem::u64(mgr + at).unwrap_or(0)
+            ));
         }
         log(&format!("[library] catdump   mgr {kind} fields{words}"));
         let ranges = mem::u64(mgr + 0x68).unwrap_or(0) as usize;
@@ -1811,13 +1929,19 @@ fn dump_category(kind: u32, index: usize, provider_ref: u32) {
             log(&format!(
                 "[library] catdump   {label} row[{i}] key=0x{key:08x} ref=0x{dref:08x} \
                  tag={tag} bytes={}",
-                row.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
+                row.iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
             ));
             if data >= 0x1_0000 {
                 log(&format!(
                     "[library] catdump    {label} record({}B)={}",
                     if label == "provider" { 25 } else { 21 },
-                    hex_at(data + dref as usize, if label == "provider" { 25 } else { 21 })
+                    hex_at(
+                        data + dref as usize,
+                        if label == "provider" { 25 } else { 21 }
+                    )
                 ));
             }
         }
@@ -1943,7 +2067,10 @@ pub(crate) fn start() {
             "[reconcile] armed: interval={}s libraries={} songs={}",
             interval.as_secs(),
             libraries.len(),
-            libraries.iter().map(|library| library.songs.len()).sum::<usize>(),
+            libraries
+                .iter()
+                .map(|library| library.songs.len())
+                .sum::<usize>(),
         ));
         let mut state = ReconcileLog::default();
         loop {
@@ -1954,7 +2081,9 @@ pub(crate) fn start() {
 }
 
 fn progress() -> bool {
-    let Some(cfg) = CONFIG.get() else { return false };
+    let Some(cfg) = CONFIG.get() else {
+        return false;
+    };
     if !cfg.library_enable || DONE.load(Ordering::Acquire) == 1 {
         return false;
     }
@@ -1963,7 +2092,9 @@ fn progress() -> bool {
         return true;
     }
     let libraries = LIBRARIES.get_or_init(|| load(cfg));
-    let Some(libraries) = libraries.as_ref() else { return false };
+    let Some(libraries) = libraries.as_ref() else {
+        return false;
+    };
     let _ = F166_PROVIDERS.get_or_init(|| Mutex::new(vec![None; libraries.len()]));
     crate::ui::prepare();
 
@@ -1983,22 +2114,28 @@ fn progress() -> bool {
         }
 
         if PHASE.load(Ordering::Acquire) == 0 {
-            match install(index, libraries, cfg.library_dry_run) {
-                Outcome::Done if cfg.library_dry_run => {
-                    NEXT_LIB.store(index + 1, Ordering::Release);
-                    continue;
+            if index == 0 {
+                match install_all(libraries, cfg.library_dry_run) {
+                    Outcome::Done if cfg.library_dry_run => {
+                        NEXT_LIB.store(libraries.len(), Ordering::Release);
+                        continue;
+                    }
+                    Outcome::Done => PHASE.store(1, Ordering::Release),
+                    Outcome::Retry => return true,
+                    Outcome::Fatal => {
+                        log(&format!(
+                            "[library] fatal install failure on station 0x{:08x}; stopping all libraries",
+                            lib.station
+                        ));
+                        FAILED.store(1, Ordering::Release);
+                        DONE.store(1, Ordering::Release);
+                        return false;
+                    }
                 }
-                Outcome::Done => PHASE.store(1, Ordering::Release),
-                Outcome::Retry => return true,
-                Outcome::Fatal => {
-                    log(&format!(
-                        "[library] fatal install failure on station 0x{:08x}; stopping all libraries",
-                        lib.station
-                    ));
-                    FAILED.store(1, Ordering::Release);
-                    DONE.store(1, Ordering::Release);
-                    return false;
-                }
+            } else {
+                // The canonical clone contains every library; only registration
+                // remains per station.
+                PHASE.store(1, Ordering::Release);
             }
         }
 
@@ -2044,6 +2181,7 @@ enum Family86Check {
 #[derive(Default)]
 struct ReconcileLog {
     last: HashMap<String, (String, Instant)>,
+    table_stale_checks: u32,
 }
 
 impl ReconcileLog {
@@ -2220,31 +2358,200 @@ fn find_group_node(station: usize, key: u32) -> Result<Option<usize>, ()> {
     Ok(None)
 }
 
-/// Resolve a custom wrapper handle through the live family-86 row table to its
-/// runtime wrapper-record pointer, without calling into the game resolver.
-fn wrapper_pointer(state: &Family86State, handle: u32) -> Option<usize> {
+/// Resolve a custom wrapper handle from the library's serialized row slice and
+/// the live cloned data base. This does not depend on the live family-86 row
+/// table still holding our row bytes, so wrapper registration/re-registration
+/// stays usable during a save-load rewrite.
+fn wrapper_pointer(state: &Family86State, lib: &Library, handle: u32) -> Option<usize> {
     if (handle & !0x7ffff) != 0x0020_0000 {
         return None;
     }
     let row = (handle & 0x7ffff) as usize;
-    if row >= state.rows {
-        return None;
-    }
-    let mut entry = [0u8; 10];
-    if !mem::bytes(state.table + row * 10, &mut entry) {
-        return None;
-    }
+    let local = row.checked_sub(lib.stock_rows)?;
+    let entry = lib.rows.get(local * 10..local * 10 + 10)?;
     let tag = u16::from_le_bytes([entry[8], entry[9]]);
     if tag != 2 {
         return None;
     }
     let ref_word = u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]);
-    if ref_word == u32::MAX {
+    if ref_word == u32::MAX || ref_word as usize >= state.data_size {
         return None;
     }
-    let ptr = state.data_base.checked_add(ref_word as usize)?;
-    let end = state.data_base.checked_add(state.data_size)?;
-    (ptr >= state.data_base && ptr < end).then_some(ptr)
+    state.data_base.checked_add(ref_word as usize)
+}
+
+fn wrapper_row_detail(state: &Family86State, lib: &Library, handle: u32) -> String {
+    let row = (handle & 0x7ffff) as usize;
+    let mut live = [0u8; 10];
+    let live_ok = row < state.rows && mem::bytes(state.table + row * 10, &mut live);
+    let local = row.saturating_sub(lib.stock_rows);
+    let cached = lib
+        .rows
+        .get(local * 10..local * 10 + 10)
+        .map(|bytes| {
+            bytes
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_else(|| "<none>".into());
+    format!(
+        "row={row} local={local} table=0x{:x} data=0x{:x} rows={} live={} cached=[{cached}]",
+        state.table,
+        state.data_base,
+        state.rows,
+        if live_ok {
+            live.iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else {
+            "<unreadable>".into()
+        }
+    )
+}
+
+fn family86_table_snapshot_intact(state: &Family86State, libraries: &[Library]) -> bool {
+    let snapshot = F86_TABLE_SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(snapshot) = snapshot.as_ref() else {
+        return true;
+    };
+    if snapshot.len() != state.rows.saturating_mul(10) {
+        return false;
+    }
+    for lib in libraries {
+        if lib.rows.is_empty() {
+            continue;
+        }
+        let Some(start) = lib.stock_rows.checked_mul(10) else {
+            return false;
+        };
+        let Some(end) = start.checked_add(lib.rows.len()) else {
+            return false;
+        };
+        if end > snapshot.len() {
+            return false;
+        }
+        let mut live = vec![0u8; lib.rows.len()];
+        if !mem::bytes(state.table + start, &mut live) || live != snapshot[start..end] {
+            return false;
+        }
+    }
+    true
+}
+
+enum TableRestore {
+    InPlace,
+    Repointed(Family86State),
+}
+
+fn restore_family86_table(state: &Family86State, libraries: &[Library]) -> Option<TableRestore> {
+    let snapshot = F86_TABLE_SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner());
+    let snapshot = snapshot.as_ref()?;
+    if snapshot.len() != state.rows.checked_mul(10)? {
+        return None;
+    }
+    let cached_ptr = F86_TABLE_PTR.load(Ordering::Acquire);
+    if state.table == cached_ptr && cached_ptr >= 0x1_0000 {
+        // The game reloads the config table in place during a save load. Copy
+        // our custom row slices back without changing the table pointer, so
+        // any game-side pointer cached across the reload stays valid.
+        for lib in libraries {
+            if lib.rows.is_empty() {
+                continue;
+            }
+            let start = lib.stock_rows.checked_mul(10)?;
+            let end = start.checked_add(lib.rows.len())?;
+            if end > snapshot.len() {
+                return None;
+            }
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    snapshot[start..end].as_ptr(),
+                    (state.table + start) as *mut u8,
+                    end - start,
+                );
+            }
+        }
+        return Some(TableRestore::InPlace);
+    }
+    // The category points somewhere else now; install one fresh copy and
+    // remember that buffer for subsequent in-place repairs.
+    let ptr = alloc_game(snapshot.len())?;
+    unsafe {
+        std::ptr::copy_nonoverlapping(snapshot.as_ptr(), ptr as *mut u8, snapshot.len());
+    }
+    let cat = find_category()?;
+    if !mem::write_u64(cat + CAT_TABLE, ptr as u64)
+        || !mem::write_u32(cat + CAT_CAPACITY, state.rows as u32)
+        || !mem::write_u32(cat + CAT_COUNT, state.rows as u32)
+    {
+        return None;
+    }
+    F86_TABLE_PTR.store(ptr, Ordering::Release);
+    Some(TableRestore::Repointed(Family86State {
+        stage: state.stage,
+        data_base: state.data_base,
+        table: ptr,
+        data_size: state.data_size,
+        rows: state.rows,
+    }))
+}
+
+/// Restore custom row slices right after the game's config-source presence
+/// toggle. Save reload runs `0x023FF400` -> `0x025ABC60` (source unloaded) and
+/// `0x023FF210` -> `0x025ABC60` (source reloaded); the unload path calls
+/// `0x019804F0(mode=0)` -> `0x025A0050`, which writes `-1` into the ref field of
+/// custom rows in place. The table pointer and data tail stay intact, so an
+/// immediate in-place copy keeps cached pointers valid. Only act when the live
+/// category points at our canonical table buffer; resets/repoints stay on the
+/// reconcile fallback.
+pub(crate) fn restore_after_config_reload() {
+    let cached_ptr = F86_TABLE_PTR.load(Ordering::Acquire);
+    if cached_ptr == 0 {
+        return;
+    }
+    let Some(libraries) = LIBRARIES.get().and_then(|libraries| libraries.as_ref()) else {
+        return;
+    };
+    let Some(cat) = find_category() else {
+        return;
+    };
+    if mem::u8(cat + CAT_VALID) != Some(1) {
+        return;
+    }
+    let (Some(data_base), Some(size_q), Some(table), Some(count)) = (
+        mem::u64(cat + CAT_DATA_BASE),
+        mem::u64(cat + CAT_DATA_SIZE),
+        mem::u64(cat + CAT_TABLE),
+        mem::u32(cat + CAT_COUNT),
+    ) else {
+        return;
+    };
+    let table = table as usize;
+    if table != cached_ptr {
+        return;
+    }
+    let state = Family86State {
+        stage: libraries.len(),
+        data_base: data_base as usize,
+        table,
+        data_size: (size_q & 0xffff_ffff) as usize,
+        rows: count as usize,
+    };
+    if family86_table_snapshot_intact(&state, libraries) {
+        return;
+    }
+    if let Some(TableRestore::InPlace) = restore_family86_table(&state, libraries) {
+        static LOGGED: AtomicUsize = AtomicUsize::new(0);
+        if LOGGED.fetch_add(1, Ordering::Relaxed) < 8 {
+            log(&format!(
+                "[reconcile] config-source toggle invalidated custom rows; restored cached rows in place at 0x{table:x} (rows={})",
+                state.rows
+            ));
+        }
+    }
 }
 
 fn reconcile_station(
@@ -2331,11 +2638,12 @@ fn reconcile_station(
             continue;
         }
         total += 1;
-        let Some(wrapper) = wrapper_pointer(fam, song.handle) else {
+        let Some(wrapper) = wrapper_pointer(fam, lib, song.handle) else {
+            let detail = wrapper_row_detail(fam, lib, song.handle);
             state.log(
                 &format!("wrapper-row-{}-{index}", lib.station),
                 format!(
-                    "[reconcile] station 0x{:08x} wrapper row for handle 0x{:08x} is not readable; will retry",
+                    "[reconcile] station 0x{:08x} wrapper row for handle 0x{:08x} is not readable; will retry ({detail})",
                     lib.station, song.handle
                 ),
             );
@@ -2404,34 +2712,39 @@ fn reconcile_once(libraries: &[Library], state: &mut ReconcileLog) {
         state.log(
             "cat-reset",
             format!(
-                "[reconcile] family-86 category reset/partial: stage {}/{total_libraries} data=0x{:x} rows={}; reinstalling libraries in order",
+                "[reconcile] family-86 category reset/partial: stage {}/{total_libraries} data=0x{:x} rows={}; reinstalling canonical clone",
                 fam.stage, fam.data_size, fam.rows
             ),
         );
+        if fam.stage != 0 {
+            state.log(
+                "cat-partial",
+                format!(
+                    "[reconcile] family-86 is in unexpected partial stage {}/{total_libraries}; waiting",
+                    fam.stage
+                ),
+            );
+            return;
+        }
         clear_f166_cache();
         clear_custom_range();
         LAST_SIG.store(0, Ordering::Release);
         STABLE.store(0, Ordering::Release);
-        for index in fam.stage..total_libraries {
-            match install(index, libraries, false) {
-                Outcome::Done => {}
-                Outcome::Retry => {
-                    state.log(
-                        "cat-retry",
-                        format!("[reconcile] library {index} install still settling; will retry"),
-                    );
-                    return;
-                }
-                Outcome::Fatal => {
-                    state.log(
-                        "cat-fatal",
-                        format!(
-                            "[reconcile] fatal install failure on library {index} station 0x{:08x}; will retry",
-                            libraries[index].station
-                        ),
-                    );
-                    return;
-                }
+        match install_all(libraries, false) {
+            Outcome::Done => {}
+            Outcome::Retry => {
+                state.log(
+                    "cat-retry",
+                    "[reconcile] canonical install still settling; will retry".into(),
+                );
+                return;
+            }
+            Outcome::Fatal => {
+                state.log(
+                    "cat-fatal",
+                    "[reconcile] fatal canonical install failure; will retry".into(),
+                );
+                return;
             }
         }
         match check_family86(libraries) {
@@ -2468,57 +2781,54 @@ fn reconcile_once(libraries: &[Library], state: &mut ReconcileLog) {
             state.note("f166-reset");
             state.note("f166-unknown");
         }
-        Some(stage) if stage < total_libraries => {
+        Some(0) => {
             state.log(
                 "f166-reset",
                 format!(
-                    "[reconcile] family-166 category partial/reset: stage {stage}/{total_libraries}; appending missing provider records"
+                    "[reconcile] family-166 category reset: stage 0/{total_libraries}; appending canonical batch"
                 ),
             );
             clear_f166_cache();
-            for index in stage..total_libraries {
-                let Some(template_ref) = resolve_template_ref(&libraries[index]) else {
-                    state.log(
-                        "f166-template",
-                        "[reconcile] family-166 template ref unavailable; will retry".into(),
-                    );
-                    return;
-                };
-                match install_f166(&libraries[index], template_ref, &[], false) {
-                    Ok(plan) => {
-                        if plan.len() != libraries[index].songs.len() {
-                            state.log(
-                                "f166-count",
-                                format!(
-                                    "[reconcile] family-166 returned {} providers for {} songs",
-                                    plan.len(),
-                                    libraries[index].songs.len()
-                                ),
-                            );
-                            return;
-                        }
+            let Some(template_ref) = resolve_template_ref(&libraries[0]) else {
+                state.log(
+                    "f166-template",
+                    "[reconcile] family-166 template ref unavailable; will retry".into(),
+                );
+                return;
+            };
+            match install_f166_batch(libraries, template_ref, false) {
+                Ok(plans) => {
+                    if plans.len() != total_libraries
+                        || plans
+                            .iter()
+                            .zip(libraries)
+                            .any(|(plan, lib)| plan.len() != lib.songs.len())
+                    {
+                        state.log(
+                            "f166-count",
+                            "[reconcile] family-166 returned an unexpected provider batch".into(),
+                        );
+                        return;
+                    }
+                    for (index, plan) in plans.into_iter().enumerate() {
                         store_f166_plan(index, plan, total_libraries);
                     }
-                    Err(Outcome::Retry) => {
-                        state.log(
-                            "f166-retry",
-                            format!(
-                                "[reconcile] family-166 install for library {index} not ready; will retry"
-                            ),
-                        );
-                        return;
-                    }
-                    Err(Outcome::Fatal) => {
-                        state.log(
-                            "f166-fatal",
-                            format!(
-                                "[reconcile] fatal family-166 install failure on library {index}; will retry"
-                            ),
-                        );
-                        return;
-                    }
-                    Err(Outcome::Done) => return,
                 }
+                Err(Outcome::Retry) => {
+                    state.log(
+                        "f166-retry",
+                        "[reconcile] family-166 canonical install not ready; will retry".into(),
+                    );
+                    return;
+                }
+                Err(Outcome::Fatal) => {
+                    state.log(
+                        "f166-fatal",
+                        "[reconcile] fatal family-166 canonical install failure; will retry".into(),
+                    );
+                    return;
+                }
+                Err(Outcome::Done) => return,
             }
             match f166_stage(fbase, libraries) {
                 Some(final_stage) if final_stage == total_libraries => {
@@ -2538,7 +2848,13 @@ fn reconcile_once(libraries: &[Library], state: &mut ReconcileLog) {
                 }
             }
         }
-        Some(_) => return,
+        Some(_) => {
+            state.log(
+                "f166-unknown",
+                "[reconcile] family-166 category is in an unexpected partial stage; waiting".into(),
+            );
+            return;
+        }
         None => {
             state.log(
                 "f166-unknown",
@@ -2549,8 +2865,58 @@ fn reconcile_once(libraries: &[Library], state: &mut ReconcileLog) {
         }
     }
 
-    let base_data_size = libraries.first().map_or(fam.data_size, |library| library.stock_data_size);
-    let base_rows = libraries.first().map_or(fam.rows, |library| library.stock_rows);
+    if fam.stage == total_libraries && !family86_table_snapshot_intact(&fam, libraries) {
+        state.table_stale_checks = state.table_stale_checks.saturating_add(1);
+        if state.table_stale_checks < 2 {
+            state.log(
+                "f86-table-wait",
+                format!(
+                    "[reconcile] family-86 table custom rows invalid; waiting for rewrite to settle ({}/2)",
+                    state.table_stale_checks
+                ),
+            );
+            return;
+        }
+        let old_table = fam.table;
+        match restore_family86_table(&fam, libraries) {
+            Some(TableRestore::InPlace) => {
+                state.table_stale_checks = 0;
+                log(&format!(
+                    "[reconcile] family-86 table custom rows invalid; restored cached rows in place at 0x{old_table:x} (rows={})",
+                    fam.rows
+                ));
+                state.note("f86-table");
+                state.note("f86-table-wait");
+            }
+            Some(TableRestore::Repointed(fixed)) => {
+                fam = fixed;
+                state.table_stale_checks = 0;
+                log(&format!(
+                    "[reconcile] family-86 table custom rows invalid; restored cached table at 0x{:x} (old=0x{old_table:x}, rows={})",
+                    fam.table, fam.rows
+                ));
+                state.note("f86-table");
+                state.note("f86-table-wait");
+            }
+            None => {
+                state.log(
+                    "f86-table",
+                    "[reconcile] family-86 table custom rows invalid and cached table restore failed; will retry".into(),
+                );
+                return;
+            }
+        }
+    } else {
+        state.table_stale_checks = 0;
+        state.note("f86-table-wait");
+    }
+
+    let base_data_size = libraries
+        .first()
+        .map_or(fam.data_size, |library| library.stock_data_size);
+    let base_rows = libraries
+        .first()
+        .map_or(fam.rows, |library| library.stock_rows);
     publish_custom_range(fam.data_base, fam.data_size, base_data_size, base_rows);
     remember_family86_live(fam.data_base, fam.data_size);
 
@@ -2606,7 +2972,9 @@ fn register_library(lib: &Library, station: usize) -> bool {
         ));
         return true;
     }
-    let Some(manager) = get_manager() else { return false };
+    let Some(manager) = get_manager() else {
+        return false;
+    };
     let mut ok = 0usize;
     let mut first_record = 0usize;
     for song in &available {

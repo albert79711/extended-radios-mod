@@ -1,6 +1,6 @@
 [package]
 name = "extended-radios"
-version = "0.16.1"
+version = "0.16.6"
 edition = "2021"
 description = "Runtime radio library mod for game_scarlett_master.exe 1.0.2.1"
 license = "GPL-3.0-or-later"

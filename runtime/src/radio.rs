@@ -16,7 +16,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::hook::{
-    hook_entry, hook_entry_call, redirect_call, tail_call_chain, write_live, Patch, Regs,
+    hook_entry, hook_entry_call, hook_entry_call_body, redirect_call, tail_call_chain, write_live,
+    Patch, Regs,
 };
 use crate::mem;
 use crate::{log, CONFIG};
@@ -72,8 +73,22 @@ pub const RVA_STREAM_SOUND: usize = 0x00FC_1B0;
 /// at +0x9AB8100 (see `0x144F99660`). Entries are 0xB0 bytes.
 pub const RVA_STREAM_TABLE: usize = 0x09AB_80F8;
 pub const RVA_STREAM_COUNT: usize = 0x09AB_8100;
+/// `call 0xFC120` inside the sound state machine (`0x4F99773`): picks a free
+/// voice/event slot for the sound and returns false when none is available.
+pub const RVA_SOUND_VOICE_ALLOC_CALL: usize = 0x04F9_9773;
+/// Lock-free free-slot ring used by `0xFC120`: capacity, head and tail counters.
+/// `head == tail` makes the allocator return false without calling `0xFC1B0`.
+pub const RVA_SOUND_VOICE_QUEUE_CAP: usize = 0x09AB_8170;
+pub const RVA_SOUND_VOICE_QUEUE_HEAD: usize = 0x09AB_8174;
+pub const RVA_SOUND_VOICE_QUEUE_TAIL: usize = 0x09AB_8178;
+/// `0x43B23B0(bank, event)`: turns an event time (`event+0x18`) into the AWC
+/// block index and registers the block sound(s). For custom streams the
+/// upstream timebase fallback can supply the full track duration instead of
+/// the playback position, selecting only the final block.
+pub const RVA_STREAM_BLOCK_SCHEDULE: usize = 0x043B_23B0;
 
 static LOOKUP_TYPED_ORIG: AtomicUsize = AtomicUsize::new(0);
+static SOUND_VOICE_ALLOC_ORIG: AtomicUsize = AtomicUsize::new(0);
 
 type TypedLookupFn = unsafe extern "C" fn(usize, u32, u32) -> usize;
 
@@ -221,6 +236,11 @@ const ENTRY_BUILD_AWC_NAME: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53];
 const ENTRY_AWC_LOADED: &[u8] = &[0x48, 0x8B, 0x08, 0x48, 0x8B, 0x50, 0x08];
 // 0x1107C0: push r14; push rsi; push rdi; push rbp; push rbx; sub rsp,0x20.
 const ENTRY_ADAT_PARSE: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x20];
+// `0x25ABC60`: push r15; push r14; push r12; ... (config-source presence toggle).
+const ENTRY_CONFIG_SOURCE_TOGGLE: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54];
+const RVA_CONFIG_SOURCE_TOGGLE: usize = 0x025A_BC60;
+// `0x43B23B0`: push r15; push r14; push r13; push r12; ... (block scheduler).
+const ENTRY_STREAM_BLOCK_SCHEDULE: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54];
 
 // `audRadioStation` offsets (verified against bbc-mods and this build's init/update code).
 const STATION_META: usize = 0x360;
@@ -264,6 +284,11 @@ static PLAYER_STATION: AtomicUsize = AtomicUsize::new(0);
 static PLAYER_HASH: AtomicU32 = AtomicU32::new(0);
 static PLAYER_PROGRAM: AtomicUsize = AtomicUsize::new(0);
 static PLAYER_TRACK: AtomicUsize = AtomicUsize::new(0);
+/// Live slot hash and playback position for the local player's current track.
+/// Updated by the player poll; the custom block-time correction reads these
+/// when the streamer supplies the bogus duration fallback as event time.
+static PLAYER_SLOT: AtomicU32 = AtomicU32::new(0);
+static PLAYER_POS_MS: AtomicU64 = AtomicU64::new(0);
 /// Total times each hook ran, so the heartbeat can prove the hooks are alive
 /// even when a quiet station produces no state change.
 static HOOK_INIT_STATIONS: AtomicU64 = AtomicU64::new(0);
@@ -297,6 +322,7 @@ static HOOK_MARKER_PARSE: AtomicU64 = AtomicU64::new(0);
 static MARKER_PARSE_ORIG: AtomicUsize = AtomicUsize::new(0);
 static VENUE_ROOT_MATCH_ORIG: AtomicUsize = AtomicUsize::new(0);
 static STATION_BY_METADATA_ORIG: AtomicUsize = AtomicUsize::new(0);
+static CONFIG_SOURCE_TOGGLE_ORIG: AtomicUsize = AtomicUsize::new(0);
 static VENUE_MATCH_NORMALIZED: AtomicU64 = AtomicU64::new(0);
 static VENUE_MATCH_SUCCEEDED: AtomicU64 = AtomicU64::new(0);
 static METADATA_LOOKUP_NORMALIZED: AtomicU64 = AtomicU64::new(0);
@@ -467,7 +493,11 @@ fn run_meta_experiment(station: usize, hash: u32) {
     let replace = mode == crate::MetaExperiment::Append
         && !config.experiment_meta_keep_native
         && !extras.is_empty();
-    let new_count = if replace { count.max(extra) } else { count + extra };
+    let new_count = if replace {
+        count.max(extra)
+    } else {
+        count + extra
+    };
     let new_used = META_TRACKS + new_count * META_TRACK_STRIDE;
     let new_len = new_used + tables.end - tables.used;
     let mut tail = vec![0u8; tables.end - tables.used];
@@ -503,7 +533,11 @@ fn run_meta_experiment(station: usize, hash: u32) {
     log(&format!(
         "[experiment] {mode:?}{} meta 0x{meta:x} -> 0x{dst:x} count {count} -> {new_count} \
          len=0x{new_len:x} (used 0x{:x}, table 0x{:x}) bucket_count={} chain_count={}",
-        if replace { " (native pool replaced)" } else { "" },
+        if replace {
+            " (native pool replaced)"
+        } else {
+            ""
+        },
         tables.used,
         tables.end - tables.used,
         tables.bucket_count,
@@ -1081,6 +1115,8 @@ pub fn poll_player(base: usize) -> bool {
             PLAYER_HASH.store(0, Ordering::Release);
             PLAYER_PROGRAM.store(0, Ordering::Release);
             PLAYER_TRACK.store(0, Ordering::Release);
+            PLAYER_SLOT.store(0, Ordering::Release);
+            PLAYER_POS_MS.store(0, Ordering::Release);
             log(&format!(
                 "[player] radio off (getter returned 0); last station=0x{prev_hash:08x} \
                  track=0x{prev_track:x} slot=0x{prev_slot:08x} custom={}",
@@ -1109,6 +1145,23 @@ pub fn poll_player(base: usize) -> bool {
     PLAYER_HASH.store(hash, Ordering::Release);
     PLAYER_PROGRAM.store(program, Ordering::Release);
     PLAYER_TRACK.store(track, Ordering::Release);
+    let slot = if track > 0x10000 {
+        u32_at(track + 8).unwrap_or(0)
+    } else {
+        0
+    };
+    let pos_ms = if track > 0x10000 {
+        let played = time_played(base, hash);
+        if played.is_finite() && played > 0.0 {
+            (played as f64 * 1000.0) as u64
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+    PLAYER_SLOT.store(slot, Ordering::Release);
+    PLAYER_POS_MS.store(pos_ms, Ordering::Release);
 
     if let Some(config) = CONFIG.get() {
         if config.dump_post_init
@@ -1599,10 +1652,7 @@ unsafe extern "C" fn before_build_awc_name(regs: *mut Regs) {
     }
     // Resident/SFX banks dominate the builder calls; radio songs are the
     // `Core.RadioStation.<folder>\<leaf>` paths.
-    if !rewritten
-        && !config.trace_awc_all
-        && !name.to_ascii_lowercase().contains("radiostation")
-    {
+    if !rewritten && !config.trace_awc_all && !name.to_ascii_lowercase().contains("radiostation") {
         return;
     }
     // Per-station filter: keep only the requested source station folders.
@@ -2256,8 +2306,7 @@ fn write_custom_bank_events(program: usize, slot: u32) -> bool {
             ));
             return false;
         }
-        let new_packed = (packed & !(0x0fff_ffffu64 << 28))
-            | ((events.len() as u64) << 28);
+        let new_packed = (packed & !(0x0fff_ffffu64 << 28)) | ((events.len() as u64) << 28);
         if !mem::write_u64(records + selected as usize * 8, new_packed) {
             log(&format!(
                 "[bankwrite] fail slot=0x{slot:08x} \"{name}\": child record 0x{:x} not writable",
@@ -2900,9 +2949,7 @@ fn is_donor_leaf(config: &crate::Config, leaf: &str) -> bool {
 /// Prefer a file generated specifically for this donor leaf
 /// (`<playlist_dir>\<leaf>.awc`), so its AWC already declares the right id.
 fn playlist_leaf_file(dir: &str, leaf: &str) -> Option<String> {
-    playlist_files(dir)
-        .get(&leaf.to_ascii_lowercase())
-        .cloned()
+    playlist_files(dir).get(&leaf.to_ascii_lowercase()).cloned()
 }
 
 /// Optionally turn an absolute file under the loader's `mods` folder into a
@@ -3056,9 +3103,7 @@ unsafe extern "C" fn at_awc_stream_open(regs: *mut Regs) {
             }
             // No file for this leaf: let the stock donor play rather than
             // serving a file with the wrong channel id.
-            let mut skipped = PLAYLIST_SKIPPED
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut skipped = PLAYLIST_SKIPPED.lock().unwrap_or_else(|e| e.into_inner());
             let set = skipped.get_or_insert_with(HashSet::new);
             if log_source && set.len() < 64 && set.insert(key.clone()) {
                 drop(skipped);
@@ -3423,11 +3468,72 @@ fn scan_handle_table(id: u32) {
 
 static SEEN_SOUNDS: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct VoiceSnapshot {
+    state: u32,
+    voice: i8,
+    block: i32,
+    base: u32,
+    len: u32,
+    stride: u32,
+    ptr: u64,
+    release: u8,
+}
+
+static VOICE_SNAPSHOTS: Mutex<Option<HashMap<usize, VoiceSnapshot>>> = Mutex::new(None);
+static VOICE_ALLOC_FAILURES: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
+
+fn custom_leaf_label(id: u32) -> String {
+    crate::library::custom_name(id)
+        .and_then(|ptr| read_cstr(ptr as usize, 180))
+        .unwrap_or_else(|| "?".into())
+}
+
+type SoundVoiceAllocFn = unsafe extern "C" fn(usize) -> u8;
+
+/// Tail wrapper for the state machine's call to `0xFC120`: log once when a
+/// sound cannot obtain a voice/event slot. Stock and custom streams share this
+/// pool; the failure is exactly the point where `0xFC1B0` stops being reached.
+unsafe extern "C" fn log_sound_voice_alloc(sound: usize) -> u8 {
+    let orig = SOUND_VOICE_ALLOC_ORIG.load(Ordering::Relaxed);
+    if orig == 0 {
+        return 0;
+    }
+    let f: SoundVoiceAllocFn = unsafe { std::mem::transmute(orig) };
+    let ok = unsafe { f(sound) };
+    let mut failed = VOICE_ALLOC_FAILURES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let set = failed.get_or_insert_with(HashSet::new);
+    if ok != 0 {
+        set.remove(&sound);
+        return ok;
+    }
+    if set.len() >= 4096 || !set.insert(sound) {
+        return ok;
+    }
+    drop(failed);
+    let base = crate::base();
+    let cap = u32_at(base + RVA_SOUND_VOICE_QUEUE_CAP).unwrap_or(0);
+    let head = u32_at(base + RVA_SOUND_VOICE_QUEUE_HEAD).unwrap_or(0);
+    let tail = u32_at(base + RVA_SOUND_VOICE_QUEUE_TAIL).unwrap_or(0);
+    let id = u32_at(sound + 4).unwrap_or(0);
+    let name = custom_leaf_label(id);
+    let state = u32_at(sound + 0xC).unwrap_or(0);
+    log(&format!(
+        "[voice] alloc FAIL sound=0x{sound:x} id=0x{id:08x} name=\"{name}\" state={state} \
+         queue_cap={cap} head={head} tail={tail} empty={}",
+        head == tail
+    ));
+    ok
+}
+
 /// `0x4F99710(sound)`: per-sound state machine. Printed only for a custom
 /// sound (name id at `+4` served by the library) so native traffic is free.
 /// This is the capture point for the station-switch jumpback: a re-prime
-/// shows as `state` returning to 1 or the block pointer/length (`+0x90/+0x94`
-/// `+0x98/+0xA0`) moving backwards after the switch.
+/// shows as `state` returning to 1 or the block pointer/length (`+0x8/+0x90/
+/// +0x94/+0x98/+0xA0`) moving backwards after the switch. Changes are
+/// deduplicated per sound object so a playing sound does not flood the log.
 unsafe extern "C" fn before_sound_state(regs: *mut Regs) {
     let sound = unsafe { &*regs }.rcx as usize;
     if sound < 0x10000 {
@@ -3439,31 +3545,82 @@ unsafe extern "C" fn before_sound_state(regs: *mut Regs) {
     }
     let state = u32_at(sound + 0xC).unwrap_or(0);
     let voice = u8_at(sound + 0xA8).map(|b| b as i8).unwrap_or(0);
+    let block = u32_at(sound + 8).unwrap_or(0) as i32;
     let base = u32_at(sound + 0x90).unwrap_or(0);
     let len = u32_at(sound + 0x94).unwrap_or(0);
     let stride = u32_at(sound + 0x98).unwrap_or(0);
     let ptr = u64_at(sound + 0xA0).unwrap_or(0);
     let release = u8_at(sound + 0xAA).unwrap_or(0);
+    let snap = VoiceSnapshot {
+        state,
+        voice,
+        block,
+        base,
+        len,
+        stride,
+        ptr,
+        release,
+    };
+    let changed = {
+        let mut held = VOICE_SNAPSHOTS.lock().unwrap_or_else(|e| e.into_inner());
+        let map = held.get_or_insert_with(HashMap::new);
+        if map.get(&sound) == Some(&snap) {
+            false
+        } else {
+            if map.len() >= 4096 {
+                map.clear();
+            }
+            map.insert(sound, snap);
+            true
+        }
+    };
+    if !changed {
+        return;
+    }
+    let name = custom_leaf_label(id);
     log(&format!(
-        "[voice] sound=0x{sound:x} id=0x{id:08x} state={state} voice={voice} \
-         base=0x{base:08x} len=0x{len:08x} stride=0x{stride:08x} ptr=0x{ptr:x} release={release}",
+        "[voice] sound=0x{sound:x} id=0x{id:08x} name=\"{name}\" state={state} voice={voice} \
+         block={block} base=0x{base:08x} len=0x{len:08x} stride=0x{stride:08x} \
+         ptr=0x{ptr:x} release={release}",
     ));
 }
 
 /// `0xFC1B0(sound)`: dump the fields that identify a streamed sound. `+4` is the
-/// name id; `+0x90/+0x94/+0x98` are the resolved audio range. If these can be
-/// driven from a synthesized slot, the AWC name can be rewritten per custom
-/// song without touching the config.
+/// name id; `+0x8` is the block index (`-1` = whole file) and
+/// `+0x90/+0x94/+0x98` are the resolved range/stride. With `trace_voice=on`,
+/// custom sounds get one compact line showing the same range the title will
+/// compute; with `trace_lookups=on`, the full lookup/table dump is kept.
 unsafe extern "C" fn before_stream_sound(regs: *mut Regs) {
-    if !CONFIG.get().is_some_and(|c| c.trace_lookups) {
-        return;
-    }
     let r = unsafe { &*regs };
     let obj = r.rcx as usize;
     if obj < 0x10000 {
         return;
     }
     let id = u32_at(obj + 4).unwrap_or(0);
+    if CONFIG.get().is_some_and(|c| c.trace_voice) && crate::library::custom_name(id).is_some() {
+        let block = u32_at(obj + 8).unwrap_or(0) as i32;
+        let base_off = u32_at(obj + 0x90).unwrap_or(0);
+        let max_len = u32_at(obj + 0x94).unwrap_or(0);
+        let stride = u32_at(obj + 0x98).unwrap_or(0);
+        let ptr = u64_at(obj + 0xA0).unwrap_or(0);
+        let range_len = if stride != 0 { stride } else { max_len };
+        let range_offset = if block == -1 {
+            0
+        } else {
+            base_off.wrapping_add(stride.wrapping_mul(block as u32))
+        };
+        let name = custom_leaf_label(id);
+        log(&format!(
+            "[voice] build sound=0x{obj:x} id=0x{id:08x} name=\"{name}\" block={block} \
+             base=0x{base_off:08x} max_len=0x{max_len:08x} stride=0x{stride:08x} \
+             ptr=0x{ptr:x} range_offset=0x{range_offset:08x} range_len=0x{range_len:08x} \
+             caller=RVA 0x{:x}",
+            r.ret.wrapping_sub(crate::base() as u64)
+        ));
+    }
+    if !CONFIG.get().is_some_and(|c| c.trace_lookups) {
+        return;
+    }
     let f90 = u32_at(obj + 0x90).unwrap_or(0);
     let f94 = u32_at(obj + 0x94).unwrap_or(0);
     let f98 = u32_at(obj + 0x98).unwrap_or(0);
@@ -3534,7 +3691,13 @@ fn bank_text(bank: usize) -> String {
     let len = bytes.iter().position(|b| *b == 0).unwrap_or(64);
     bytes[..len]
         .iter()
-        .map(|b| if b.is_ascii_graphic() || *b == b' ' { *b as char } else { '.' })
+        .map(|b| {
+            if b.is_ascii_graphic() || *b == b' ' {
+                *b as char
+            } else {
+                '.'
+            }
+        })
         .collect()
 }
 
@@ -3683,7 +3846,11 @@ unsafe extern "C" fn log_bank_history(history: usize, bank: usize, depth: u32) -
             list.push_str(&format!(
                 " tag{i}=0x{h:08x}(row=0x{:x}{})",
                 slot_row(h),
-                if base != 0 && slot_row(h) >= base { ",custom" } else { "" }
+                if base != 0 && slot_row(h) >= base {
+                    ",custom"
+                } else {
+                    ""
+                }
             ));
         }
         sched_log(&format!(
@@ -3694,7 +3861,6 @@ unsafe extern "C" fn log_bank_history(history: usize, bank: usize, depth: u32) -
     }
     ret
 }
-
 
 /// Entry detour for `0x48A40`. Custom ids are served from the library's path
 /// map; every stock id goes to the real `0x48D80`.
@@ -3726,15 +3892,29 @@ unsafe extern "C" fn venue_root_match_detour(root: usize, target: usize) -> u8 {
     if orig == 0 {
         return 0;
     }
+    // The original starts with `cmp rcx, rdx; je +0x1f` returning 1. The hook
+    // points directly past that guard, so reproduce the equal-pointer case
+    // here instead of calling the body with equal roots.
+    if root == target {
+        return 1;
+    }
     let (norm_root, norm_target, changed) =
         crate::library::normalize_venue_root_pointers(root, target);
     let f: unsafe extern "C" fn(usize, usize) -> u8 = unsafe { std::mem::transmute(orig) };
-    let mut ret = unsafe { f(norm_root, norm_target) };
+    let mut ret = if norm_root == norm_target {
+        1
+    } else {
+        unsafe { f(norm_root, norm_target) }
+    };
     // If a future title rebuild keys the map in the live clone coordinate
     // space instead, fall back to the unmodified pointers rather than forcing
     // a false negative.
     if changed && ret == 0 {
-        ret = unsafe { f(root, target) };
+        ret = if root == target {
+            1
+        } else {
+            unsafe { f(root, target) }
+        };
     }
     if changed {
         let count = VENUE_MATCH_NORMALIZED.fetch_add(1, Ordering::Relaxed);
@@ -3779,6 +3959,110 @@ unsafe extern "C" fn station_by_metadata_detour(manager: usize, metadata: usize)
         }
     }
     station
+}
+
+/// Pre-hook for the AWC block scheduler (`0x43B23B0`). Custom stream entities
+/// can arrive with the timebase fallback that reports the full track duration
+/// as the event time; the scheduler then picks block `N-1` and only the final
+/// block plays. Replace only that duration-end value with the live custom
+/// track position (or 0 for a preloaded/fresh track). Other event times pass
+/// through untouched.
+unsafe extern "C" fn before_stream_block_schedule(regs: *mut Regs) {
+    let r = unsafe { &*regs };
+    let bank = r.rcx as usize;
+    let event = r.rdx as usize;
+    if bank < 0x1_0000 || event < 0x1_0000 {
+        return;
+    }
+    let Some(stream_entry) = mem::u64(bank + 0xC0) else {
+        return;
+    };
+    let stream_entry = stream_entry as usize;
+    if stream_entry < 0x1_0000 {
+        return;
+    }
+    let Some(id) = mem::u32(stream_entry + 4) else {
+        return;
+    };
+    if crate::library::custom_name(id).is_none() {
+        return;
+    }
+    let Some(desc) = mem::u64(bank + 0xD0) else {
+        return;
+    };
+    let desc = desc as usize;
+    if desc < 0x1_0000 {
+        return;
+    }
+    let Some(samples) = mem::u32(desc + 0x10) else {
+        return;
+    };
+    let Some(rate) = mem::u16(desc + 0x16) else {
+        return;
+    };
+    let Some(channels) = mem::u8(desc + 0x19) else {
+        return;
+    };
+    let denom = rate as f64 * channels as f64;
+    if samples == 0 || denom <= 0.0 {
+        return;
+    }
+    let duration = samples as f64 / denom;
+    let Some(bits) = mem::u64(event + 0x18) else {
+        return;
+    };
+    let time = f64::from_bits(bits);
+    if !time.is_finite() || time < duration - 0.5 {
+        return;
+    }
+    let slot = PLAYER_SLOT.load(Ordering::Acquire);
+    let active_same = crate::library::custom_name_id_for_slot(slot) == Some(id);
+    let corrected = if active_same {
+        let pos_ms = PLAYER_POS_MS.load(Ordering::Acquire);
+        let pos = pos_ms as f64 / 1000.0;
+        if pos > 0.0 {
+            pos.min((duration - 0.05).max(0.0))
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+    if (corrected - time).abs() < 0.05 {
+        return;
+    }
+    if mem::write_u64(event + 0x18, corrected.to_bits()) {
+        static LOGGED: AtomicUsize = AtomicUsize::new(0);
+        if CONFIG.get().is_some_and(|c| c.trace_voice)
+            && LOGGED.fetch_add(1, Ordering::Relaxed) < 64
+        {
+            log(&format!(
+                "[voice] block-time fix id=0x{id:08x} name=\"{}\" from={time:.3}s to={corrected:.3}s \
+                 active_same={active_same} duration={duration:.3}s slot=0x{slot:08x}",
+                custom_leaf_label(id),
+            ));
+        }
+    }
+}
+
+/// Post-toggle hook for the game's config-source presence update. The unload
+/// side invalidates custom family-86 row refs in place; restore our cached
+/// rows immediately when the category still points at the canonical table.
+unsafe extern "C" fn config_source_toggle_detour(
+    manager: usize,
+    source: usize,
+    mode: u32,
+    flag: u32,
+) -> usize {
+    let orig = CONFIG_SOURCE_TOGGLE_ORIG.load(Ordering::Acquire);
+    if orig == 0 {
+        return 0;
+    }
+    let f: unsafe extern "C" fn(usize, usize, u32, u32) -> usize =
+        unsafe { std::mem::transmute(orig) };
+    let ret = unsafe { f(manager, source, mode, flag) };
+    crate::library::restore_after_config_reload();
+    ret
 }
 
 fn radio_slot(base: usize, id: u32) -> Option<String> {
@@ -3852,6 +4136,20 @@ pub fn install(base: usize) -> Result<String, String> {
         }
     }
 
+    if CONFIG.get().is_some_and(|c| c.trace_voice) {
+        match tail_call_chain(
+            base + RVA_SOUND_VOICE_ALLOC_CALL,
+            log_sound_voice_alloc as *const () as usize,
+            "sound voice alloc",
+        ) {
+            Ok((p, orig)) => {
+                SOUND_VOICE_ALLOC_ORIG.store(orig, Ordering::Relaxed);
+                patches.push(p);
+            }
+            Err(e) => notes.push(e),
+        }
+    }
+
     let mut place = |rva: usize, entry: &[u8], before: crate::hook::Before, what: &'static str| {
         match hook_entry(base + rva, entry, before, what) {
             Ok(p) => patches.push(p),
@@ -3861,9 +4159,10 @@ pub fn install(base: usize) -> Result<String, String> {
     // Diagnostic hooks are opt-in. Production only needs the functional AWC
     // serve/name/marker hooks; installing the update/submix hooks unconditionally
     // put extra work on hot threads even when tracing was off.
-    if CONFIG.get().is_some_and(|c| {
-        c.trace_update || c.experiment_meta != crate::MetaExperiment::Off
-    }) {
+    if CONFIG
+        .get()
+        .is_some_and(|c| c.trace_update || c.experiment_meta != crate::MetaExperiment::Off)
+    {
         place(
             RVA_INIT_STATIONS,
             ENTRY_INIT_STATIONS,
@@ -3917,9 +4216,10 @@ pub fn install(base: usize) -> Result<String, String> {
             "stream sound state machine",
         );
     }
-    if CONFIG.get().is_some_and(|c| {
-        c.trace_lookups || c.trace_track_lookup || !c.donor_slots.is_empty()
-    }) {
+    if CONFIG
+        .get()
+        .is_some_and(|c| c.trace_lookups || c.trace_track_lookup || !c.donor_slots.is_empty())
+    {
         place(
             RVA_LOOKUP_RECORD,
             ENTRY_LOOKUP_RECORD,
@@ -3940,6 +4240,11 @@ pub fn install(base: usize) -> Result<String, String> {
             before_name_by_id,
             "name by id",
         );
+    }
+    if CONFIG
+        .get()
+        .is_some_and(|c| c.trace_lookups || c.trace_voice)
+    {
         place(
             RVA_STREAM_SOUND,
             ENTRY_STREAM_SOUND,
@@ -4062,7 +4367,32 @@ pub fn install(base: usize) -> Result<String, String> {
     }
 
     if CONFIG.get().is_some_and(|c| c.library_enable) {
+        match hook_entry(
+            base + RVA_STREAM_BLOCK_SCHEDULE,
+            ENTRY_STREAM_BLOCK_SCHEDULE,
+            before_stream_block_schedule,
+            "stream block schedule",
+        ) {
+            Ok(patch) => patches.push(patch),
+            Err(error) => notes.push(error),
+        }
         match hook_entry_call(
+            base + RVA_CONFIG_SOURCE_TOGGLE,
+            ENTRY_CONFIG_SOURCE_TOGGLE,
+            config_source_toggle_detour as *const () as usize,
+            "config source toggle",
+        ) {
+            Ok((patch, original)) => {
+                CONFIG_SOURCE_TOGGLE_ORIG.store(original, Ordering::Release);
+                patches.push(patch);
+            }
+            Err(error) => notes.push(error),
+        }
+        // Both venue helpers start with an argument guard branch. Patch the
+        // guard's five bytes and call the unpatched body at +5; a copied
+        // prologue trampoline would keep the branch displacement and jump into
+        // its own zero-filled page when the guard matched.
+        match hook_entry_call_body(
             base + RVA_STATION_BY_METADATA,
             ENTRY_STATION_BY_METADATA,
             station_by_metadata_detour as *const () as usize,
@@ -4074,7 +4404,7 @@ pub fn install(base: usize) -> Result<String, String> {
             }
             Err(error) => notes.push(error),
         }
-        match hook_entry_call(
+        match hook_entry_call_body(
             base + RVA_VENUE_ROOT_MATCH,
             ENTRY_VENUE_ROOT_MATCH,
             venue_root_match_detour as *const () as usize,

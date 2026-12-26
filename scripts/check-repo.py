@@ -21,6 +21,7 @@ REQUIRED = [
     "docs/design.md",
     "docs/song-meta.md",
     "plugin/CMakeLists.txt",
+    "plugin/extended-radios.ini",
     "plugin/src/plugin.cpp",
     "plugin/vendor/vise.h",
     "plugin/vendor/vise.hpp",

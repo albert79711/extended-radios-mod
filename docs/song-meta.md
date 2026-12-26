@@ -61,3 +61,11 @@ do not set them by hand unless debugging.
 
 Positions are 48 kHz frames (`round(seconds * 48000)`) clamped to the track.
 AWC and family-166 provider durations are kept equal.
+
+## Runtime title prefix
+
+The builder stores the canonical title in `index.bin`. An optional
+`extended-radios.ini` beside `extended-radios.asi` can prepend a marker to
+custom titles when they are registered through VISE `text_set`, e.g.
+`[ui] custom_song_prefix = *` renders as `* Title`. Set it empty or `off` to
+disable. Stock titles are never modified.

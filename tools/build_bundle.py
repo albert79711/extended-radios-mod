@@ -18,6 +18,7 @@ fallbacks. `tools/prepare_audio.py` produces this tree from a source tree.
 The output is a VISE runner overlay (copy the contents into the runner folder):
 
     plugins/extended-radios.asi
+    plugins/extended-radios.ini
     plugins/extended-radios/family86.bin
     plugins/extended-radios/family166.bin
     plugins/extended-radios/index.bin
@@ -559,6 +560,12 @@ def copy_plugin(out: Path, args: argparse.Namespace) -> list[str]:
     plugin_dir = out / "plugins"
     plugin_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(plugin, plugin_dir / "extended-radios.asi")
+    default_ini = plugin.parent / "extended-radios.ini"
+    ini = Path(args.ini).expanduser() if getattr(args, "ini", None) else default_ini
+    if ini.is_file():
+        shutil.copy2(ini, plugin_dir / "extended-radios.ini")
+    else:
+        warnings.append(f"plugin INI not found next to {plugin}; using built-in defaults")
     return warnings
 
 
@@ -638,6 +645,7 @@ Copy the contents of this folder into the VISE runner folder (the folder that
 has `plugins/` and `mods/` beside the runner `.exe`):
 
   plugins/extended-radios.asi
+  plugins/extended-radios.ini
   plugins/extended-radios/family86.bin
   plugins/extended-radios/family166.bin
   plugins/extended-radios/index.bin
@@ -1380,6 +1388,7 @@ def main() -> int:
     )
     ap.add_argument("--bitrate", type=int, default=DEFAULT_BITRATE)
     ap.add_argument("--plugin", help="VISE plugin (.asi) to copy into the bundle")
+    ap.add_argument("--ini", help="plugin INI (default: extended-radios.ini beside --plugin)")
     ap.add_argument("--no-decode", action="store_true", help="skip Opus sample decoding")
     ap.add_argument("--keep-build", action="store_true", help="keep family bins and batch meta under <out>/build")
     args = ap.parse_args()

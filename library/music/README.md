@@ -144,6 +144,7 @@ resource pair, an index and loose AWCs per station:
 library-work/dist/
   plugins/
     extended-radios.asi
+    extended-radios.ini
     extended-radios/
       family86.bin
       family166.bin

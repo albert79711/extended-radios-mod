@@ -159,6 +159,7 @@ struct Runtime {
     std::string init_note;
 
     bool labels_registered = false;
+    std::string custom_song_prefix = "*";
     uint32_t label_attempts = 0;
     uint32_t config_size_hits = 0;
     uint32_t config_read_hits = 0;
@@ -460,8 +461,82 @@ std::filesystem::path resolve_base_dir(const std::filesystem::path& plugin_dir)
     return plugin_dir;
 }
 
+std::string trim_ascii(std::string value)
+{
+    auto is_space = [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    std::size_t begin = 0;
+    while (begin < value.size() && is_space(static_cast<unsigned char>(value[begin]))) {
+        ++begin;
+    }
+    std::size_t end = value.size();
+    while (end > begin && is_space(static_cast<unsigned char>(value[end - 1]))) {
+        --end;
+    }
+    return value.substr(begin, end - begin);
+}
+
+std::string lower_copy(std::string value)
+{
+    for (char& ch : value) {
+        if (ch >= 'A' && ch <= 'Z') {
+            ch = static_cast<char>(ch - 'A' + 'a');
+        }
+    }
+    return value;
+}
+
+bool prefix_is_off(const std::string& value)
+{
+    const std::string lower = lower_copy(trim_ascii(value));
+    return lower.empty() || lower == "off" || lower == "false" || lower == "no" || lower == "0" || lower == "none";
+}
+
+void load_config(const std::filesystem::path& plugin_dir)
+{
+    const std::filesystem::path path = plugin_dir / L"extended-radios.ini";
+    std::ifstream in(path);
+    if (!in) {
+        return;
+    }
+    std::string prefix = "*";
+    bool marker_enabled = true;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        const auto comment = line.find_first_of(";#");
+        if (comment != std::string::npos) {
+            line.erase(comment);
+        }
+        const auto eq = line.find('=');
+        if (eq == std::string::npos) {
+            continue;
+        }
+        std::string key = lower_copy(trim_ascii(line.substr(0, eq)));
+        std::string value = trim_ascii(line.substr(eq + 1));
+        if (value.size() >= 2 &&
+            ((value.front() == '"' && value.back() == '"') ||
+             (value.front() == '\'' && value.back() == '\''))) {
+            value = value.substr(1, value.size() - 2);
+        }
+        if (key == "ui_custom_song_marker") {
+            const std::string lower = lower_copy(value);
+            marker_enabled = !(lower == "off" || lower == "false" || lower == "no" || lower == "0");
+        } else if (key == "ui_custom_song_prefix" || key == "custom_song_prefix") {
+            if (prefix_is_off(value)) {
+                prefix.clear();
+            } else {
+                prefix = value;
+            }
+        }
+    }
+    g_rt.custom_song_prefix = marker_enabled ? prefix : std::string{};
+}
+
 bool load_bundle(const std::filesystem::path& plugin_dir, uint64_t image_base, std::string& error)
 {
+    load_config(plugin_dir);
     if (g_rt.resources_loaded) {
         if (image_base != 0u) {
             g_rt.image_base = image_base;
@@ -1210,8 +1285,18 @@ void try_register_labels()
     }
     uint32_t ok = 0, failed = 0;
     std::string first_error;
+    const std::string& prefix = g_rt.custom_song_prefix;
+    std::string marked_title;
     for (const Song& song : g_rt.songs) {
-        const vise_status_t st_title = api.text_set(api.ctx, song.title_label, song.title.c_str());
+        marked_title = song.title;
+        if (!prefix.empty() && !marked_title.starts_with(prefix)) {
+            marked_title.insert(0, prefix);
+            if (!prefix.empty() &&
+                !(prefix.back() == ' ' || prefix.back() == '\t')) {
+                marked_title.insert(prefix.size(), 1, ' ');
+            }
+        }
+        const vise_status_t st_title = api.text_set(api.ctx, song.title_label, marked_title.c_str());
         if (st_title == VISE_OK) {
             ++ok;
         } else {
@@ -1395,7 +1480,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                      (g_rt.early_hooks_installed ? "early" : "late") +
                      " name=" + (name_ok ? "on" : "off") + " awc=" + (awc_ok ? "on" : "off") +
                      " marker=" + (marker_ok ? "on" : "off") +
-                     " block=" + (block_ok ? "on" : "off"));
+                     " block=" + (block_ok ? "on" : "off") +
+                     " prefix=\"" + g_rt.custom_song_prefix + "\"");
         return VISE_OK;
     } catch (...) {
         return VISE_ERR_INTERNAL;

@@ -339,6 +339,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--stock-dir", help="folder with decoded family86.bin/family166.bin")
     ap.add_argument("--game-dir", help="game folder with audio.rpf + game_scarlett_master.exe")
     ap.add_argument("--plugin", help="VISE plugin (.asi) to copy into the bundle")
+    ap.add_argument("--ini", help="plugin INI (default: beside --plugin)")
     ap.add_argument("--jobs", type=int, default=None, help="parallel jobs (default: auto)")
     ap.add_argument("--encoder", choices=("auto", "ffmpeg", "libopus"), default=None)
     ap.add_argument("--fade-out", type=float, default=None, help="fade-out seconds (default: 2.0)")
@@ -586,6 +587,8 @@ def main(argv: list[str] | None = None) -> int:
         command.append("--keep-build")
     if args.plugin:
         command += ["--plugin", Path(args.plugin).expanduser().resolve()]
+    if args.ini:
+        command += ["--ini", Path(args.ini).expanduser().resolve()]
     run_command("Building bundle", command, dry_run=args.dry_run)
 
     print()

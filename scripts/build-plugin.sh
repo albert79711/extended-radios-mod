@@ -10,6 +10,7 @@
 # tools/build_bundle.py into the VISE runner layout:
 #
 #   plugins/extended-radios.asi
+#   plugins/extended-radios.ini
 #   plugins/extended-radios/family86.bin
 #   plugins/extended-radios/family166.bin
 #   plugins/extended-radios/index.bin
@@ -21,6 +22,7 @@ src="$root/plugin/src/plugin.cpp"
 vendor="$root/plugin/vendor"
 build_dir="$root/plugin/build"
 artifact="$build_dir/extended-radios.asi"
+ini="$root/plugin/extended-radios.ini"
 out="$root/dist"
 build=1
 
@@ -44,6 +46,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -f "$src" ]] || fail "missing $src"
+[[ -f "$ini" ]] || fail "missing $ini"
 
 if [[ "$build" == "1" ]]; then
     if [[ -n "${CXX:-}" ]]; then
@@ -97,9 +100,10 @@ PY
 tmp="$(mktemp -d "$root/.dist.tmp.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 cp "$artifact" "$tmp/extended-radios.asi"
+cp "$ini" "$tmp/extended-radios.ini"
 rm -rf "$out"
 mv "$tmp" "$out"
 trap - EXIT
 
 echo "== staged $out"
-( cd "$out" && ls -l extended-radios.asi && sha256sum extended-radios.asi )
+( cd "$out" && ls -l extended-radios.asi extended-radios.ini && sha256sum extended-radios.asi extended-radios.ini )

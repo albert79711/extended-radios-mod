@@ -26,6 +26,7 @@ Output:
         LICENSE
         dist/
           extended-radios.asi
+          extended-radios.ini
         tools/
           <end-user builder tools>
         catalog/
@@ -179,6 +180,7 @@ music files. No game archives are modified; stock songs stay in the rotation.
    (the folder that has `plugins/` and `mods/` beside the runner .exe):
 
        plugins\\extended-radios.asi
+       plugins\\extended-radios.ini
        plugins\\extended-radios\\family86.bin
        plugins\\extended-radios\\family166.bin
        plugins\\extended-radios\\index.bin
@@ -209,8 +211,8 @@ Relative paths are resolved from this folder. Environment variables
 (EXTENDED_RADIOS_GAME_DIR, EXTENDED_RADIOS_STOCK_DIR, etc.) override the config;
 command-line flags override both.
 
-The clean VISE plugin lives in dist/extended-radios.asi. The builder copies it
-into the generated bundle.
+The clean VISE plugin and INI live in dist/. The builder copies them into the
+generated bundle.
 
 This is an early mod build; known issues and updates are tracked in the project
 repository. License: GPL-3.0-or-later (see LICENSE).
@@ -243,7 +245,7 @@ def build_builder_tree(builder: Path, version: str) -> None:
     builder.mkdir(parents=True)
 
     dist_src = ROOT / "dist"
-    for name in ("extended-radios.asi",):
+    for name in ("extended-radios.asi", "extended-radios.ini"):
         source = dist_src / name
         if not source.is_file() or source.stat().st_size == 0:
             raise SystemExit(
@@ -282,7 +284,7 @@ def write_mod_zip(dist: Path, zip_path: Path) -> str:
     if zip_path.exists():
         zip_path.unlink()
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-        for name in ("extended-radios.asi",):
+        for name in ("extended-radios.asi", "extended-radios.ini"):
             source = dist / name
             if not source.is_file() or source.stat().st_size == 0:
                 raise SystemExit(f"missing plugin file {source}; run ./build.sh first")

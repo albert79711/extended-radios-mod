@@ -98,10 +98,14 @@ Builder invariants (validated before writing the bundle):
 
 The `extended-radios/` data folder lives directly beside `extended-radios.asi`
 (under `plugins/` in a standard VISE runner). Its root holds the loose native
-files and index; station folders hold the AWCs:
+files and index; station folders hold the AWCs. An optional
+`extended-radios.ini` beside the plugin controls runtime presentation (for
+example `[ui] custom_song_prefix = *`); the builder keeps authoritative song
+metadata clean.
 
 ```text
 plugins/extended-radios.asi
+plugins/extended-radios.ini
 plugins/extended-radios/family86.bin
 plugins/extended-radios/family166.bin
 plugins/extended-radios/index.bin

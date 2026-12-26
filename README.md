@@ -89,6 +89,7 @@ containing `plugins/` and `mods/` beside the runner `.exe`). The data folder
 
 ```text
 plugins/extended-radios.asi
+plugins/extended-radios.ini
 plugins/extended-radios/family86.bin
 plugins/extended-radios/family166.bin
 plugins/extended-radios/index.bin
@@ -98,6 +99,19 @@ plugins/extended-radios/<station>/<leaf>.awc
 
 Keep `enable_plugin_watch = false` in `vise.ini` (the default) so VISE calls
 `vise_plugin_start_early` before the game reads its startup audio config.
+
+`plugins/extended-radios.ini` is optional runtime presentation config. It has
+one useful switch:
+
+```ini
+[ui]
+custom_song_prefix = *
+```
+
+The prefix is applied only to custom song titles served by the plugin (default
+`*`, which displays as `* Title`). Set it empty or `off` to disable. This is a
+runtime UI preference rather than song data, so the builder leaves canonical
+titles/artists untouched and changing the prefix does not require rebuilding.
 
 ### 4. Minimal playtest checklist
 

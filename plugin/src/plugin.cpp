@@ -47,7 +47,7 @@
 #include <vector>
 
 #ifndef EXTENDED_RADIOS_VERSION
-#define EXTENDED_RADIOS_VERSION "0.17.2"
+#define EXTENDED_RADIOS_VERSION "0.17.3"
 #endif
 
 namespace {
@@ -58,6 +58,7 @@ namespace {
 
 constexpr uint64_t kRvaConfigSize       = 0x01331670ull;
 constexpr uint64_t kRvaConfigRead       = 0x00314330ull;
+constexpr uint64_t kRvaTextLookup       = 0x0375D280ull;
 constexpr uint64_t kRvaNameById         = 0x00048D80ull;
 constexpr uint64_t kRvaDeviceOpen       = 0x02A89670ull;
 constexpr uint64_t kRvaMarkerParse      = 0x018718E0ull;
@@ -85,6 +86,10 @@ constexpr uint8_t kExpectedConfigSize[] = {
 constexpr uint8_t kExpectedConfigRead[] = {
     0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83,
     0xEC, 0x30, 0x44, 0x89, 0xCE, 0x4C, 0x89, 0xC7,
+};
+constexpr uint8_t kExpectedTextLookup[] = {
+    0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40,
+    0x45, 0x31, 0xC9, 0x31, 0xF6,
 };
 constexpr uint8_t kExpectedNameById[] = {
     0x56, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xCE,
@@ -150,6 +155,7 @@ struct Runtime {
     std::unordered_map<uint32_t, const Song*> by_slot;
     std::unordered_map<std::string, const Song*> by_leaf;
     std::unordered_map<std::string, const Song*> by_stream_name;
+    std::unordered_map<uint32_t, std::string> ui_labels;
 
     std::vector<vise_handle_t> hook_handles;
     vise_handle_t tick_handle{};
@@ -184,6 +190,7 @@ std::atomic<bool> g_patch_drift_reported{false};
 
 using ConfigSizeFn = uint64_t(uint64_t, uint32_t);
 using ConfigReadFn = int32_t(uint64_t, uint64_t, void*, uint32_t);
+using TextLookupFn = const char*(void*, uint32_t, uint8_t);
 using NameByIdFn = const char*(uint32_t);
 using DeviceOpenFn = uint64_t(uint64_t, const char*, uint64_t, uint64_t, uint64_t);
 using MarkerParseFn = void(uint64_t);
@@ -199,6 +206,7 @@ using VectorGrow8Fn = void(uint64_t, uint32_t);
 
 ConfigSizeFn* g_orig_config_size = nullptr;
 ConfigReadFn* g_orig_config_read = nullptr;
+TextLookupFn* g_orig_text_lookup = nullptr;
 NameByIdFn* g_orig_name_by_id = nullptr;
 DeviceOpenFn* g_orig_device_open = nullptr;
 MarkerParseFn* g_orig_marker_parse = nullptr;
@@ -831,6 +839,24 @@ void log_patch_status(const EarlyPatch& patch, const char* label) noexcept
                  " bytes=" + hex);
 }
 
+void log_target_bytes(const char* label, uint64_t rva) noexcept
+{
+    if (g_rt.image_base < 0x10000u) {
+        return;
+    }
+    uint8_t bytes[8]{};
+    const uint64_t address = g_rt.image_base + rva;
+    std::memcpy(bytes, reinterpret_cast<const void*>(address), sizeof(bytes));
+    std::string hex;
+    for (uint8_t b : bytes) {
+        char part[4]{};
+        std::snprintf(part, sizeof(part), "%02x", static_cast<unsigned>(b));
+        hex += part;
+    }
+    log_line(VISE_LOG_INFO, std::string("[verify] ") + label + " target=" + hex64(address) +
+                                " bytes=" + hex);
+}
+
 // ---------------------------------------------------------------------------
 // Config resource detours
 // ---------------------------------------------------------------------------
@@ -964,7 +990,7 @@ const char* name_by_id_detour(uint32_t id)
 {
     const auto it = g_rt.by_name_id.find(id);
     if (it != g_rt.by_name_id.end()) {
-        if (g_rt.name_hits++ < 8u) {
+        if (g_rt.name_hits++ < 32u) {
             try {
                 log_line(VISE_LOG_INFO, "[name] " + hex32(id) + " -> " + it->second->stream_name);
             } catch (...) {
@@ -1022,10 +1048,13 @@ uint64_t device_open_detour(uint64_t a, const char* path, uint64_t c, uint64_t f
             song = nullptr;
         }
         if (song != nullptr && !song->absolute_awc.empty()) {
-            if (g_awc_redirect_logs.fetch_add(1u) < 16u) {
+            const uint32_t awc_no = g_awc_redirect_logs.fetch_add(1u, std::memory_order_relaxed);
+        if (awc_no < 512u) {
                 try {
-                    log_line(VISE_LOG_INFO, "[awc] " + std::string(path != nullptr ? path : "?") +
-                                                " -> " + song->absolute_awc);
+                    log_line(VISE_LOG_INFO, "[awc] open=" + std::to_string(awc_no) + " leaf=" +
+                                                song->leaf + " path=" +
+                                                std::string(path != nullptr ? path : "?") + " -> " +
+                                                song->absolute_awc);
                 } catch (...) {
                 }
             }
@@ -1374,37 +1403,77 @@ void marker_parse_detour(uint64_t program)
 
 void block_schedule_detour(uint64_t bank, uint64_t event)
 {
+    static std::atomic<uint32_t> calls{0};
+    static std::atomic<uint32_t> custom_logs{0};
+    static std::atomic<uint32_t> other_logs{0};
+    const uint32_t call_no = calls.fetch_add(1u);
     if (bank >= 0x10000u && event >= 0x10000u) {
         uint64_t stream_entry = 0;
         uint32_t id = 0;
-        if (read_u64(bank + 0xC0u, stream_entry) && stream_entry >= 0x10000u &&
-            read_u32(stream_entry + 4u, id) && g_rt.by_name_id.find(id) != g_rt.by_name_id.end()) {
-            uint64_t desc = 0;
-            uint32_t samples = 0;
-            uint16_t rate = 0;
-            uint8_t channels = 0;
-            if (read_u64(bank + 0xD0u, desc) && desc >= 0x10000u &&
-                read_u32(desc + 0x10u, samples) && read_u16(desc + 0x16u, rate) &&
-                read_u8(desc + 0x19u, channels)) {
-                const double denominator = static_cast<double>(rate) * static_cast<double>(channels);
-                const double duration = denominator > 0.0 ? static_cast<double>(samples) / denominator : 0.0;
-                uint64_t bits = 0;
-                if (duration > 0.0 && read_u64(event + 0x18u, bits)) {
-                    double time = 0.0;
-                    std::memcpy(&time, &bits, sizeof(time));
-                    if (std::isfinite(time) && time >= duration - 0.5) {
-                        const double zero = 0.0;
-                        uint64_t zero_bits = 0;
-                        std::memcpy(&zero_bits, &zero, sizeof(zero_bits));
-                        if (write_u64(event + 0x18u, zero_bits)) {
-                            if (g_rt.block_fixes++ < 8u) {
-                                log_line(VISE_LOG_INFO, "[voice] block time corrected for stream " +
-                                                            hex32(id));
-                            }
-                        }
-                    }
+        const bool have_stream = read_u64(bank + 0xC0u, stream_entry) && stream_entry >= 0x10000u &&
+                                 read_u32(stream_entry + 4u, id);
+        const auto found = have_stream ? g_rt.by_name_id.find(id) : g_rt.by_name_id.end();
+        const bool is_custom = have_stream && found != g_rt.by_name_id.end();
+        uint64_t desc = 0;
+        uint32_t samples = 0;
+        uint16_t rate = 0;
+        uint8_t channels = 0;
+        const bool have_desc = read_u64(bank + 0xD0u, desc) && desc >= 0x10000u &&
+                               read_u32(desc + 0x10u, samples) && read_u16(desc + 0x16u, rate) &&
+                               read_u8(desc + 0x19u, channels);
+        const double denominator = static_cast<double>(rate) * static_cast<double>(channels);
+        const double duration = (have_desc && denominator > 0.0)
+                                    ? static_cast<double>(samples) / denominator
+                                    : 0.0;
+        uint64_t bits = 0;
+        double time = 0.0;
+        const bool have_time = read_u64(event + 0x18u, bits);
+        if (have_time) {
+            std::memcpy(&time, &bits, sizeof(time));
+        }
+        uint8_t ev20 = 0, ev21 = 0;
+        read_u8(event + 0x20u, ev20);
+        read_u8(event + 0x21u, ev21);
+        bool fixed = false;
+        if (is_custom && duration > 0.0 && have_time && std::isfinite(time) &&
+            time >= duration - 0.5) {
+            const double zero = 0.0;
+            uint64_t zero_bits = 0;
+            std::memcpy(&zero_bits, &zero, sizeof(zero_bits));
+            if (write_u64(event + 0x18u, zero_bits)) {
+                fixed = true;
+                if (g_rt.block_fixes++ < 8u) {
+                    log_line(VISE_LOG_INFO, "[voice] block time corrected for stream " + hex32(id));
                 }
             }
+        }
+        if (is_custom && custom_logs.fetch_add(1u) < 96u) {
+            char line[512]{};
+            std::snprintf(line, sizeof(line),
+                          "[voice] blocksched #%u bank=0x%llx event=0x%llx stream=0x%llx "
+                          "id=0x%08x leaf=%s desc=0x%llx samples=%u rate=%u ch=%u dur=%.3f "
+                          "time=%.3f ev20=%u ev21=%u fixed=%d",
+                          call_no, static_cast<unsigned long long>(bank),
+                          static_cast<unsigned long long>(event),
+                          static_cast<unsigned long long>(stream_entry), id,
+                          found != g_rt.by_name_id.end() ? found->second->leaf.c_str() : "?",
+                          static_cast<unsigned long long>(desc), samples,
+                          static_cast<unsigned>(rate), static_cast<unsigned>(channels),
+                          duration, time, static_cast<unsigned>(ev20), static_cast<unsigned>(ev21),
+                          fixed ? 1 : 0);
+            log_line(VISE_LOG_INFO, line);
+        } else if (!is_custom && call_no < 32u && other_logs.fetch_add(1u) < 16u) {
+            char line[384]{};
+            std::snprintf(line, sizeof(line),
+                          "[voice] blocksched-other #%u bank=0x%llx event=0x%llx stream=0x%llx "
+                          "id=0x%08x desc=0x%llx samples=%u rate=%u ch=%u dur=%.3f time=%.3f",
+                          call_no, static_cast<unsigned long long>(bank),
+                          static_cast<unsigned long long>(event),
+                          static_cast<unsigned long long>(stream_entry), id,
+                          static_cast<unsigned long long>(desc), samples,
+                          static_cast<unsigned>(rate), static_cast<unsigned>(channels),
+                          duration, time);
+            log_line(VISE_LOG_INFO, line);
         }
     }
     if (g_orig_block_schedule != nullptr) {
@@ -1415,6 +1484,45 @@ void block_schedule_detour(uint64_t bank, uint64_t event)
 // ---------------------------------------------------------------------------
 // VISE text labels for custom TRACKID values
 // ---------------------------------------------------------------------------
+
+std::string display_title_for(const Song& song)
+{
+    std::string title = song.title;
+    const std::string& prefix = g_rt.custom_song_prefix;
+    if (!prefix.empty() && !title.starts_with(prefix)) {
+        title.insert(0, prefix);
+        if (!prefix.empty() && !(prefix.back() == ' ' || prefix.back() == '\t')) {
+            title.insert(prefix.size(), 1, ' ');
+        }
+    }
+    return title;
+}
+
+void prepare_ui_labels()
+{
+    g_rt.ui_labels.clear();
+    g_rt.ui_labels.reserve(g_rt.songs.size() * 2u);
+    for (const Song& song : g_rt.songs) {
+        g_rt.ui_labels.emplace(song.title_label, display_title_for(song));
+        g_rt.ui_labels.emplace(song.artist_label, song.artist);
+    }
+    log_line(VISE_LOG_INFO, "[ui] prepared " + std::to_string(g_rt.ui_labels.size()) +
+                                " custom text labels prefix=\"" + g_rt.custom_song_prefix + "\"");
+}
+
+const char* text_lookup_detour(void* ctx, uint32_t hash, uint8_t raw_hash)
+{
+    static std::atomic<uint32_t> served_logs{0};
+    const auto it = g_rt.ui_labels.find(hash);
+    if (it != g_rt.ui_labels.end()) {
+        if (served_logs.fetch_add(1u) < 16u) {
+            log_line(VISE_LOG_INFO, "[ui] served hash=" + hex32(hash) + " raw=" +
+                                        std::to_string(raw_hash) + " text=\"" + it->second + "\"");
+        }
+        return it->second.c_str();
+    }
+    return g_orig_text_lookup != nullptr ? g_orig_text_lookup(ctx, hash, raw_hash) : nullptr;
+}
 
 using GetGameUiApiFn = int(VISE_CALL*)(void*, uint32_t);
 
@@ -1463,17 +1571,8 @@ void try_register_labels()
     }
     uint32_t ok = 0, failed = 0;
     std::string first_error;
-    const std::string& prefix = g_rt.custom_song_prefix;
-    std::string marked_title;
     for (const Song& song : g_rt.songs) {
-        marked_title = song.title;
-        if (!prefix.empty() && !marked_title.starts_with(prefix)) {
-            marked_title.insert(0, prefix);
-            if (!prefix.empty() &&
-                !(prefix.back() == ' ' || prefix.back() == '\t')) {
-                marked_title.insert(prefix.size(), 1, ' ');
-            }
-        }
+        const std::string marked_title = display_title_for(song);
         const vise_status_t st_title = api.text_set(api.ctx, song.title_label, marked_title.c_str());
         if (st_title == VISE_OK) {
             ++ok;
@@ -1510,6 +1609,17 @@ void VISE_CALL on_tick(void*, double)
             if (g_rt.early_hooks_installed) {
                 log_patch_status(g_early_size_patch, "config-size");
                 log_patch_status(g_early_read_patch, "config-read");
+            }
+            if (g_rt.image_base >= 0x10000u) {
+                uint8_t block_head = 0;
+                uint8_t text_head = 0;
+                std::memcpy(&block_head,
+                            reinterpret_cast<const void*>(g_rt.image_base + kRvaBlockSchedule), 1);
+                std::memcpy(&text_head,
+                            reinterpret_cast<const void*>(g_rt.image_base + kRvaTextLookup), 1);
+                log_line((block_head == 0xE9 && text_head == 0xE9) ? VISE_LOG_INFO : VISE_LOG_WARN,
+                         std::string("[verify] runtime hooks block_head=") + hex32(block_head) +
+                             " text_head=" + hex32(text_head));
             }
         }
         if (g_rt.early_hooks_installed && !g_patch_drift_reported.load(std::memory_order_acquire)) {
@@ -1706,6 +1816,13 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
             log_patch_status(g_early_read_patch, "config-read");
         }
 
+        prepare_ui_labels();
+        const bool text_ok = register_vise_hook(
+            api, kRvaTextLookup, &text_lookup_detour, &g_orig_text_lookup,
+            kExpectedTextLookup, sizeof(kExpectedTextLookup), "text lookup");
+        log_line(text_ok ? VISE_LOG_INFO : VISE_LOG_WARN,
+                 std::string("[ui] text lookup hook=") + (text_ok ? "on" : "off"));
+
         const bool name_ok = register_vise_hook(
             api, kRvaNameById, &name_by_id_detour, &g_orig_name_by_id,
             kExpectedNameById, sizeof(kExpectedNameById), "stream name lookup");
@@ -1724,11 +1841,17 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
             g_rt.tick_handle = {};
         }
 
+        log_target_bytes("text-lookup", kRvaTextLookup);
+        log_target_bytes("block-schedule", kRvaBlockSchedule);
+        log_target_bytes("name-by-id", kRvaNameById);
+        log_target_bytes("device-open", kRvaDeviceOpen);
+        log_target_bytes("marker-parse", kRvaMarkerParse);
         log_line(VISE_LOG_INFO,
                  "[extended-radios] " + std::string(EXTENDED_RADIOS_VERSION) +
                      " ready: " + std::to_string(g_rt.stations.size()) + " stations, " +
                      std::to_string(g_rt.songs.size()) + " songs; config=" +
                      (g_rt.early_hooks_installed ? "early" : "late") +
+                     " text=" + (text_ok ? "on" : "off") +
                      " name=" + (name_ok ? "on" : "off") + " awc=" + (awc_ok ? "on" : "off") +
                      " marker=" + (marker_ok ? "on" : "off") +
                      " block=" + (block_ok ? "on" : "off") +

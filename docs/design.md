@@ -51,19 +51,22 @@ resources and append only new records/tables.
    | `0x00048D80` | stream `name_by_id(id)` | Synthetic id `0x40000000 + n` -> `Core.RadioStation.<station>\<leaf>` |
    | `0x02A89670` | device open | If path matches a custom song's `Core.RadioStation...\leaf.awc`, replace path with the loose AWC absolute path and set the verbatim-host flag (`r9b=0`) |
    | `0x018718E0` | `0xBD` marker parser | Temporarily substitute the song's compiled marker child (TRACKID/mood/BEAT) for the parse call, then restore the original bytes immediately; if no write slot is available, inject TRACKID and beat timelines directly into the program vectors |
-   | `0x043B23B0` | stream block schedule | For custom stream ids, replace a duration-end event time with `0.0` so a preload/fresh track does not select only the final AWC block |
+   | `0x043B23B0` | stream block schedule | For custom stream ids, replace a duration-end event time with `0.0` so a preload/fresh track does not select only the final AWC block; traces custom calls to `extended-radios.log` |
+   | `0x0375D280` | text lookup | Serve custom title/artist strings directly for `joaat("<text_id>S/A")` (post-init, after LMB's code-page rewrites) |
 
    Runtime diagnostics go to `extended-radios.log` beside the plugin (and are
    mirrored to the VISE host log). The plugin also starts a minimal file log in
    `vise_plugin_start_early`, before a host log exists, and logs `[verify]`
    patch integrity plus sampled `[config-size]` / `[config-read]` calls.
 
-3. **Labels** — the plugin registers a VISE tick callback that resolves
-   `vise_core_get_gameui_api` from `vise_core.dll` and calls `text_set` for
-   `joaat("<text_id>S")` and `joaat("<text_id>A")`. The AWC `TRACKID` marker is
-   the same numeric `text_id`, so the game's own radio label getters and
-   dictionary path produce the per-entity title/artist without UI getter hooks.
-   VISE ABI 1.10 supports 4096 text hashes per session (2048 songs x 2 labels).
+3. **Labels** — the AWC `TRACKID` marker carries the song's numeric `text_id`;
+   the game's own radio label getters format it as `%dS` / `%dA` and resolve
+   `joaat("<text_id>S")` / `joaat("<text_id>A")`. Because LMB's TLS page rewrite
+   can also restore VISE's own GameUI text-lookup hook on
+   `0x037580D0`, the plugin installs its own post-init hook on the common string
+   lookup `0x0375D280` and returns the indexed title/artist for those hashes
+   (other lookups pass through). The VISE tick still registers the same hashes
+   through `text_set` as a fallback/for VISE-authored text.
 
 ## 3. Native data model
 

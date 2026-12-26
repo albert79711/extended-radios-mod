@@ -47,7 +47,7 @@
 #include <vector>
 
 #ifndef EXTENDED_RADIOS_VERSION
-#define EXTENDED_RADIOS_VERSION "0.17.1"
+#define EXTENDED_RADIOS_VERSION "0.17.2"
 #endif
 
 namespace {
@@ -786,6 +786,8 @@ void revert_early_patch(EarlyPatch& patch) noexcept
         VirtualProtect(patch.target, patch.patch_len, old, &restored);
     }
     patch.target = nullptr;
+    patch.relay = nullptr;
+    patch.detour = nullptr;
     patch.patch_len = 0u;
 }
 
@@ -1661,14 +1663,43 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                                     " songs=" + std::to_string(g_rt.songs.size()) +
                                     " early=" + (g_rt.early_hooks_installed ? "yes" : "no") +
                                     " ini_prefix=\"" + g_rt.custom_song_prefix + "\"");
+        if (g_rt.early_hooks_installed &&
+            (!early_patch_intact(g_early_size_patch) || !early_patch_intact(g_early_read_patch))) {
+            log_line(VISE_LOG_WARN,
+                     "[early] config hook bytes were rewritten before init; re-registering via VISE");
+            log_patch_status(g_early_size_patch, "config-size");
+            log_patch_status(g_early_read_patch, "config-read");
+            if (early_patch_intact(g_early_size_patch)) {
+                revert_early_patch(g_early_size_patch);
+            }
+            if (early_patch_intact(g_early_read_patch)) {
+                revert_early_patch(g_early_read_patch);
+            }
+            g_early_size_patch.target = nullptr;
+            g_early_size_patch.relay = nullptr;
+            g_early_size_patch.patch_len = 0u;
+            g_early_read_patch.target = nullptr;
+            g_early_read_patch.relay = nullptr;
+            g_early_read_patch.patch_len = 0u;
+            g_orig_config_size = nullptr;
+            g_orig_config_read = nullptr;
+            g_rt.early_hooks_installed = false;
+            g_rt.early_note = "early hooks were rewritten before init; using VISE hooks";
+        }
         if (!g_rt.early_hooks_installed) {
             if (!g_rt.early_note.empty()) {
                 log_line(VISE_LOG_WARN, "[early] " + g_rt.early_note);
             }
-            register_vise_hook(api, kRvaConfigSize, &config_size_detour, &g_orig_config_size,
-                               kExpectedConfigSize, sizeof(kExpectedConfigSize), "config size");
-            register_vise_hook(api, kRvaConfigRead, &config_read_detour, &g_orig_config_read,
-                               kExpectedConfigRead, sizeof(kExpectedConfigRead), "config read");
+            const bool config_size_ok = register_vise_hook(
+                api, kRvaConfigSize, &config_size_detour, &g_orig_config_size,
+                kExpectedConfigSize, sizeof(kExpectedConfigSize), "config size");
+            const bool config_read_ok = register_vise_hook(
+                api, kRvaConfigRead, &config_read_detour, &g_orig_config_read,
+                kExpectedConfigRead, sizeof(kExpectedConfigRead), "config read");
+            log_line((config_size_ok && config_read_ok) ? VISE_LOG_INFO : VISE_LOG_ERROR,
+                     std::string("[hooks] config fallback size=") +
+                         (config_size_ok ? "on" : "off") +
+                         " read=" + (config_read_ok ? "on" : "off"));
         } else {
             log_line(VISE_LOG_INFO, "[early] " + g_rt.early_note);
             log_patch_status(g_early_size_patch, "config-size");

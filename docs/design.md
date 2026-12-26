@@ -140,6 +140,12 @@ plugins/extended-radios/<station>/<leaf>.awc
 - `enable_plugin_watch = true` makes VISE skip `vise_plugin_start_early`. The
   plugin falls back to registering config hooks in `vise_plugin_init`, but that
   is likely too late for `audio.rpf` config loading; keep plugin watch off.
+- LarpMoreBetter rewrites/commits `.text` pages for its static-TLS redirection
+  a few seconds after the early start call. That can overwrite the early
+  config-read hook while leaving the config-size page untouched. At init the
+  plugin detects changed bytes and re-registers both config hooks through
+  VISE's `register_hook` (which runs after that commit and before the title
+  reads the audio config).
 - `text_set` has a 4096-hash session cap (2048 songs with two labels each).
 - The block-scheduler correction currently resets custom streams to `0.0` on a
   duration-end event instead of restoring the live mid-track position; normal

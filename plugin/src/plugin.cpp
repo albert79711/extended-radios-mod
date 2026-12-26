@@ -47,7 +47,7 @@
 #include <vector>
 
 #ifndef EXTENDED_RADIOS_VERSION
-#define EXTENDED_RADIOS_VERSION "0.17.4"
+#define EXTENDED_RADIOS_VERSION "0.17.8"
 #endif
 
 namespace {
@@ -58,7 +58,10 @@ namespace {
 
 constexpr uint64_t kRvaConfigSize       = 0x01331670ull;
 constexpr uint64_t kRvaConfigRead       = 0x00314330ull;
-constexpr uint64_t kRvaTextLookup       = 0x0375D280ull;
+constexpr uint64_t kRvaTextFind         = 0x037580D0ull;
+constexpr uint64_t kRvaDictLookup       = 0x004FFE10ull;
+constexpr uint64_t kRvaTrackTextId      = 0x02462C30ull;
+constexpr uint64_t kRvaBlockSoundCreate = 0x011CA840ull;
 constexpr uint64_t kRvaNameById         = 0x00048D80ull;
 constexpr uint64_t kRvaStreamBuild      = 0x000FC1B0ull;
 constexpr uint64_t kRvaSoundState       = 0x04F99710ull;
@@ -89,16 +92,16 @@ constexpr uint8_t kExpectedConfigRead[] = {
     0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83,
     0xEC, 0x30, 0x44, 0x89, 0xCE, 0x4C, 0x89, 0xC7,
 };
-constexpr uint8_t kExpectedTextLookup[] = {
-    0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40,
-    0x45, 0x31, 0xC9, 0x31, 0xF6,
+constexpr uint8_t kExpectedTextFind[] = {
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54,
+    0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x78,
 };
+constexpr uint64_t kTextAnyTable = 0xFFFFFFFEA5B67FD4ull;
 constexpr uint8_t kExpectedStreamBuild[] = {
     0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x50, 0x01, 0x00, 0x00, 0x48, 0xC7,
 };
 constexpr uint8_t kExpectedSoundState[] = {
-    0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x41, 0x0C, 0x83, 0xF8,
-    0x01,
+    0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x8B, 0x41, 0x0C, 0x83, 0xF8, 0x01,
 };
 constexpr uint8_t kExpectedNameById[] = {
     0x56, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xCE,
@@ -113,6 +116,20 @@ constexpr uint8_t kExpectedMarkerParse[] = {
 constexpr uint8_t kExpectedBlockSchedule[] = {
     0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54,
 };
+constexpr uint8_t kExpectedDictLookup[] = {
+    0x56, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xC8, 0xF7,
+    0xD0, 0xA9, 0xFF, 0xFF, 0x3F, 0x00,
+};
+constexpr uint8_t kExpectedTrackTextId[] = {
+    0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x01,
+    0x48, 0x89, 0xCE, 0xFF, 0x90, 0x88, 0x00, 0x00,
+    0x00,
+};
+constexpr uint8_t kExpectedBlockSoundCreate[] = {
+    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48,
+    0x83, 0xEC, 0x30,
+};
+constexpr uint32_t kCustomBlockSamples = 2926080u;
 
 constexpr uint32_t kProgramCurrentTrack = 0x2F8u;
 constexpr uint32_t kStateMemberIndex    = 0x10008u;
@@ -149,6 +166,16 @@ struct Song {
     std::vector<uint8_t> markers;
 };
 
+struct UiTextEntry {
+    const void* vtable = nullptr;
+    const char* text = nullptr;
+};
+
+struct UiTextObject {
+    const void* vtable = nullptr;
+    const char* text = nullptr;
+};
+
 struct Runtime {
     const vise_host_api_v1* host = nullptr;
     uint64_t image_base = 0;
@@ -165,6 +192,16 @@ struct Runtime {
     std::unordered_map<std::string, const Song*> by_leaf;
     std::unordered_map<std::string, const Song*> by_stream_name;
     std::unordered_map<uint32_t, std::string> ui_labels;
+    std::unordered_map<uint32_t, UiTextEntry> ui_entries;
+    std::unordered_map<uint32_t, std::size_t> ui_dict_index;
+    std::vector<uint32_t> ui_dict_hashes;
+    std::vector<UiTextObject> ui_dict_objects;
+    std::vector<uint8_t> ui_dict_buffers;
+    std::mutex ui_dict_mutex;
+    std::atomic<bool> ui_dict_template_ready{false};
+    std::atomic<bool> ui_dict_objects_ready{false};
+    const void* ui_dict_vtable = nullptr;
+    uint8_t ui_dict_encoding = 0;
 
     std::vector<vise_handle_t> hook_handles;
     vise_handle_t tick_handle{};
@@ -175,6 +212,12 @@ struct Runtime {
     std::string init_note;
 
     bool labels_registered = false;
+    bool text_find_hook_installed = false;
+    bool text_find_slot_hook = false;
+    bool dict_lookup_hook_installed = false;
+    bool dict_lookup_slot_hook = false;
+    bool track_text_hook_installed = false;
+    bool track_text_slot_hook = false;
     std::string custom_song_prefix = "*";
     uint32_t label_attempts = 0;
     uint32_t config_size_hits = 0;
@@ -197,9 +240,20 @@ std::atomic<uint32_t> g_config_read_unmatched_logs{0};
 std::atomic<uint32_t> g_config_size_unmatched_logs{0};
 std::atomic<bool> g_patch_drift_reported{false};
 
+struct BlockExpectation {
+    uint32_t predicted = 0xFFFFFFFFu;
+    uint32_t last = 0;
+    uint32_t count = 0;
+};
+std::mutex g_block_expect_mutex;
+std::unordered_map<uint32_t, BlockExpectation> g_block_expectations;
+
 using ConfigSizeFn = uint64_t(uint64_t, uint32_t);
 using ConfigReadFn = int32_t(uint64_t, uint64_t, void*, uint32_t);
-using TextLookupFn = const char*(void*, uint32_t, uint8_t);
+using TextFindFn = void*(void*, uint32_t, uint8_t, void*);
+using DictLookupFn = void*(uint32_t, uint32_t);
+using TrackTextIdFn = uint32_t(uint64_t);
+using BlockSoundCreateFn = uint64_t(uint64_t, uint64_t, uint32_t, uint32_t, uint8_t);
 using NameByIdFn = const char*(uint32_t);
 using StreamBuildFn = void(uint64_t);
 using SoundStateFn = void(uint64_t);
@@ -217,7 +271,10 @@ using VectorGrow8Fn = void(uint64_t, uint32_t);
 
 ConfigSizeFn* g_orig_config_size = nullptr;
 ConfigReadFn* g_orig_config_read = nullptr;
-TextLookupFn* g_orig_text_lookup = nullptr;
+TextFindFn* g_orig_text_find = nullptr;
+DictLookupFn* g_orig_dict_lookup = nullptr;
+TrackTextIdFn* g_orig_track_text_id = nullptr;
+BlockSoundCreateFn* g_orig_block_sound_create = nullptr;
 NameByIdFn* g_orig_name_by_id = nullptr;
 StreamBuildFn* g_orig_stream_build = nullptr;
 SoundStateFn* g_orig_sound_state = nullptr;
@@ -1399,7 +1456,12 @@ void marker_parse_detour(uint64_t program)
         try {
             if (bank_written) {
                 if (g_rt.marker_hits++ < 8u) {
-                    log_line(VISE_LOG_INFO, "[markers] native parser ran for " + custom->leaf);
+                    uint32_t track_count = 0, beat_count = 0;
+                    read_u32(program + 0xBCu, track_count);
+                    read_u32(program + 0xCCu, beat_count);
+                    log_line(VISE_LOG_INFO, "[markers] native parser ran for " + custom->leaf +
+                                                " trackids=" + std::to_string(track_count) +
+                                                " beats=" + std::to_string(beat_count));
                 }
             } else {
                 inject_custom_trackids(program, *custom);
@@ -1420,6 +1482,8 @@ void block_schedule_detour(uint64_t bank, uint64_t event)
     static std::atomic<uint32_t> custom_logs{0};
     static std::atomic<uint32_t> other_logs{0};
     const uint32_t call_no = calls.fetch_add(1u);
+    bool logged_custom = false;
+    uint32_t pre_count = 0;
     if (bank >= 0x10000u && event >= 0x10000u) {
         uint64_t stream_entry = 0;
         uint32_t id = 0;
@@ -1447,6 +1511,82 @@ void block_schedule_detour(uint64_t bank, uint64_t event)
         uint8_t ev20 = 0, ev21 = 0;
         read_u8(event + 0x20u, ev20);
         read_u8(event + 0x21u, ev21);
+        read_u32(event + 4u, pre_count);
+
+        uint32_t desc_count = 0;
+        uint64_t table_ptr = 0;
+        bool table_ok = false;
+        uint32_t table0 = 0, table1 = 0, table_last = 0;
+        if (have_desc) {
+            read_u32(desc, desc_count);
+            table_ok = read_u64(bank + 0xD8u, table_ptr) && table_ptr >= 0x10000u &&
+                       desc_count > 0u && desc_count <= 4096u;
+        }
+        if (table_ok) {
+            uint32_t previous = 0;
+            for (uint32_t i = 0; i < desc_count; ++i) {
+                uint32_t entry = 0;
+                if (!read_u32(table_ptr + static_cast<uint64_t>(i) * 4u, entry)) {
+                    table_ok = false;
+                    break;
+                }
+                if (i == 0u && entry != 0u) {
+                    table_ok = false;
+                    break;
+                }
+                if (i != 0u && entry <= previous) {
+                    table_ok = false;
+                    break;
+                }
+                if (i == 0u) table0 = entry;
+                if (i == 1u) table1 = entry;
+                if (i + 1u == desc_count) table_last = entry;
+                previous = entry;
+            }
+            if (table_ok && desc_count > 0u && table_last >= samples) {
+                table_ok = false;
+            }
+        }
+        int predicted = -1;
+        bool used_fallback = false;
+        uint32_t pos = 0;
+        if (have_desc && std::isfinite(time) && time >= 0.0 && rate != 0u && ev20 != 0u) {
+            const double position_d =
+                std::floor(static_cast<double>(rate) * static_cast<double>(ev20) * time);
+            if (position_d >= 0.0 && position_d < static_cast<double>(samples)) {
+                pos = static_cast<uint32_t>(position_d);
+                if (table_ok) {
+                    for (uint32_t i = 0; i < desc_count; ++i) {
+                        uint32_t start = 0;
+                        read_u32(table_ptr + static_cast<uint64_t>(i) * 4u, start);
+                        const uint32_t end =
+                            (i + 1u < desc_count) ? [&]() {
+                                uint32_t next = 0;
+                                read_u32(table_ptr + static_cast<uint64_t>(i + 1u) * 4u, next);
+                                return next;
+                            }()
+                                                  : samples;
+                        if (pos >= start && pos < end) {
+                            predicted = static_cast<int>(i);
+                            break;
+                        }
+                    }
+                } else if (desc_count > 0u && rate == 48000u && ev20 == 2u) {
+                    const uint64_t guess = static_cast<uint64_t>(pos) / kCustomBlockSamples;
+                    predicted = static_cast<int>(std::min<uint64_t>(guess, desc_count - 1u));
+                    used_fallback = true;
+                }
+            }
+        }
+        if (is_custom && have_desc && desc_count > 0u && predicted >= 0) {
+            std::lock_guard<std::mutex> lock(g_block_expect_mutex);
+            if (g_block_expectations.size() >= 512u) {
+                g_block_expectations.clear();
+            }
+            g_block_expectations[id] = BlockExpectation{
+                static_cast<uint32_t>(predicted), desc_count - 1u, desc_count};
+        }
+
         bool fixed = false;
         if (is_custom && duration > 0.0 && have_time && std::isfinite(time) &&
             time >= duration - 0.5) {
@@ -1461,11 +1601,13 @@ void block_schedule_detour(uint64_t bank, uint64_t event)
             }
         }
         if (is_custom && custom_logs.fetch_add(1u) < 96u) {
-            char line[512]{};
+            logged_custom = true;
+            char line[896]{};
             std::snprintf(line, sizeof(line),
                           "[voice] blocksched #%u bank=0x%llx event=0x%llx stream=0x%llx "
                           "id=0x%08x leaf=%s desc=0x%llx samples=%u rate=%u ch=%u dur=%.3f "
-                          "time=%.3f ev20=%u ev21=%u fixed=%d",
+                          "time=%.3f ev20=%u ev21=%u evpre=%u fixed=%d pos=%u bcount=%u "
+                          "pred=%d tbl_ok=%d fallback=%d tbl=0x%llx t0=%u t1=%u tlast=%u",
                           call_no, static_cast<unsigned long long>(bank),
                           static_cast<unsigned long long>(event),
                           static_cast<unsigned long long>(stream_entry), id,
@@ -1473,25 +1615,100 @@ void block_schedule_detour(uint64_t bank, uint64_t event)
                           static_cast<unsigned long long>(desc), samples,
                           static_cast<unsigned>(rate), static_cast<unsigned>(channels),
                           duration, time, static_cast<unsigned>(ev20), static_cast<unsigned>(ev21),
-                          fixed ? 1 : 0);
+                          pre_count, fixed ? 1 : 0, pos, desc_count, predicted,
+                          table_ok ? 1 : 0, used_fallback ? 1 : 0,
+                          static_cast<unsigned long long>(table_ptr), table0, table1, table_last);
             log_line(VISE_LOG_INFO, line);
-        } else if (!is_custom && call_no < 32u && other_logs.fetch_add(1u) < 16u) {
-            char line[384]{};
+        } else if (!is_custom && call_no < 64u && other_logs.fetch_add(1u) < 24u) {
+            char line[512]{};
             std::snprintf(line, sizeof(line),
                           "[voice] blocksched-other #%u bank=0x%llx event=0x%llx stream=0x%llx "
-                          "id=0x%08x desc=0x%llx samples=%u rate=%u ch=%u dur=%.3f time=%.3f",
+                          "id=0x%08x desc=0x%llx samples=%u rate=%u ch=%u dur=%.3f time=%.3f "
+                          "pred=%d bcount=%u evpre=%u",
                           call_no, static_cast<unsigned long long>(bank),
                           static_cast<unsigned long long>(event),
                           static_cast<unsigned long long>(stream_entry), id,
                           static_cast<unsigned long long>(desc), samples,
                           static_cast<unsigned>(rate), static_cast<unsigned>(channels),
-                          duration, time);
+                          duration, time, predicted, desc_count, pre_count);
             log_line(VISE_LOG_INFO, line);
         }
     }
     if (g_orig_block_schedule != nullptr) {
         g_orig_block_schedule(bank, event);
     }
+    if (logged_custom && event >= 0x10000u) {
+        uint32_t post_count = 0;
+        read_u32(event + 4u, post_count);
+        std::string appended;
+        for (uint32_t i = pre_count; i < post_count && i < pre_count + 4u; ++i) {
+            uint64_t sound = 0;
+            read_u64(event + 8u + static_cast<uint64_t>(i) * 8u, sound);
+            uint32_t sid = 0, sblock = 0;
+            if (sound >= 0x10000u) {
+                read_u32(sound + 4u, sid);
+                read_u32(sound + 8u, sblock);
+            }
+            if (!appended.empty()) appended += ",";
+            appended += hex32(sid) + ":" + std::to_string(static_cast<int32_t>(sblock));
+        }
+        char line[256]{};
+        std::snprintf(line, sizeof(line), "[voice] blocksched-post #%u pre=%u post=%u appended=%s",
+                      call_no, pre_count, post_count, appended.empty() ? "-" : appended.c_str());
+        log_line(VISE_LOG_INFO, line);
+    }
+}
+
+uint64_t block_sound_create_detour(uint64_t list, uint64_t id_block, uint32_t base, uint32_t length,
+                                   uint8_t release)
+{
+    auto* original = g_orig_block_sound_create;
+    const uint32_t id = static_cast<uint32_t>(id_block);
+    uint32_t block = static_cast<uint32_t>(id_block >> 32u);
+    const uint64_t caller = reinterpret_cast<uint64_t>(__builtin_return_address(0));
+    const uint64_t caller_rva = caller >= g_rt.image_base ? caller - g_rt.image_base : caller;
+    uint32_t corrected = block;
+    bool did_correct = false;
+    if (id >= 0x40000000u) {
+        const auto found = g_rt.by_name_id.find(id);
+        if (found != g_rt.by_name_id.end()) {
+            if (caller_rva == 0x043B2475ull || caller_rva == 0x043B251Cull) {
+                std::lock_guard<std::mutex> lock(g_block_expect_mutex);
+                const auto eit = g_block_expectations.find(id);
+                if (eit != g_block_expectations.end() && eit->second.count > 0u) {
+                    const BlockExpectation& expect = eit->second;
+                    uint32_t wanted = 0xFFFFFFFFu;
+                    if (caller_rva == 0x043B2475ull) {
+                        wanted = expect.predicted;
+                    } else if (expect.predicted + 1u < expect.count) {
+                        wanted = expect.predicted + 1u;
+                    }
+                    if (wanted != 0xFFFFFFFFu && wanted < expect.count &&
+                        block == expect.last && wanted != block) {
+                        corrected = wanted;
+                        did_correct = true;
+                    }
+                }
+            }
+            static std::atomic<uint32_t> logs{0};
+            if (logs.fetch_add(1u) < 192u) {
+                char line[384]{};
+                std::snprintf(line, sizeof(line),
+                              "[voice] block-create caller=0x%llx id=0x%08x leaf=%s block=%d "
+                              "corrected=%d base=0x%x len=0x%x list=0x%llx",
+                              static_cast<unsigned long long>(caller_rva), id,
+                              found->second->leaf.c_str(), static_cast<int32_t>(block),
+                              static_cast<int32_t>(corrected), base, length,
+                              static_cast<unsigned long long>(list));
+                log_line(VISE_LOG_INFO, line);
+            }
+            if (did_correct) {
+                id_block = (static_cast<uint64_t>(corrected) << 32u) |
+                           static_cast<uint64_t>(id);
+            }
+        }
+    }
+    return original != nullptr ? original(list, id_block, base, length, release) : 0u;
 }
 
 // ---------------------------------------------------------------------------
@@ -1629,6 +1846,8 @@ void sound_state_detour(uint64_t sound)
 // VISE text labels for custom TRACKID values
 // ---------------------------------------------------------------------------
 
+extern const void* const g_ui_text_vtable[6];
+
 std::string display_title_for(const Song& song)
 {
     std::string title = song.title;
@@ -1650,22 +1869,398 @@ void prepare_ui_labels()
         g_rt.ui_labels.emplace(song.title_label, display_title_for(song));
         g_rt.ui_labels.emplace(song.artist_label, song.artist);
     }
+    g_rt.ui_entries.clear();
+    g_rt.ui_entries.reserve(g_rt.ui_labels.size());
+    g_rt.ui_dict_index.clear();
+    g_rt.ui_dict_index.reserve(g_rt.ui_labels.size());
+    g_rt.ui_dict_hashes.clear();
+    g_rt.ui_dict_hashes.reserve(g_rt.ui_labels.size());
+    std::size_t dict_index = 0;
+    for (const auto& pair : g_rt.ui_labels) {
+        UiTextEntry entry{};
+        entry.vtable = g_ui_text_vtable;
+        entry.text = pair.second.c_str();
+        g_rt.ui_entries.emplace(pair.first, entry);
+        g_rt.ui_dict_index.emplace(pair.first, dict_index++);
+        g_rt.ui_dict_hashes.push_back(pair.first);
+    }
+    constexpr std::size_t kDictBufferStride = 512u;
+    g_rt.ui_dict_objects.assign(g_rt.ui_dict_hashes.size(), UiTextObject{});
+    g_rt.ui_dict_buffers.assign(g_rt.ui_dict_hashes.size() * kDictBufferStride, 0u);
+    g_rt.ui_dict_template_ready.store(false, std::memory_order_release);
+    g_rt.ui_dict_objects_ready.store(false, std::memory_order_release);
+    g_rt.ui_dict_vtable = nullptr;
+    g_rt.ui_dict_encoding = 0;
     log_line(VISE_LOG_INFO, "[ui] prepared " + std::to_string(g_rt.ui_labels.size()) +
                                 " custom text labels prefix=\"" + g_rt.custom_song_prefix + "\"");
 }
 
-const char* text_lookup_detour(void* ctx, uint32_t hash, uint8_t raw_hash)
+uint8_t detect_ui_text_encoding(uint64_t address)
+{
+    if (address < 0x10000ull || address >= 0x0000800000000000ull) {
+        return 0;
+    }
+    uint8_t bytes[128]{};
+    std::memcpy(bytes, reinterpret_cast<const void*>(static_cast<uintptr_t>(address)),
+                sizeof(bytes));
+    std::size_t text_len = 0;
+    while (text_len < sizeof(bytes) && bytes[text_len] != 0u) {
+        if (bytes[text_len] < 0x20u && bytes[text_len] != '\t') {
+            break;
+        }
+        ++text_len;
+    }
+    if (text_len >= 2u && text_len < sizeof(bytes) && bytes[text_len] == 0u) {
+        return 1u; // UTF-8
+    }
+    std::size_t units = 0;
+    while (units * 2u + 1u < sizeof(bytes) && bytes[units * 2u + 1u] == 0u &&
+           bytes[units * 2u] >= 0x20u) {
+        ++units;
+    }
+    if (units > 0u && units * 2u + 1u < sizeof(bytes) && bytes[units * 2u] == 0u &&
+        bytes[units * 2u + 1u] == 0u) {
+        return 2u; // UTF-16LE
+    }
+    return 0u;
+}
+
+void fill_ui_text_buffer(uint8_t* buffer, std::size_t capacity, std::string_view text, uint8_t kind)
+{
+    if (buffer == nullptr || capacity == 0u) {
+        return;
+    }
+    std::memset(buffer, 0, capacity);
+    if (kind == 2u) {
+        auto* units = reinterpret_cast<uint16_t*>(buffer);
+        const std::size_t max_units = capacity / 2u;
+        std::size_t out = 0;
+        std::size_t at = 0;
+        while (at < text.size() && out + 1u < max_units) {
+            const auto b0 = static_cast<unsigned char>(text[at]);
+            uint32_t cp = 0xFFFDu;
+            std::size_t need = 1;
+            if (b0 < 0x80u) {
+                cp = b0;
+            } else if ((b0 & 0xE0u) == 0xC0u && at + 1u < text.size()) {
+                cp = (static_cast<uint32_t>(b0 & 0x1Fu) << 6u) |
+                     (static_cast<unsigned char>(text[at + 1u]) & 0x3Fu);
+                need = 2;
+            } else if ((b0 & 0xF0u) == 0xE0u && at + 2u < text.size()) {
+                cp = (static_cast<uint32_t>(b0 & 0x0Fu) << 12u) |
+                     ((static_cast<unsigned char>(text[at + 1u]) & 0x3Fu) << 6u) |
+                     (static_cast<unsigned char>(text[at + 2u]) & 0x3Fu);
+                need = 3;
+            } else if ((b0 & 0xF8u) == 0xF0u && at + 3u < text.size()) {
+                cp = (static_cast<uint32_t>(b0 & 0x07u) << 18u) |
+                     ((static_cast<unsigned char>(text[at + 1u]) & 0x3Fu) << 12u) |
+                     ((static_cast<unsigned char>(text[at + 2u]) & 0x3Fu) << 6u) |
+                     (static_cast<unsigned char>(text[at + 3u]) & 0x3Fu);
+                need = 4;
+            }
+            at += need;
+            if (cp <= 0xFFFFu) {
+                units[out++] = static_cast<uint16_t>(cp);
+            } else if (out + 2u < max_units) {
+                cp -= 0x10000u;
+                units[out++] = static_cast<uint16_t>(0xD800u + (cp >> 10u));
+                units[out++] = static_cast<uint16_t>(0xDC00u + (cp & 0x3FFu));
+            }
+        }
+        if (out < max_units) {
+            units[out] = 0u;
+        }
+    } else {
+        const std::size_t take = std::min(text.size(), capacity - 1u);
+        if (take != 0u) {
+            std::memcpy(buffer, text.data(), take);
+        }
+    }
+}
+
+void initialize_ui_dict_objects_locked()
+{
+    constexpr std::size_t kDictBufferStride = 512u;
+    const auto vtable = g_rt.ui_dict_vtable;
+    const uint8_t encoding = g_rt.ui_dict_encoding;
+    if (vtable == nullptr || encoding == 0u) {
+        return;
+    }
+    for (std::size_t i = 0; i < g_rt.ui_dict_hashes.size(); ++i) {
+        const auto found = g_rt.ui_labels.find(g_rt.ui_dict_hashes[i]);
+        if (found == g_rt.ui_labels.end()) {
+            continue;
+        }
+        uint8_t* buffer = g_rt.ui_dict_buffers.data() + i * kDictBufferStride;
+        fill_ui_text_buffer(buffer, kDictBufferStride, found->second, encoding);
+        g_rt.ui_dict_objects[i].vtable = vtable;
+        g_rt.ui_dict_objects[i].text = reinterpret_cast<const char*>(buffer);
+    }
+}
+
+void capture_ui_dict_template(uint64_t answer)
+{
+    if (answer < 0x10000ull || g_rt.ui_dict_template_ready.load(std::memory_order_acquire)) {
+        return;
+    }
+    uint64_t vtable = 0, text = 0;
+    if (!read_u64(answer, vtable) || !read_u64(answer + 8u, text)) {
+        return;
+    }
+    if (vtable < g_rt.image_base || vtable >= g_rt.image_base + 0x10000000ull) {
+        return;
+    }
+    const uint8_t encoding = detect_ui_text_encoding(text);
+    if (encoding == 0u) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(g_rt.ui_dict_mutex);
+    if (g_rt.ui_dict_template_ready.load(std::memory_order_acquire)) {
+        return;
+    }
+    g_rt.ui_dict_vtable = reinterpret_cast<const void*>(static_cast<uintptr_t>(vtable));
+    g_rt.ui_dict_encoding = encoding;
+    initialize_ui_dict_objects_locked();
+    g_rt.ui_dict_template_ready.store(true, std::memory_order_release);
+    g_rt.ui_dict_objects_ready.store(true, std::memory_order_release);
+    log_line(VISE_LOG_INFO,
+             "[ui] dict template vtable=" + hex64(vtable) + " encoding=" +
+                 (encoding == 2u ? "UTF-16LE" : "UTF-8") + " labels=" +
+                 std::to_string(g_rt.ui_dict_objects.size()));
+}
+
+void* dict_lookup_detour(uint32_t dictionary, uint32_t hash)
+{
+    static std::atomic<uint32_t> passthrough_logs{0};
+    static std::atomic<uint32_t> served_logs{0};
+    static std::atomic<uint32_t> waiting_logs{0};
+    const auto it = g_rt.ui_dict_index.find(hash);
+    if (it != g_rt.ui_dict_index.end()) {
+        if (g_rt.ui_dict_objects_ready.load(std::memory_order_acquire)) {
+            if (served_logs.fetch_add(1u) < 16u) {
+                const auto label = g_rt.ui_labels.find(hash);
+                log_line(VISE_LOG_INFO, "[ui] dict served hash=" + hex32(hash) +
+                                            " dictionary=" + hex32(dictionary) + " text=\"" +
+                                            (label != g_rt.ui_labels.end() ? label->second : "") +
+                                            "\"");
+            }
+            return &g_rt.ui_dict_objects[it->second];
+        }
+        if (waiting_logs.fetch_add(1u) < 4u) {
+            log_line(VISE_LOG_INFO, "[ui] dict custom lookup before template hash=" +
+                                        hex32(hash));
+        }
+    } else if (passthrough_logs.fetch_add(1u) < 8u) {
+        log_line(VISE_LOG_INFO, "[ui] dict passthrough hash=" + hex32(hash) +
+                                    " dictionary=" + hex32(dictionary));
+    }
+    void* answer = g_orig_dict_lookup != nullptr ? g_orig_dict_lookup(dictionary, hash) : nullptr;
+    if (answer != nullptr && !g_rt.ui_dict_template_ready.load(std::memory_order_acquire)) {
+        capture_ui_dict_template(reinterpret_cast<uint64_t>(answer));
+    }
+    return answer;
+}
+
+bool install_dict_lookup_slot_hook(std::string& note)
+{
+    if (g_rt.image_base < 0x10000u) {
+        note = "image base unavailable";
+        return false;
+    }
+    const uint64_t target = g_rt.image_base + kRvaDictLookup;
+    const auto* code = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(target));
+    if (code[0] == 0xFFu && code[1] == 0x25u) {
+        int32_t disp = 0;
+        std::memcpy(&disp, code + 2u, sizeof(disp));
+        const uint64_t slot = target + 6u + static_cast<int64_t>(disp);
+        uint64_t previous = 0;
+        if (!read_u64(slot, previous) || previous < 0x10000u ||
+            previous == reinterpret_cast<uint64_t>(&dict_lookup_detour)) {
+            note = "LMB entry slot target invalid";
+            return false;
+        }
+        DWORD old_protect = 0;
+        if (VirtualProtect(reinterpret_cast<void*>(static_cast<uintptr_t>(slot)), sizeof(previous),
+                           PAGE_EXECUTE_READWRITE, &old_protect) == 0) {
+            note = "LMB entry slot is not writable";
+            return false;
+        }
+        const uint64_t replacement = reinterpret_cast<uint64_t>(&dict_lookup_detour);
+        const bool wrote = write_u64(slot, replacement);
+        FlushInstructionCache(GetCurrentProcess(),
+                              reinterpret_cast<const void*>(static_cast<uintptr_t>(slot)),
+                              sizeof(replacement));
+        DWORD ignored = 0;
+        VirtualProtect(reinterpret_cast<void*>(static_cast<uintptr_t>(slot)), sizeof(previous),
+                       old_protect, &ignored);
+        if (!wrote) {
+            note = "LMB entry slot write failed";
+            return false;
+        }
+        g_orig_dict_lookup = reinterpret_cast<DictLookupFn*>(static_cast<uintptr_t>(previous));
+        g_rt.dict_lookup_slot_hook = true;
+        note = "LMB entry slot -> " + hex64(previous);
+        return true;
+    }
+    return false;
+}
+
+bool VISE_CALL ui_text_entry_get(void* self, int, void* record) noexcept
+{
+    const auto* entry = static_cast<const UiTextEntry*>(self);
+    if (entry == nullptr || record == nullptr || entry->text == nullptr) {
+        return false;
+    }
+    std::memcpy(static_cast<uint8_t*>(record) + 0x18u, &entry->text, sizeof(entry->text));
+    return true;
+}
+
+bool VISE_CALL ui_text_entry_other(void*, int, void*) noexcept
+{
+    return false;
+}
+
+const void* const g_ui_text_vtable[6] = {
+    reinterpret_cast<const void*>(&ui_text_entry_other),
+    reinterpret_cast<const void*>(&ui_text_entry_get),
+    reinterpret_cast<const void*>(&ui_text_entry_other),
+    reinterpret_cast<const void*>(&ui_text_entry_other),
+    reinterpret_cast<const void*>(&ui_text_entry_other),
+    reinterpret_cast<const void*>(&ui_text_entry_other),
+};
+
+void* text_find_detour(void* table, uint32_t hash, uint8_t exact, void* table_found)
 {
     static std::atomic<uint32_t> served_logs{0};
-    const auto it = g_rt.ui_labels.find(hash);
-    if (it != g_rt.ui_labels.end()) {
-        if (served_logs.fetch_add(1u) < 16u) {
-            log_line(VISE_LOG_INFO, "[ui] served hash=" + hex32(hash) + " raw=" +
-                                        std::to_string(raw_hash) + " text=\"" + it->second + "\"");
+    const auto it = g_rt.ui_entries.find(hash);
+    if (it != g_rt.ui_entries.end()) {
+        if (table != nullptr) {
+            write_u64(reinterpret_cast<uint64_t>(table), kTextAnyTable);
         }
-        return it->second.c_str();
+        if (table_found != nullptr) {
+            write_u64(reinterpret_cast<uint64_t>(table_found), kTextAnyTable);
+        }
+        if (served_logs.fetch_add(1u) < 16u) {
+            log_line(VISE_LOG_INFO, "[ui] served hash=" + hex32(hash) + " exact=" +
+                                        std::to_string(exact) + " text=\"" +
+                                        (it->second.text != nullptr ? it->second.text : "") + "\"");
+        }
+        return &it->second;
     }
-    return g_orig_text_lookup != nullptr ? g_orig_text_lookup(ctx, hash, raw_hash) : nullptr;
+    return g_orig_text_find != nullptr ? g_orig_text_find(table, hash, exact, table_found)
+                                       : nullptr;
+}
+
+bool install_text_find_slot_hook(std::string& note)
+{
+    if (g_rt.image_base < 0x10000u) {
+        note = "image base unavailable";
+        return false;
+    }
+    const uint64_t target = g_rt.image_base + kRvaTextFind;
+    const auto* code = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(target));
+    // LMB's static-TLS commit can replace the entry with:
+    //   FF 25 00 00 00 00 <u64 target>   (jmp qword ptr [rip+0])
+    // The qword is part of the same stub, so redirect the slot to our detour.
+    if (code[0] == 0xFFu && code[1] == 0x25u && code[2] == 0u && code[3] == 0u &&
+        code[4] == 0u && code[5] == 0u) {
+        uint64_t previous = 0;
+        if (!read_u64(target + 6u, previous) || previous < 0x10000u ||
+            previous == reinterpret_cast<uint64_t>(&text_find_detour)) {
+            note = "LMB entry slot target invalid";
+            return false;
+        }
+        DWORD old_protect = 0;
+        const uint64_t slot = target + 6u;
+        if (VirtualProtect(reinterpret_cast<void*>(static_cast<uintptr_t>(slot)), sizeof(previous),
+                           PAGE_EXECUTE_READWRITE, &old_protect) == 0) {
+            note = "LMB entry slot is not writable";
+            return false;
+        }
+        const uint64_t replacement = reinterpret_cast<uint64_t>(&text_find_detour);
+        const bool wrote = write_u64(slot, replacement);
+        FlushInstructionCache(GetCurrentProcess(),
+                              reinterpret_cast<const void*>(static_cast<uintptr_t>(slot)),
+                              sizeof(replacement));
+        DWORD ignored = 0;
+        VirtualProtect(reinterpret_cast<void*>(static_cast<uintptr_t>(slot)), sizeof(previous),
+                       old_protect, &ignored);
+        if (!wrote) {
+            note = "LMB entry slot write failed";
+            return false;
+        }
+        g_orig_text_find = reinterpret_cast<TextFindFn*>(static_cast<uintptr_t>(previous));
+        g_rt.text_find_slot_hook = true;
+        note = "LMB entry slot -> " + hex64(previous);
+        return true;
+    }
+    return false;
+}
+
+uint32_t track_text_id_detour(uint64_t program)
+{
+    static std::atomic<uint32_t> served_logs{0};
+    if (program >= 0x10000u) {
+        uint64_t track = 0;
+        uint32_t slot = 0;
+        if (read_u64(program + kProgramCurrentTrack, track) && track >= 0x10000u &&
+            read_u32(track + 8u, slot)) {
+            const auto it = g_rt.by_slot.find(slot);
+            if (it != g_rt.by_slot.end()) {
+                if (served_logs.fetch_add(1u) < 8u) {
+                    log_line(VISE_LOG_INFO, "[ui] track text served slot=" + hex32(slot) +
+                                                " leaf=" + it->second->leaf + " id=" +
+                                                std::to_string(it->second->text_id));
+                }
+                return it->second->text_id;
+            }
+        }
+    }
+    return g_orig_track_text_id != nullptr ? g_orig_track_text_id(program) : 0u;
+}
+
+bool install_track_text_slot_hook(std::string& note)
+{
+    if (g_rt.image_base < 0x10000u) {
+        note = "image base unavailable";
+        return false;
+    }
+    const uint64_t target = g_rt.image_base + kRvaTrackTextId;
+    const auto* code = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(target));
+    if (code[0] == 0xFFu && code[1] == 0x25u) {
+        int32_t disp = 0;
+        std::memcpy(&disp, code + 2u, sizeof(disp));
+        const uint64_t slot = target + 6u + static_cast<int64_t>(disp);
+        uint64_t previous = 0;
+        if (!read_u64(slot, previous) || previous < 0x10000u ||
+            previous == reinterpret_cast<uint64_t>(&track_text_id_detour)) {
+            note = "LMB entry slot target invalid";
+            return false;
+        }
+        DWORD old_protect = 0;
+        if (VirtualProtect(reinterpret_cast<void*>(static_cast<uintptr_t>(slot)), sizeof(previous),
+                           PAGE_EXECUTE_READWRITE, &old_protect) == 0) {
+            note = "LMB entry slot is not writable";
+            return false;
+        }
+        const uint64_t replacement = reinterpret_cast<uint64_t>(&track_text_id_detour);
+        const bool wrote = write_u64(slot, replacement);
+        FlushInstructionCache(GetCurrentProcess(),
+                              reinterpret_cast<const void*>(static_cast<uintptr_t>(slot)),
+                              sizeof(replacement));
+        DWORD ignored = 0;
+        VirtualProtect(reinterpret_cast<void*>(static_cast<uintptr_t>(slot)), sizeof(previous),
+                       old_protect, &ignored);
+        if (!wrote) {
+            note = "LMB entry slot write failed";
+            return false;
+        }
+        g_orig_track_text_id = reinterpret_cast<TrackTextIdFn*>(static_cast<uintptr_t>(previous));
+        g_rt.track_text_slot_hook = true;
+        note = "LMB entry slot -> " + hex64(previous);
+        return true;
+    }
+    return false;
 }
 
 using GetGameUiApiFn = int(VISE_CALL*)(void*, uint32_t);
@@ -1688,6 +2283,10 @@ GetGameUiApiFn resolve_game_ui_api() noexcept
 
 void try_register_labels()
 {
+    if (g_rt.text_find_hook_installed) {
+        g_rt.labels_registered = true;
+        return;
+    }
     if (g_rt.labels_registered) {
         return;
     }
@@ -1760,10 +2359,54 @@ void VISE_CALL on_tick(void*, double)
                 std::memcpy(&block_head,
                             reinterpret_cast<const void*>(g_rt.image_base + kRvaBlockSchedule), 1);
                 std::memcpy(&text_head,
-                            reinterpret_cast<const void*>(g_rt.image_base + kRvaTextLookup), 1);
-                log_line((block_head == 0xE9 && text_head == 0xE9) ? VISE_LOG_INFO : VISE_LOG_WARN,
+                            reinterpret_cast<const void*>(g_rt.image_base + kRvaTextFind), 1);
+                uint8_t dict_head = 0;
+                std::memcpy(&dict_head,
+                            reinterpret_cast<const void*>(g_rt.image_base + kRvaDictLookup), 1);
+                bool text_ok = text_head == 0xE9;
+                if (g_rt.text_find_slot_hook) {
+                    uint64_t slot_target = 0;
+                    text_ok = read_u64(g_rt.image_base + kRvaTextFind + 6u, slot_target) &&
+                              slot_target == reinterpret_cast<uint64_t>(&text_find_detour);
+                }
+                bool dict_ok = false;
+                if (g_rt.dict_lookup_slot_hook) {
+                    uint64_t slot_target = 0;
+                    const auto* code = reinterpret_cast<const uint8_t*>(
+                        static_cast<uintptr_t>(g_rt.image_base + kRvaDictLookup));
+                    int32_t disp = 0;
+                    std::memcpy(&disp, code + 2u, sizeof(disp));
+                    dict_ok = read_u64(g_rt.image_base + kRvaDictLookup + 6u +
+                                           static_cast<int64_t>(disp),
+                                       slot_target) &&
+                              slot_target == reinterpret_cast<uint64_t>(&dict_lookup_detour);
+                } else {
+                    dict_ok = dict_head == 0xE9;
+                }
+                uint8_t track_head = 0;
+                std::memcpy(&track_head,
+                            reinterpret_cast<const void*>(g_rt.image_base + kRvaTrackTextId), 1);
+                bool track_ok = track_head == 0xE9;
+                if (g_rt.track_text_slot_hook) {
+                    uint64_t slot_target = 0;
+                    const auto* code = reinterpret_cast<const uint8_t*>(
+                        static_cast<uintptr_t>(g_rt.image_base + kRvaTrackTextId));
+                    int32_t disp = 0;
+                    std::memcpy(&disp, code + 2u, sizeof(disp));
+                    track_ok = read_u64(g_rt.image_base + kRvaTrackTextId + 6u +
+                                            static_cast<int64_t>(disp),
+                                        slot_target) &&
+                               slot_target == reinterpret_cast<uint64_t>(&track_text_id_detour);
+                }
+                log_line((block_head == 0xE9 && text_ok && dict_ok && track_ok) ? VISE_LOG_INFO
+                                                                               : VISE_LOG_WARN,
                          std::string("[verify] runtime hooks block_head=") + hex32(block_head) +
-                             " text_head=" + hex32(text_head));
+                             " text_head=" + hex32(text_head) +
+                             " text_store=" + (text_ok ? "ok" : "changed") +
+                             " dict_head=" + hex32(dict_head) +
+                             " dict_lookup=" + (dict_ok ? "ok" : "changed") +
+                             " track_head=" + hex32(track_head) +
+                             " track_text=" + (track_ok ? "ok" : "changed"));
             }
         }
         if (g_rt.early_hooks_installed && !g_patch_drift_reported.load(std::memory_order_acquire)) {
@@ -1961,11 +2604,65 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         }
 
         prepare_ui_labels();
-        const bool text_ok = register_vise_hook(
-            api, kRvaTextLookup, &text_lookup_detour, &g_orig_text_lookup,
-            kExpectedTextLookup, sizeof(kExpectedTextLookup), "text lookup");
-        log_line(text_ok ? VISE_LOG_INFO : VISE_LOG_WARN,
-                 std::string("[ui] text lookup hook=") + (text_ok ? "on" : "off"));
+        std::string text_slot_note;
+        bool text_ok = install_text_find_slot_hook(text_slot_note);
+        if (text_ok) {
+            log_line(VISE_LOG_INFO,
+                     "[ui] text store hook=on (" + text_slot_note + ", serving " +
+                         std::to_string(g_rt.ui_entries.size()) + " labels directly)");
+        } else {
+            if (!text_slot_note.empty()) {
+                log_line(VISE_LOG_INFO, "[ui] text store entry-slot hook skipped: " + text_slot_note);
+            }
+            text_ok = register_vise_hook(
+                api, kRvaTextFind, &text_find_detour, &g_orig_text_find,
+                kExpectedTextFind, sizeof(kExpectedTextFind), "text store find");
+            log_line(text_ok ? VISE_LOG_INFO : VISE_LOG_WARN,
+                     std::string("[ui] text store hook=") + (text_ok ? "on (VISE entry hook)" : "off") +
+                         (text_ok ? " (serving " + std::to_string(g_rt.ui_entries.size()) +
+                                        " labels directly)" : ""));
+        }
+        g_rt.text_find_hook_installed = text_ok;
+        if (text_ok) {
+            g_rt.labels_registered = true;
+        }
+
+        std::string dict_slot_note;
+        bool dict_ok = install_dict_lookup_slot_hook(dict_slot_note);
+        if (dict_ok) {
+            log_line(VISE_LOG_INFO,
+                     "[ui] dict lookup hook=on (" + dict_slot_note + ", " +
+                         std::to_string(g_rt.ui_dict_objects.size()) +
+                         " labels; template captured on first stock lookup)");
+        } else {
+            if (!dict_slot_note.empty()) {
+                log_line(VISE_LOG_INFO, "[ui] dict entry-slot hook skipped: " + dict_slot_note);
+            }
+            dict_ok = register_vise_hook(
+                api, kRvaDictLookup, &dict_lookup_detour, &g_orig_dict_lookup,
+                kExpectedDictLookup, sizeof(kExpectedDictLookup), "radio text dictionary");
+            log_line(dict_ok ? VISE_LOG_INFO : VISE_LOG_WARN,
+                     std::string("[ui] dict lookup hook=") +
+                         (dict_ok ? "on (VISE entry hook)" : "off"));
+        }
+        g_rt.dict_lookup_hook_installed = dict_ok;
+
+        std::string track_slot_note;
+        bool track_ok = install_track_text_slot_hook(track_slot_note);
+        if (track_ok) {
+            log_line(VISE_LOG_INFO, "[ui] track text hook=on (" + track_slot_note + ")");
+        } else {
+            if (!track_slot_note.empty()) {
+                log_line(VISE_LOG_INFO, "[ui] track text entry-slot hook skipped: " + track_slot_note);
+            }
+            track_ok = register_vise_hook(
+                api, kRvaTrackTextId, &track_text_id_detour, &g_orig_track_text_id,
+                kExpectedTrackTextId, sizeof(kExpectedTrackTextId), "radio track text id");
+            log_line(track_ok ? VISE_LOG_INFO : VISE_LOG_WARN,
+                     std::string("[ui] track text hook=") +
+                         (track_ok ? "on (VISE entry hook)" : "off"));
+        }
+        g_rt.track_text_hook_installed = track_ok;
 
         const bool name_ok = register_vise_hook(
             api, kRvaNameById, &name_by_id_detour, &g_orig_name_by_id,
@@ -1985,14 +2682,20 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         const bool state_ok = register_vise_hook(
             api, kRvaSoundState, &sound_state_detour, &g_orig_sound_state,
             kExpectedSoundState, sizeof(kExpectedSoundState), "sound state");
+        const bool block_create_ok = register_vise_hook(
+            api, kRvaBlockSoundCreate, &block_sound_create_detour, &g_orig_block_sound_create,
+            kExpectedBlockSoundCreate, sizeof(kExpectedBlockSoundCreate), "block sound create");
 
         if (api.register_tick(&on_tick, nullptr, &g_rt.tick_handle) != VISE_OK) {
             log_line(VISE_LOG_WARN, "[extended-radios] could not register label tick");
             g_rt.tick_handle = {};
         }
 
-        log_target_bytes("text-lookup", kRvaTextLookup);
+        log_target_bytes("text-store", kRvaTextFind);
+        log_target_bytes("dict-lookup", kRvaDictLookup);
+        log_target_bytes("track-text", kRvaTrackTextId);
         log_target_bytes("block-schedule", kRvaBlockSchedule);
+        log_target_bytes("block-create", kRvaBlockSoundCreate);
         log_target_bytes("name-by-id", kRvaNameById);
         log_target_bytes("device-open", kRvaDeviceOpen);
         log_target_bytes("marker-parse", kRvaMarkerParse);
@@ -2004,11 +2707,14 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                      std::to_string(g_rt.songs.size()) + " songs; config=" +
                      (g_rt.early_hooks_installed ? "early" : "late") +
                      " text=" + (text_ok ? "on" : "off") +
+                     " dict=" + (dict_ok ? "on" : "off") +
+                     " tracktext=" + (track_ok ? "on" : "off") +
                      " name=" + (name_ok ? "on" : "off") + " awc=" + (awc_ok ? "on" : "off") +
                      " marker=" + (marker_ok ? "on" : "off") +
                      " block=" + (block_ok ? "on" : "off") +
                      " build=" + (build_ok ? "on" : "off") +
                      " state=" + (state_ok ? "on" : "off") +
+                     " blockcreate=" + (block_create_ok ? "on" : "off") +
                      " prefix=\"" + g_rt.custom_song_prefix + "\"");
         return VISE_OK;
     } catch (...) {

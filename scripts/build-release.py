@@ -86,7 +86,7 @@ CMD_NAME = "Build Radio Library.cmd"
 CONFIG_TEMPLATE = {
     "analyze": True,
     "encoder": "auto",
-    "fade_out": 2.0,
+    "fade_out": 0.0,
     "jobs": 0,
     "out_dir": "library-work/dist",
     "prepared_dir": "library-work/prepared",

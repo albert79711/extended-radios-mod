@@ -15,17 +15,59 @@
       "bpm": 120.0,
       "beats": [],
       "beat_sections": [
-        { "at": 0.0, "beats": 64 },
-        { "at": 32.0, "beats": 64 }
+        {
+          "at": 0.0,
+          "beats": 16
+        },
+        {
+          "at": 8.0,
+          "beats": 16
+        },
+        {
+          "at": 16.0,
+          "beats": 64
+        },
+        {
+          "at": 48.0,
+          "beats": 64
+        },
+        {
+          "at": 80.0,
+          "beats": 64
+        },
+        {
+          "at": 112.0,
+          "beats": 64
+        },
+        {
+          "at": 144.0,
+          "beats": 50
+        },
+        {
+          "at": 169.0,
+          "beats": 1
+        }
       ],
       "energy": [
-        ["LOW", 0.0],
-        ["MEDIUM", 60.0],
-        ["HIGH", 120.0]
+        [
+          "LOW",
+          0.0
+        ],
+        [
+          "MEDIUM",
+          60.0
+        ],
+        [
+          "HIGH",
+          120.0
+        ]
       ],
       "intro": 0.5,
       "outro": 168.0,
-      "dj": [12.0, 64.0],
+      "dj": [
+        12.0,
+        64.0
+      ],
       "source": "track1.mp3"
     },
     {
@@ -37,14 +79,60 @@
       "markers": {
         "bpm": 128.0,
         "beat_sections": [
-          { "at": 0.0, "beats": 64 },
-          { "at": 32.0, "beats": 64 },
-          { "at": 96.0, "beats": 48 }
+          {
+            "at": 0.0,
+            "beats": 16
+          },
+          {
+            "at": 7.5,
+            "beats": 16
+          },
+          {
+            "at": 15.0,
+            "beats": 32
+          },
+          {
+            "at": 30.0,
+            "beats": 64
+          },
+          {
+            "at": 60.0,
+            "beats": 64
+          },
+          {
+            "at": 90.0,
+            "beats": 64
+          },
+          {
+            "at": 120.0,
+            "beats": 32
+          },
+          {
+            "at": 135.0,
+            "beats": 32
+          },
+          {
+            "at": 150.0,
+            "beats": 32
+          },
+          {
+            "at": 165.0,
+            "beats": 1
+          }
         ],
         "energy": [
-          { "at": 0.0, "level": "LOW" },
-          { "at": 32.5, "level": "MEDIUM" },
-          { "at": 96.0, "level": "HIGH" }
+          {
+            "at": 0.0,
+            "level": "LOW"
+          },
+          {
+            "at": 32.5,
+            "level": "MEDIUM"
+          },
+          {
+            "at": 96.0,
+            "level": "HIGH"
+          }
         ]
       },
       "source": "track2.mp3"

@@ -24,10 +24,12 @@ small VISE plugin:
 - The plugin redirects only custom `Core.RadioStation...awc` opens to loose
   `.awc` files under `plugins/extended-radios/`.
 - Song titles and artists use the game's native `TRACKID` -> `%dS`/`%dA`
-  label path; the text itself is served by VISE's `text_set` API. No UI getter
-  hooks are installed.
+  label path; the text itself is served by the plugin's post-init text-store
+  hook (with VISE `text_set` only as a fallback). No UI getter hooks are
+  installed.
 - Marker timelines are supplied to the native marker parser from precompiled
-  sparse marker records shipped in the index.
+  sparse marker records shipped in the index. `BEAT` markers follow the native
+  beat-section format (section start + beat count), not a uniform BPM grid.
 
 ## Layout
 
@@ -81,6 +83,16 @@ Use `--stock-dir stock` instead of `--game-dir` if decoded `family86.bin` and
 `family166.bin` are already present. Supported inputs are `.mp3`, `.flac`,
 `.wav`, `.ogg`, `.opus`, `.m4a` and `.aac`.
 
+`prepare_audio.py` normalizes loudness and writes sidecars with sparse
+`markers.beat_sections` derived from tracked beats by `analyze_audio.py`.
+Silence trimming and fade-out are **off by default**; opt in with `--trim`
+(optionally `--silence-db`/`--silence-pad`) and `--fade-out <seconds>` when
+needed. If you change the analyzer or want to refresh existing sidecars without
+re-encoding the audio, pass `--reanalyze`.
+The automatic beat map is best-effort (global-tempo tracker; silent/half-time
+sections and tempo octave choices can need manual correction); see
+[`docs/song-meta.md`](docs/song-meta.md) for the format and current limits.
+
 ### 3. Install into the VISE runner
 
 Copy the **contents** of the bundle into the VISE runner folder (the folder
@@ -120,10 +132,22 @@ titles/artists untouched and changing the prefix does not require rebuilding.
    `vise.log`).
 2. Confirm lines such as:
    - `plugin 'extended-radios.asi' started before the game`
-   - `[early] installed early config overlay`
-   - `[extended-radios] 0.17.0 ready: ... config=early name=on awc=on marker=on block=on`
-   - `[config] serving family-166 ...` and `[config] serving family-86 ...`
-   - `[labels] registered ... labels for ... songs`
+   - `[early] start version=...`
+   - `[extended-radios] 0.17.8 ready: ... config=late text=on dict=on tracktext=on name=on awc=on marker=on block=on build=on state=on blockcreate=on`
+   - `[config] served family-166 complete` and `[config] served family-86 complete`
+   - `[ui] text store hook=on (LMB entry slot -> ..., serving ... labels directly)`
+   - `[ui] dict lookup hook=on (LMB entry slot -> ...)` or `(VISE entry hook)`
+   - `[ui] track text hook=on (...)` for the native `0x2462C30` text-id getter
+   - `[ui] dict template vtable=0x... encoding=UTF-8` or `UTF-16LE` after the
+     first stock dictionary lookup (the plugin copies its vtable/encoding)
+   - `[verify] runtime hooks block_head=0xe9 text_head=0xff text_store=ok dict_head=0xff dict_lookup=ok track_head=0xff track_text=ok`
+     (LMB may replace entries with `FF 25` slot jumps; the slot-target checks
+     `text_store=ok` / `dict_lookup=ok` / `track_text=ok` are authoritative)
+   - `[ui] track text served slot=... leaf=... id=...` and
+     `[ui] dict served hash=... dictionary=... text="..."` when the radio UI
+     resolves a custom title/artist label
+   - `[markers] native parser ran for ... trackids=1 beats=...` (or the
+     injected fallback line if staging was unavailable)
 3. Tune to a station you filled. Custom tracks should appear in the native
    rotation with their own title/artist, native duration and marker/beat data.
 4. Check stock stations, NPC car radios, save/reload and vehicle exit. Since
@@ -147,8 +171,17 @@ seams (see [`docs/design.md`](docs/design.md) for RVAs and details):
 | `0x00048D80` | Map synthetic stream-name ids to `Core.RadioStation.<station>\<leaf>` |
 | `0x02A89670` | Redirect only custom AWC device opens to loose files |
 | `0x018718E0` | Temporarily stage compiled custom marker events for the native parser, then restore the donor child |
-| `0x043B23B0` | Prevent custom streams from selecting only the final AWC block |
-| VISE `text_set` | Serve title/artist text for custom `TRACKID` values |
+| `0x043B23B0` | Trace custom block schedules (event time, descriptor block count, table sanity, predicted block, appended sounds) and correct a duration-end fallback; 0.17.7+ also corrects the first scheduled block when it lands on the last block instead of the position-derived block |
+| `0x011CA840` | Diagnostic/correction hook on block-sound creation: logs caller/id/block for custom streams and can rewrite the block argument when `0x043B23B0` supplied the last block by mistake |
+| `0x02462C30` | Radio text-id getter: maps the active program's current track slot to the custom song's `text_id` (fallback to the native TRACKID timeline lookup) |
+| `0x037580D0` | Generic `LocalizedText` text-store find; serves synthetic text entries for custom label hashes as a secondary path (follows LMB's `FF 25` entry slot when present). The radio wheel does not use this path; see `0x04FFE10` |
+| `0x004FFE10` | Radio text-table dictionary lookup: copies the first stock answer's `{vtable, text}` template and returns synthetic objects for custom `%dS`/`%dA` label hashes (UTF-8 or UTF-16LE) |
+| `0x0375D280` | Removed: the plain string wrapper missed the dictionary/LocalizedText paths and conflicted with VISE `text_set` existence checks |
+
+Custom AWCs follow the stock container payload order (`0xA3` block table,
+`0x48` descriptor, `0xBD` markers, then `0x55` audio data). The title reads the
+leading metadata region before the data, so placing audio data before the block
+table leaves the runtime block table zeroed and selects only the final block.
 
 The early config hooks use the plugin's own small trampoline because
 `vise_plugin_start_early` has no host table yet; all later hooks use VISE's
@@ -159,7 +192,8 @@ The early config hooks use the plugin's own small trampoline because
 - VISE v1.0.1+ (ABI 1.10) on Windows x64.
 - Game `game_scarlett_master.exe` Xbox/Scarlett 1.0.2.1.
 - Builder: Python 3.10+, `ffmpeg` and `ffprobe`.
-- Optional NumPy for BPM/beat/energy analysis.
+- NumPy recommended for BPM/beat/energy analysis (`beat_sections` and mood
+  markers); without it the builder falls back to a generic 120 BPM grid.
 - Stock config: `audio.rpf` + executable, or decoded `family86.bin` /
   `family166.bin`.
 

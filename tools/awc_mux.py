@@ -245,16 +245,48 @@ def build_music_awc(
     header_size = 16 + 2 * len(streams) + 4 * (len(streams) + 1) + 4 * len(streams)
     header_size += sum(8 * len(tags) for _, tags in streams)
 
-    placed: list[list[tuple[int, int, int]]] = []
+    # Stock AWCs place every metadata payload (0xA3 block table, 0x48
+    # descriptor, 0xBD markers) before the 0x55 audio data, even though the tag
+    # word table keeps descriptor/data/blocks stream order. The title reads
+    # that leading metadata region in one pass, so putting data before the
+    # block table leaves bank+0xD8 zeroed and the block selector always picks
+    # the final block. Match the stock payload order.
+    entries: list[tuple[int, int, bytes]] = []
+    for sid, tags in streams:
+        for kind, payload in tags:
+            entries.append((sid, kind, payload))
+
+    def payload_priority(kind: int) -> int:
+        if kind == TAG_BLOCKS:
+            return 0
+        if kind == TAG_DESCRIPTOR:
+            return 1
+        if kind == TAG_MARKERS:
+            return 2
+        if kind == TAG_DATA:
+            return 9
+        return 3
+
+    ordered = sorted(
+        range(len(entries)),
+        key=lambda index: (payload_priority(entries[index][1]), index),
+    )
+    offsets: dict[tuple[int, int], tuple[int, int]] = {}
     payloads: list[bytes] = []
     at = header_size
-    for _sid, tags in streams:
+    for index in ordered:
+        sid, kind, payload = entries[index]
+        at = (at + 3) & ~3
+        offsets[(sid, kind)] = (at, len(payload))
+        payloads.append(payload)
+        at += len(payload)
+
+    placed: list[list[tuple[int, int, int]]] = []
+    for sid, tags in streams:
         row = []
         for kind, payload in tags:
-            at = (at + 3) & ~3
-            row.append((kind, len(payload), at))
-            payloads.append(payload)
-            at += len(payload)
+            rel, size = offsets[(sid, kind)]
+            row.append((kind, size, rel))
         placed.append(row)
 
     out = bytearray(b"ADAT")

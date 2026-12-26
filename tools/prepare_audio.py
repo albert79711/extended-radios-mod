@@ -14,20 +14,24 @@ layout the builder consumes:
 
 For every audio file this tool writes a prepared copy to the target tree:
 
-* leading/trailing silence is trimmed,
-* a short fade-out is applied (clamped to half of the track),
+* optional leading/trailing silence trimming (``--trim``, off by default),
+* optional fade-out (``--fade-out`` seconds, 0/off by default),
 * the whole track is loudness-normalised to the native-reference median (or
   the built-in default when too few references exist),
 * the prepared file is 48 kHz stereo (the native AWC profile),
 * an existing ``<stem>.meta`` is copied with its markers unchanged (a stored
-  duration field is refreshed to the prepared file), and
+  duration field is refreshed to the prepared file),
 * when no sidecar exists, ``tools/analyze_audio.py`` writes one next to the
-  prepared audio. If NumPy/analyzer is unavailable, a minimal sidecar with
-  title/artist/duration is written and the builder uses its generic fallback
-  markers.
+  prepared audio with sparse native-shaped ``markers.beat_sections`` (and
+  mood/DJ markers), and
+* with ``--reanalyze``, existing sidecars are replaced with fresh analysis
+  while the prepared audio itself is left untouched. If NumPy/analyzer is
+  unavailable, a minimal sidecar with title/artist/duration is written and the
+  builder uses its generic fallback markers.
 
-Existing target files and sidecars are kept unless ``--overwrite`` is passed,
-so the command is safe to re-run after adding tracks or fixing a sidecar.
+Prepared audio and sidecars are kept unless ``--overwrite`` or ``--reanalyze``
+is passed, so the command is safe to re-run after adding tracks or fixing a
+sidecar.
 
 Examples:
 
@@ -83,7 +87,7 @@ DEFAULT_TARGET_TP = -1.0
 DEFAULT_TARGET_LRA = 11.0
 DEFAULT_SILENCE_DB = -50.0
 DEFAULT_SILENCE_PAD = 0.03
-DEFAULT_FADE_OUT = 2.0
+DEFAULT_FADE_OUT = 0.0
 # A single native reference may be an outlier. Require a small spread before
 # letting --target-lufs/--target-tp auto use its median.
 MIN_REFERENCE_TRACKS = 3
@@ -363,6 +367,7 @@ def write_analyzed_meta(source: Path, prepared: Path) -> Path:
     result = analyze_audio.analyze(
         prepared,
         include_beats=False,
+        include_beat_sections=True,
         include_sections=True,
         section_beats=64,
         max_beats=8192,
@@ -465,7 +470,20 @@ def process_one(
         result["status"] = "written"
 
     meta_target = destination.with_suffix(".meta")
-    if not meta_target.exists():
+    if args.analyze and analyze_audio is not None and args.reanalyze:
+        try:
+            write_analyzed_meta(source, destination)
+            result["meta"] = "reanalyzed"
+        except PrepareError as exc:
+            if not meta_target.exists():
+                note = f"analyzer failed: {exc}"
+                write_minimal_meta(source, destination, note)
+                result["meta"] = "minimal"
+                result["meta_error"] = note
+            else:
+                result["meta"] = "kept"
+                result["meta_error"] = f"analyzer failed: {exc}"
+    elif not meta_target.exists():
         if args.analyze and analyze_audio is not None:
             try:
                 write_analyzed_meta(source, destination)
@@ -511,12 +529,18 @@ def main(argv: list[str] | None = None) -> int:
         help="process only this station folder (repeatable)",
     )
     ap.add_argument("--overwrite", action="store_true", help="rewrite existing prepared audio")
-    ap.add_argument("--no-trim", dest="trim", action="store_false", default=True)
-    ap.add_argument("--no-fade-out", dest="fade_out", action="store_const", const=0.0, default=DEFAULT_FADE_OUT)
+    ap.add_argument("--trim", dest="trim", action="store_true", default=False,
+                    help="trim leading/trailing near-silence (default: off)")
+    ap.add_argument("--no-trim", dest="trim", action="store_false",
+                    help="do not trim silence (default)")
+    ap.add_argument("--no-fade-out", dest="fade_out", action="store_const", const=0.0, default=DEFAULT_FADE_OUT,
+                    help="disable fade-out (default)")
     ap.add_argument("--fade-out", dest="fade_out", type=float, default=DEFAULT_FADE_OUT,
-                    help=f"fade-out seconds before the end (clamped; default {DEFAULT_FADE_OUT})")
-    ap.add_argument("--silence-db", type=float, default=DEFAULT_SILENCE_DB)
-    ap.add_argument("--silence-pad", type=float, default=DEFAULT_SILENCE_PAD)
+                    help=f"fade-out seconds before the end, clamped (default: {DEFAULT_FADE_OUT:g}, disabled)")
+    ap.add_argument("--silence-db", type=float, default=DEFAULT_SILENCE_DB,
+                    help="silence threshold for --trim")
+    ap.add_argument("--silence-pad", type=float, default=DEFAULT_SILENCE_PAD,
+                    help="silence padding retained with --trim")
     ap.add_argument(
         "--target-lufs",
         default="auto",
@@ -545,6 +569,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--no-analyze", dest="analyze", action="store_false", default=True,
                     help="do not generate missing .meta sidecars")
+    ap.add_argument("--reanalyze", action="store_true",
+                    help="replace existing .meta sidecars with fresh DSP analysis")
     ap.add_argument("--jobs", type=int, default=0, help="parallel files (0 = auto, up to 4)")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)

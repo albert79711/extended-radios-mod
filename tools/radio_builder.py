@@ -342,7 +342,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ini", help="plugin INI (default: beside --plugin)")
     ap.add_argument("--jobs", type=int, default=None, help="parallel jobs (default: auto)")
     ap.add_argument("--encoder", choices=("auto", "ffmpeg", "libopus"), default=None)
-    ap.add_argument("--fade-out", type=float, default=None, help="fade-out seconds (default: 2.0)")
+    ap.add_argument("--fade-out", type=float, default=None, help="fade-out seconds (default: 0, disabled)")
     ap.add_argument("--target-lufs", default=None, help="loudness target or auto")
     ap.add_argument("--no-analyze", action="store_true", help="do not generate missing .meta")
     ap.add_argument("--skip-decode", action="store_true", help="skip AWC decode validation")
@@ -463,7 +463,7 @@ def main(argv: list[str] | None = None) -> int:
         return bool(value) if isinstance(value, bool) else default
 
     overwrite = args.overwrite or cfg_bool("overwrite", False)
-    fade_out = args.fade_out if args.fade_out is not None else cfg_float("fade_out", 2.0)
+    fade_out = args.fade_out if args.fade_out is not None else cfg_float("fade_out", 0.0)
     target_lufs = args.target_lufs or str(settings.get("target_lufs") or "auto")
     analyze = False if args.no_analyze else cfg_bool("analyze", True)
     jobs = args.jobs if args.jobs is not None else cfg_int("jobs")

@@ -8,8 +8,8 @@ plugin/
   vendor/vise/            VISE ABI headers copied from VISE v1.0.1+ (MIT)
   CMakeLists.txt          optional CMake/MSVC build
 tools/                    end-user converter + native resource builder
-  prepare_audio.py        trim/fade/normalize + analyze sidecars
-  analyze_audio.py        BPM/beat_sections/energy/transitions
+  prepare_audio.py        normalize + optional trim/fade + analyze/reanalyze sidecars
+  analyze_audio.py        tempo, tracked-beat beat_sections, energy/transitions
   radio_meta.py           sidecar schema + beat-section helper
   awc_mux.py              ADAT/Opus AWC container + marker writer
   make_awc_from_audio.py  ffmpeg + Opus encoder port
@@ -50,6 +50,11 @@ python3 tools/build_bundle.py \
   --stock-dir stock
 ```
 
+`prepare_audio.py` leaves source timing intact by default: loudness normalization
+and 48 kHz stereo conversion are applied, but silence trimming (`--trim`) and
+fade-out (`--fade-out <seconds>`) are opt-in. Use trimming only for tracks with
+unreasonably long near-silence.
+
 Example with only local decoded stock:
 
 ```sh
@@ -73,6 +78,46 @@ Output layout is the VISE overlay described in the root README. The builder
 validates native resources, key ordering, alignment, station counts,
 `stream_name_id`, provider durations and index serialization before reporting
 success.
+
+Custom AWC tag payloads must use the stock layout order: `0xA3` block table,
+`0x48` descriptor, `0xBD` markers, then `0x55` audio data. The title reads the
+leading metadata region before audio data, so data placed before the block
+table leaves the runtime block table zeroed and selects only the final block.
+`tools/awc_mux.py` enforces this ordering when building AWCs.
+
+### Beat metadata pipeline
+
+`tools/analyze_audio.py` now emits `markers.beat_sections` (sparse native
+sections: start seconds + beats until the next section) from the tracked beat
+grid. `prepare_audio.py` requests only the sparse sections, not the dense
+`markers.beats` array:
+
+```sh
+python3 tools/prepare_audio.py library/music library-work/prepared --reanalyze
+```
+
+Useful analyzer controls when inspecting a track:
+
+```sh
+python3 tools/analyze_audio.py song.mp3 --no-beats -o song.meta.json
+python3 tools/analyze_audio.py song.mp3 --no-beat-sections -o song.meta.json
+python3 tools/analyze_audio.py song.mp3 --section-beats 32 --section-tolerance 0.08
+```
+
+`--no-beats` suppresses only the dense expanded beat grid; `--no-beat-sections`
+suppresses the sparse sections. `--section-beats` is the maximum beats per
+section and `--section-tolerance` is the maximum deviation (seconds) from
+linear beat spacing before a section is split. Re-running `prepare_audio.py`
+with `--reanalyze` rewrites sidecars but leaves existing prepared audio alone;
+`--overwrite` is only needed to re-encode audio.
+
+The analyzer is best-effort: its tempo estimate can choose a half/double-time
+octave on ambiguous songs, and it tracks one global tempo rather than native
+editorial half-time/silence changes. For example, current `Tigerlily`
+sidecars keep the 142.4 BPM reading and only mention 71.2 BPM as a half-time
+ambiguity note. Regenerated sidecars are suitable starting
+data; tracks used for exact dance reactions should be reviewed and their
+`markers.beat_sections` edited by hand when needed (see `docs/song-meta.md`).
 
 ## Developer sample smoke test
 

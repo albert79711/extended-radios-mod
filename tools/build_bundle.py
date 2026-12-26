@@ -1262,8 +1262,11 @@ def write_native_index(
         duration_ms = int(song["duration_ms"])
         bpm = song.get("bpm")
         bpm_milli = int(round(float(bpm) * 1000)) if bpm else 0
-        title_label = joaat(f"{text_id}S")
-        artist_label = joaat(f"{text_id}A")
+        # The runtime label lookup hashes "%dS" / "%dA" with the game's
+        # case-insensitive joaat (0x4FC2180). family86_clone.joaat is the
+        # case-sensitive UTF-8 variant used for internal synthetic keys.
+        title_label = awc_mux.joaat(f"{text_id}S")
+        artist_label = awc_mux.joaat(f"{text_id}A")
         leaf_off, leaf_len = add_string(name)
         title_off, title_len = add_string(title)
         artist_off, artist_len = add_string(artist)

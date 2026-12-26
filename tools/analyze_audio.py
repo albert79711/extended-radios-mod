@@ -18,9 +18,15 @@ Pipeline (all pure NumPy):
    mild 120 BPM prior.  Each candidate is also scored against the onset
    envelope with a phase-comb search and against its own DP beat path
    (coverage/strength/alternation) to reject unrelated third-level artefacts.
+   A near-tied double-time candidate is down-ranked in favour of its slower
+   octave so eighth-note subdivisions are not read as the dance pulse.
 4. Beats are tracked with an Ellis-style dynamic program (log-interval
    transition penalty) at the chosen tempo.  The downbeat phase is chosen from
-   low-band accents, assuming 4/4.
+   low-band accents, assuming 4/4.  Tracked beats are compressed into native
+   sparse BEAT sections: section start time and the integer beat count until
+   the next marker, split on tempo/phase deviation or the maximum section
+   length.  This is best-effort; silent/half-time sections and tempo octave
+   choices may need manual review (see docs/song-meta.md).
 5. An RMS/spectral-flux/high-frequency intensity curve is mapped to
    LOW/MEDIUM/HIGH with quantile thresholds and hysteresis.
 6. Intro/outro are the first/last sustained contents above a noise floor.
@@ -55,6 +61,7 @@ MIN_BPM = 40.0
 MAX_BPM = 220.0
 DEFAULT_PRIOR_BPM = 120.0
 DEFAULT_SECTION_BEATS = 64
+DEFAULT_SECTION_TOLERANCE_S = 0.08
 DEFAULT_MAX_BEATS = 8_192
 
 
@@ -458,6 +465,31 @@ def estimate_tempo(onset: np.ndarray, sample_rate: int) -> TempoResult:
             eligible = candidates
     original_best = max(candidates, key=lambda item: item.score)
     chosen = max(eligible, key=lambda item: item.score)
+    notes: list[str] = []
+    # A fast grid is often the eighth-note subdivision of the musical beat.
+    # When a half-time candidate is an octave below and is effectively tied on
+    # the raw score, prefer the slower pulse.  Clear double-time tracks (DnB,
+    # punk, fast dance) keep a larger score lead and are not flipped.
+    half_time_choice = None
+    if chosen.bpm >= 150.0:
+        for other in candidates:
+            if other is chosen or other.bpm < 60.0:
+                continue
+            ratio = chosen.bpm / other.bpm
+            if (
+                1.85 <= ratio <= 2.15
+                and other.score >= chosen.score * 0.975
+                and max_metrical > 1e-6
+                and other.metrical >= 0.45 * max_metrical
+            ):
+                half_time_choice = other
+                break
+    if half_time_choice is not None:
+        chosen = half_time_choice
+        notes.append(
+            f"metrical-level tie-break preferred {chosen.bpm:.1f} BPM over the "
+            "near-equal double-time reading"
+        )
     candidates = [chosen] + [item for item in candidates if item is not chosen]
 
     # Snap to the nearest ACF peak within 4 % so the returned value is a
@@ -483,7 +515,6 @@ def estimate_tempo(onset: np.ndarray, sample_rate: int) -> TempoResult:
     comb_strength = comb_chosen / comb_max if comb_max > 1e-9 else 0.0
     confidence = float(np.clip(0.45 * acf_strength + 0.30 * comb_strength + 0.25 * margin, 0.0, 1.0))
 
-    notes: list[str] = []
     if chosen is not original_best and original_best.score > chosen.score * 1.05:
         notes.append(
             f"metrical-level gate preferred {chosen.bpm:.1f} BPM over the raw "
@@ -927,31 +958,68 @@ def detect_sections(
 # ---------------------------------------------------------------------------
 
 
+def _beat_section_error(
+    beat_times: np.ndarray,
+    start: int,
+    end: int,
+) -> float:
+    """Max deviation (seconds) from linear beat spacing for beats start..end-1."""
+    count = end - start
+    if count <= 1:
+        return 0.0
+    span = float(beat_times[end] - beat_times[start])
+    if span <= 0.0:
+        return float("inf")
+    step = span / float(count)
+    worst = 0.0
+    for k in range(1, count):
+        predicted = float(beat_times[start]) + float(k) * step
+        worst = max(worst, abs(float(beat_times[start + k]) - predicted))
+    return worst
+
+
 def _beat_sections(
     beat_times: np.ndarray,
     downbeat: int,
     section_beats: int,
+    tolerance_s: float = DEFAULT_SECTION_TOLERANCE_S,
 ) -> list[dict[str, Any]]:
-    """Build native-shaped sparse BEAT sections from the tracked grid."""
+    """Compress tracked beats into native-shaped sparse BEAT sections.
+
+    Each section is encoded as its start time and the integer number of beats
+    until the next section marker.  The native consumer reconstructs beats by
+    interpolating between markers, so a section is split when actual tracked
+    beats deviate from linear spacing (tempo drift or a pulse change) or when
+    the section reaches ``section_beats``.  The final tracked beat gets its own
+    one-beat marker, matching the native trailing section.
+    """
     if beat_times.size < 2 or section_beats < 1:
         return []
+    n = int(beat_times.size)
     sections: list[dict[str, Any]] = []
-
-    # Sections start at the first tracked beat.  A pickup from 0.0 to that beat
-    # would imply a different BPM for the intro, so it is deliberately omitted;
-    # the leading intro simply has no BEAT record.
-    start = max(0, min(int(downbeat), beat_times.size - 1))
-    if start > 0:
-        sections.append({"at": round(float(beat_times[0]), 3), "beats": int(start)})
-
-    index = start
-    while index < beat_times.size:
-        stop = min(index + section_beats, beat_times.size)
-        count = stop - index
-        if count <= 0:
-            break
-        sections.append({"at": round(float(beat_times[index]), 3), "beats": int(count)})
-        index = stop
+    index = 0
+    while index < n - 1:
+        limit = min(n - 1, index + section_beats)
+        valid: list[int] = []
+        for end in range(index + 1, limit + 1):
+            if _beat_section_error(beat_times, index, end) <= tolerance_s:
+                valid.append(end)
+        if not valid:
+            valid = [index + 1]
+        aligned = [
+            end
+            for end in valid
+            if end == n - 1 or (end >= downbeat and (end - downbeat) % 4 == 0)
+        ]
+        end = max(aligned) if aligned else max(valid)
+        sections.append(
+            {
+                "at": round(float(beat_times[index]), 3),
+                "beats": int(end - index),
+            }
+        )
+        index = end
+    sections.append({"at": round(float(beat_times[n - 1]), 3), "beats": 1})
     return sections
 
 
@@ -959,8 +1027,10 @@ def analyze(
     path: Path,
     *,
     include_beats: bool = True,
+    include_beat_sections: bool = True,
     include_sections: bool = True,
     section_beats: int = DEFAULT_SECTION_BEATS,
+    section_tolerance_s: float = DEFAULT_SECTION_TOLERANCE_S,
     max_beats: int = DEFAULT_MAX_BEATS,
     sample_rate: int = SAMPLE_RATE,
 ) -> dict[str, Any]:
@@ -983,10 +1053,12 @@ def analyze(
     beats = refine_beats(beats, onset, period_frames) if beats.size else beats
     beat_times = spec.times[beats] if beats.size else np.array([], dtype=np.float64)
 
-    # Keep the grid inside the detected content region.
+    # Native beat maps cover the whole song (including quiet lead-ins and
+    # outros), so keep every tracked beat inside the decoded duration.  The
+    # detected intro/outro values remain as mood markers only.
     intro, outro, level_info = detect_intro_outro(samples, sample_rate)
     if beat_times.size:
-        keep = (beat_times >= max(0.0, intro - 0.10)) & (beat_times <= min(duration, outro + 0.10))
+        keep = (beat_times >= 0.0) & (beat_times <= duration)
         beat_times = beat_times[keep]
         beats = beats[keep]
 
@@ -1056,6 +1128,12 @@ def analyze(
         "intro": intro,
         "outro": outro,
     }
+    if include_beat_sections and beat_times.size:
+        sections_out = _beat_sections(
+            beat_times, downbeat, section_beats, section_tolerance_s
+        )
+        if sections_out:
+            markers["beat_sections"] = sections_out
     if include_beats and beat_times.size:
         if beat_times.size <= max_beats:
             markers["beats"] = [round(float(t), 3) for t in beat_times]
@@ -1064,9 +1142,6 @@ def analyze(
                 f"{beat_times.size} beats exceeds --max-beats {max_beats}; "
                 "markers.beats omitted, beat_sections kept"
             )
-        sections_out = _beat_sections(beat_times, downbeat, section_beats)
-        if sections_out:
-            markers["beat_sections"] = sections_out
     if dj_positions:
         markers["dj"] = dj_positions
 
@@ -1132,13 +1207,27 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("audio", help="audio file (mp3/flac/wav/ogg/opus/m4a/aac)")
     ap.add_argument("-o", "--out", help="write the JSON fragment here (default: stdout)")
     ap.add_argument("--indent", type=int, default=2, help="JSON indent (default: 2)")
-    ap.add_argument("--no-beats", action="store_true", help="do not emit markers.beats/beat_sections")
+    ap.add_argument("--no-beats", action="store_true", help="do not emit the dense markers.beats grid")
+    ap.add_argument(
+        "--no-beat-sections",
+        action="store_true",
+        help="do not emit markers.beat_sections (sparse native-shaped sections)",
+    )
     ap.add_argument("--no-sections", action="store_true", help="skip section/DJ detection")
     ap.add_argument(
         "--section-beats",
         type=int,
         default=DEFAULT_SECTION_BEATS,
-        help=f"beats per sparse beat section (default: {DEFAULT_SECTION_BEATS})",
+        help=f"maximum beats per sparse beat section (default: {DEFAULT_SECTION_BEATS})",
+    )
+    ap.add_argument(
+        "--section-tolerance",
+        type=float,
+        default=DEFAULT_SECTION_TOLERANCE_S,
+        help=(
+            "max beat deviation in seconds before splitting a sparse beat section "
+            f"(default: {DEFAULT_SECTION_TOLERANCE_S:g})"
+        ),
     )
     ap.add_argument(
         "--max-beats",
@@ -1161,14 +1250,18 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--section-beats must be positive")
     if args.max_beats < 1:
         raise SystemExit("--max-beats must be positive")
+    if args.section_tolerance < 0.0:
+        raise SystemExit("--section-tolerance must be non-negative")
     if args.sample_rate < 8_000:
         raise SystemExit("--sample-rate must be at least 8000")
 
     result = analyze(
         path,
         include_beats=not args.no_beats,
+        include_beat_sections=not args.no_beat_sections,
         include_sections=not args.no_sections,
         section_beats=args.section_beats,
+        section_tolerance_s=args.section_tolerance,
         max_beats=args.max_beats,
         sample_rate=args.sample_rate,
     )

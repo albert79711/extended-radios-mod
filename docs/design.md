@@ -53,6 +53,8 @@ resources and append only new records/tables.
    | `0x018718E0` | `0xBD` marker parser | Temporarily substitute the song's compiled marker child (TRACKID/mood/BEAT) for the parse call, then restore the original bytes immediately; if no write slot is available, inject TRACKID and beat timelines directly into the program vectors |
    | `0x043B23B0` | stream block schedule | For custom stream ids, replace a duration-end event time with `0.0` so a preload/fresh track does not select only the final AWC block; traces custom calls to `extended-radios.log` |
    | `0x0375D280` | text lookup | Serve custom title/artist strings directly for `joaat("<text_id>S/A")` (post-init, after LMB's code-page rewrites) |
+   | `0x000FC1B0` | stream build diagnostics | Log each custom sound's selected block and byte range before the stream voice is built |
+   | `0x04F99710` | sound state diagnostics | Log custom sound state/range changes (start -> playing -> stopping/done) |
 
    Runtime diagnostics go to `extended-radios.log` beside the plugin (and are
    mirrored to the VISE host log). The plugin also starts a minimal file log in

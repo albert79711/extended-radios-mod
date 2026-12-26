@@ -47,7 +47,7 @@
 #include <vector>
 
 #ifndef EXTENDED_RADIOS_VERSION
-#define EXTENDED_RADIOS_VERSION "0.17.3"
+#define EXTENDED_RADIOS_VERSION "0.17.4"
 #endif
 
 namespace {
@@ -60,6 +60,8 @@ constexpr uint64_t kRvaConfigSize       = 0x01331670ull;
 constexpr uint64_t kRvaConfigRead       = 0x00314330ull;
 constexpr uint64_t kRvaTextLookup       = 0x0375D280ull;
 constexpr uint64_t kRvaNameById         = 0x00048D80ull;
+constexpr uint64_t kRvaStreamBuild      = 0x000FC1B0ull;
+constexpr uint64_t kRvaSoundState       = 0x04F99710ull;
 constexpr uint64_t kRvaDeviceOpen       = 0x02A89670ull;
 constexpr uint64_t kRvaMarkerParse      = 0x018718E0ull;
 constexpr uint64_t kRvaBlockSchedule    = 0x043B23B0ull;
@@ -90,6 +92,13 @@ constexpr uint8_t kExpectedConfigRead[] = {
 constexpr uint8_t kExpectedTextLookup[] = {
     0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40,
     0x45, 0x31, 0xC9, 0x31, 0xF6,
+};
+constexpr uint8_t kExpectedStreamBuild[] = {
+    0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x50, 0x01, 0x00, 0x00, 0x48, 0xC7,
+};
+constexpr uint8_t kExpectedSoundState[] = {
+    0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x41, 0x0C, 0x83, 0xF8,
+    0x01,
 };
 constexpr uint8_t kExpectedNameById[] = {
     0x56, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xCE,
@@ -192,6 +201,8 @@ using ConfigSizeFn = uint64_t(uint64_t, uint32_t);
 using ConfigReadFn = int32_t(uint64_t, uint64_t, void*, uint32_t);
 using TextLookupFn = const char*(void*, uint32_t, uint8_t);
 using NameByIdFn = const char*(uint32_t);
+using StreamBuildFn = void(uint64_t);
+using SoundStateFn = void(uint64_t);
 using DeviceOpenFn = uint64_t(uint64_t, const char*, uint64_t, uint64_t, uint64_t);
 using MarkerParseFn = void(uint64_t);
 using BlockScheduleFn = void(uint64_t, uint64_t);
@@ -208,6 +219,8 @@ ConfigSizeFn* g_orig_config_size = nullptr;
 ConfigReadFn* g_orig_config_read = nullptr;
 TextLookupFn* g_orig_text_lookup = nullptr;
 NameByIdFn* g_orig_name_by_id = nullptr;
+StreamBuildFn* g_orig_stream_build = nullptr;
+SoundStateFn* g_orig_sound_state = nullptr;
 DeviceOpenFn* g_orig_device_open = nullptr;
 MarkerParseFn* g_orig_marker_parse = nullptr;
 BlockScheduleFn* g_orig_block_schedule = nullptr;
@@ -1482,6 +1495,137 @@ void block_schedule_detour(uint64_t bank, uint64_t event)
 }
 
 // ---------------------------------------------------------------------------
+// Stream build / sound state diagnostics
+// ---------------------------------------------------------------------------
+
+void stream_build_detour(uint64_t sound)
+{
+    auto* original = g_orig_stream_build;
+    if (original == nullptr) {
+        return;
+    }
+    if (sound >= 0x10000u) {
+        static std::atomic<uint32_t> build_logs{0};
+        uint32_t id = 0;
+        if (read_u32(sound + 4u, id)) {
+            const auto found = g_rt.by_name_id.find(id);
+            if (found != g_rt.by_name_id.end() && build_logs.fetch_add(1u) < 256u) {
+                uint32_t block = 0, base = 0, max_len = 0, stride = 0, state = 0;
+                uint8_t voice = 0, release = 0;
+                uint64_t ptr = 0;
+                read_u32(sound + 8u, block);
+                read_u32(sound + 0x90u, base);
+                read_u32(sound + 0x94u, max_len);
+                read_u32(sound + 0x98u, stride);
+                read_u64(sound + 0xA0u, ptr);
+                read_u8(sound + 0xA8u, voice);
+                read_u8(sound + 0xAAu, release);
+                read_u32(sound + 0xCu, state);
+                const uint64_t range_offset = block == 0xFFFFFFFFu
+                                                  ? 0ull
+                                                  : static_cast<uint64_t>(base) +
+                                                        static_cast<uint64_t>(stride) *
+                                                            static_cast<uint64_t>(block);
+                const uint32_t range_len = stride != 0u ? stride : max_len;
+                char line[383]{};
+                std::snprintf(line, sizeof(line),
+                              "[voice] build sound=0x%llx id=0x%08x leaf=%s state=%u voice=%u "
+                              "block=%d base=0x%x max_len=0x%x stride=0x%x ptr=0x%llx "
+                              "range_offset=0x%llx range_len=0x%x release=%u",
+                              static_cast<unsigned long long>(sound), id,
+                              found->second->leaf.c_str(), state,
+                              static_cast<unsigned>(voice), static_cast<int32_t>(block), base,
+                              max_len, stride, static_cast<unsigned long long>(ptr),
+                              static_cast<unsigned long long>(range_offset), range_len,
+                              static_cast<unsigned>(release));
+                log_line(VISE_LOG_INFO, line);
+            }
+        }
+    }
+    original(sound);
+}
+
+struct SoundSnapshot {
+    uint32_t state = 0;
+    uint32_t block = 0;
+    uint32_t base = 0;
+    uint32_t len = 0;
+    uint32_t stride = 0;
+    uint64_t ptr = 0;
+    uint8_t voice = 0;
+    uint8_t release = 0;
+    bool operator==(const SoundSnapshot& other) const noexcept
+    {
+        return state == other.state && block == other.block && base == other.base &&
+               len == other.len && stride == other.stride && ptr == other.ptr &&
+               voice == other.voice && release == other.release;
+    }
+};
+
+SoundSnapshot read_sound_snapshot(uint64_t sound) noexcept
+{
+    SoundSnapshot snap{};
+    read_u32(sound + 0xCu, snap.state);
+    read_u32(sound + 8u, snap.block);
+    read_u32(sound + 0x90u, snap.base);
+    read_u32(sound + 0x94u, snap.len);
+    read_u32(sound + 0x98u, snap.stride);
+    read_u64(sound + 0xA0u, snap.ptr);
+    read_u8(sound + 0xA8u, snap.voice);
+    read_u8(sound + 0xAAu, snap.release);
+    return snap;
+}
+
+void sound_state_detour(uint64_t sound)
+{
+    auto* original = g_orig_sound_state;
+    if (original == nullptr) {
+        return;
+    }
+    if (sound >= 0x10000u) {
+        uint32_t id = 0;
+        read_u32(sound + 4u, id);
+        const auto found = g_rt.by_name_id.find(id);
+        if (found != g_rt.by_name_id.end()) {
+            static std::mutex state_mutex;
+            static std::unordered_map<uint64_t, SoundSnapshot> state_cache;
+            static std::atomic<uint32_t> state_logs{0};
+            const SoundSnapshot pre = read_sound_snapshot(sound);
+            original(sound);
+            const SoundSnapshot post = read_sound_snapshot(sound);
+            bool changed = false;
+            {
+                std::lock_guard<std::mutex> lock(state_mutex);
+                auto it = state_cache.find(sound);
+                if (it == state_cache.end() || !(it->second == post)) {
+                    changed = true;
+                    if (state_cache.size() >= 4096u) {
+                        state_cache.clear();
+                    }
+                    state_cache[sound] = post;
+                }
+            }
+            if (changed && state_logs.fetch_add(1u) < 512u) {
+                char line[383]{};
+                std::snprintf(line, sizeof(line),
+                              "[voice] state sound=0x%llx id=0x%08x leaf=%s state=%u->%u "
+                              "voice=%u block=%d base=0x%x len=0x%x stride=0x%x ptr=0x%llx "
+                              "release=%u",
+                              static_cast<unsigned long long>(sound), id,
+                              found->second->leaf.c_str(), pre.state, post.state,
+                              static_cast<unsigned>(post.voice), static_cast<int32_t>(post.block),
+                              post.base, post.len, post.stride,
+                              static_cast<unsigned long long>(post.ptr),
+                              static_cast<unsigned>(post.release));
+                log_line(VISE_LOG_INFO, line);
+            }
+            return;
+        }
+    }
+    original(sound);
+}
+
+// ---------------------------------------------------------------------------
 // VISE text labels for custom TRACKID values
 // ---------------------------------------------------------------------------
 
@@ -1835,6 +1979,12 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         const bool block_ok = register_vise_hook(
             api, kRvaBlockSchedule, &block_schedule_detour, &g_orig_block_schedule,
             kExpectedBlockSchedule, sizeof(kExpectedBlockSchedule), "stream block schedule");
+        const bool build_ok = register_vise_hook(
+            api, kRvaStreamBuild, &stream_build_detour, &g_orig_stream_build,
+            kExpectedStreamBuild, sizeof(kExpectedStreamBuild), "stream build");
+        const bool state_ok = register_vise_hook(
+            api, kRvaSoundState, &sound_state_detour, &g_orig_sound_state,
+            kExpectedSoundState, sizeof(kExpectedSoundState), "sound state");
 
         if (api.register_tick(&on_tick, nullptr, &g_rt.tick_handle) != VISE_OK) {
             log_line(VISE_LOG_WARN, "[extended-radios] could not register label tick");
@@ -1846,6 +1996,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         log_target_bytes("name-by-id", kRvaNameById);
         log_target_bytes("device-open", kRvaDeviceOpen);
         log_target_bytes("marker-parse", kRvaMarkerParse);
+        log_target_bytes("stream-build", kRvaStreamBuild);
+        log_target_bytes("sound-state", kRvaSoundState);
         log_line(VISE_LOG_INFO,
                  "[extended-radios] " + std::string(EXTENDED_RADIOS_VERSION) +
                      " ready: " + std::to_string(g_rt.stations.size()) + " stations, " +
@@ -1855,6 +2007,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                      " name=" + (name_ok ? "on" : "off") + " awc=" + (awc_ok ? "on" : "off") +
                      " marker=" + (marker_ok ? "on" : "off") +
                      " block=" + (block_ok ? "on" : "off") +
+                     " build=" + (build_ok ? "on" : "off") +
+                     " state=" + (state_ok ? "on" : "off") +
                      " prefix=\"" + g_rt.custom_song_prefix + "\"");
         return VISE_OK;
     } catch (...) {

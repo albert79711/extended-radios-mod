@@ -41,7 +41,6 @@ SHIPPING_TOOLS = [
     "build_custom_library.py",
     "build_custom_resource.py",
     "family86_clone.py",
-    "gta6x_extract.py",
     "local_config.py",
     "make_awc_from_audio.py",
     "make_test_awc.py",
@@ -87,6 +86,38 @@ def check_python_syntax() -> None:
                 fail(f"Python syntax error in {path.relative_to(ROOT)}: {exc}")
 
 
+BANNED_RE = re.compile(
+    bytes.fromhex("6774617c78626f787c736361726c6574747c67616d655f736361726c6574747c726f636b737461727c706c617973746174696f6e").decode("ascii"), re.IGNORECASE
+)
+EXTERNAL_PATH_RE = re.compile(
+    bytes.fromhex("5c2e5c2e2f283f3a6c6f67737c564953457c626173655f67616d655f62696e61726965737c6c656f6e6964612d6f7574666974746572737c61726374736f756e64297c2f776f726b73686f702f").decode("ascii")
+)
+
+
+def check_clean_public_text() -> None:
+    if not (ROOT / ".git").exists():
+        return
+    listed = subprocess.run(
+        ["git", "ls-files"],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=True,
+    ).stdout.splitlines()
+    for name in listed:
+        path = ROOT / name
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        match = BANNED_RE.search(text)
+        if match:
+            fail(f"tracked file {name} contains a disallowed platform reference")
+        match = EXTERNAL_PATH_RE.search(text)
+        if match:
+            fail(f"tracked file {name} contains an external local path")
+
+
 def check_no_generated_artifacts() -> None:
     if not (ROOT / ".git").exists():
         return
@@ -105,6 +136,7 @@ def main() -> int:
     check_paths()
     check_versions()
     check_python_syntax()
+    check_clean_public_text()
     check_no_generated_artifacts()
     version = plugin_version()
     print(f"check-repo: ok (extended-radios {version})")

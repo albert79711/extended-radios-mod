@@ -61,9 +61,8 @@ TOKEN_ENV_VARS = ("FORGEJO_TOKEN", "EXTENDED_RADIOS_RELEASE_TOKEN")
 TOKEN_FILE = Path.home() / ".config" / "extended-radios" / "release-token"
 USER_AGENT = "extended-radios-release/1.0"
 
-# Only the tools needed by the end-user prepare/build path (plus legacy gta6x
-# extraction for explicit fallback). Developer/research scripts live in
-# devtools/ and are not shipped.
+# Only the tools needed by the end-user prepare/build path. Developer/research
+# scripts live in devtools/ and are not shipped.
 TOOL_FILES = [
     "analyze_audio.py",
     "awc_mux.py",
@@ -71,7 +70,6 @@ TOOL_FILES = [
     "build_custom_library.py",
     "build_custom_resource.py",
     "family86_clone.py",
-    "gta6x_extract.py",
     "local_config.py",
     "make_awc_from_audio.py",
     "make_test_awc.py",
@@ -139,8 +137,8 @@ This folder builds a custom radio library and a mods-ready bundle from your
 music files. No game archives are modified; stock songs stay in the rotation.
 
 1. Where to put this folder
-   Extract `radios-builder` into your game folder next to the game executable
-   and `audio.rpf`, for example:
+   Extract `radios-builder` into your game folder beside `audio.rpf`, for
+   example:
 
        <game>\\radios-builder\\
 
@@ -191,19 +189,18 @@ music files. No game archives are modified; stock songs stay in the rotation.
    lines in `extended-radios.log` beside the plugin if a song is missing.
 
 Requirements
-- VISE v1.0.1 or newer, Windows game build 1.0.2.1.
+- VISE upstream (supported title build 1.0.2.1).
 - Python 3.10 or newer on PATH.
 - ffmpeg and ffprobe on PATH.
 - Optional: NumPy (`python -m pip install numpy`) for BPM/beat/energy analysis.
   Without it, minimal sidecars and generic 120 BPM markers are used.
-- Stock config: the game folder (audio.rpf + game_scarlett_master.exe) is used
+- Stock config: the game folder (audio.rpf and the title executable) is used
   by the native RPF reader. If you already have decoded family86.bin and
   family166.bin, point `stock_dir` at them in builder.config.json.
 
 Configuration (builder.config.json)
 - source_dir, prepared_dir, out_dir: builder input/working/output paths.
 - game_dir, stock_dir: game or decoded stock config location.
-- gta6x_dir: optional legacy gta6x checkout (only if you explicitly use it).
 - native_ref_dir: optional native loudness references.
 - encoder, jobs, fade_out, target_lufs, analyze, skip_decode, keep_build,
   overwrite: build options saved by the interactive builder.
@@ -473,12 +470,12 @@ Assets:
 - `extended-radios-builder-{version}.zip` — packaged `radios-builder` folder for building custom station libraries.
 
 Quick start:
-1. Extract `radios-builder` into the game folder next to `game_scarlett_master.exe` and `audio.rpf`.
+1. Extract `radios-builder` into the game folder beside `audio.rpf`.
 2. Add songs under `library/music/<station>/`.
 3. Run `Build Radio Library.cmd`.
 4. Copy the contents of `library-work/dist/` into your VISE runner folder.
 
-Targets Xbox/Scarlett 1.0.2.1. See the repository README and `docs/known-issues.md` for requirements and known issues.
+For the supported title build 1.0.2.1. See the repository README for requirements.
 """
 
 

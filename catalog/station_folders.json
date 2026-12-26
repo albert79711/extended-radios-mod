@@ -1,6 +1,6 @@
 {
  "format": "extended-radios.station-folders/1",
- "source": "gta6x/data/radio_catalog.json + catalog/radio_stations.json",
+ "source": "explorer data + catalog/radio_stations.json",
  "stations": {
   "afrobank_fm": {
    "name": "AfroBank FM",

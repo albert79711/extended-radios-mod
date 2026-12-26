@@ -111,10 +111,7 @@ editorial beat maps:
 - Existing generated sidecars are therefore best-effort automatic maps. For a
   track where dance/beat reactions must be exact, inspect the sidecar and edit
   `markers.beat_sections` manually (or supply an analyzed native-style map);
-  the builder will use it directly. For example, the current `Tigerlily`
-  sidecars are detected at 142.4 BPM with a note that 71.2 BPM is a plausible
-  half-time reading; the analyzer does not automatically switch to that
-  half-time interpretation.
+  the builder will use it directly.
 
 ## Marker mapping
 

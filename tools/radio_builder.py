@@ -217,8 +217,17 @@ def validate_stock_dir(path: Path) -> bool:
     return (path / "family86.bin").is_file() and (path / "family166.bin").is_file()
 
 
+def find_title_executable(path: Path) -> Path | None:
+    if not path.is_dir():
+        return None
+    candidates = [item for item in path.glob("*.exe") if item.is_file()]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item: item.stat().st_size)
+
+
 def validate_game_dir(path: Path) -> bool:
-    return (path / "audio.rpf").is_file() and (path / "game_scarlett_master.exe").is_file()
+    return (path / "audio.rpf").is_file() and find_title_executable(path) is not None
 
 
 def choose_stock(args: argparse.Namespace, interactive: bool) -> tuple[str, Path]:
@@ -230,7 +239,7 @@ def choose_stock(args: argparse.Namespace, interactive: bool) -> tuple[str, Path
     if args.game_dir:
         path = Path(args.game_dir).expanduser().resolve()
         if not validate_game_dir(path):
-            raise SystemExit(f"--game-dir {path} needs audio.rpf and game_scarlett_master.exe")
+            raise SystemExit(f"--game-dir {path} needs audio.rpf and a title executable")
         return "game", path
 
     configured_stock = configured_stock_dir()
@@ -263,7 +272,7 @@ def choose_stock(args: argparse.Namespace, interactive: bool) -> tuple[str, Path
         must_exist=True,
     )
     if not validate_game_dir(game):
-        raise SystemExit(f"{game} does not contain audio.rpf + game_scarlett_master.exe")
+        raise SystemExit(f"{game} does not contain audio.rpf and a title executable")
     return "game", game
 
 
@@ -337,7 +346,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--prepared", help="prepared working tree")
     ap.add_argument("--out", help="bundle output folder")
     ap.add_argument("--stock-dir", help="folder with decoded family86.bin/family166.bin")
-    ap.add_argument("--game-dir", help="game folder with audio.rpf + game_scarlett_master.exe")
+    ap.add_argument("--game-dir", help="game folder with audio.rpf and a title executable")
     ap.add_argument("--plugin", help="VISE plugin (.asi) to copy into the bundle")
     ap.add_argument("--ini", help="plugin INI (default: beside --plugin)")
     ap.add_argument("--jobs", type=int, default=None, help="parallel jobs (default: auto)")

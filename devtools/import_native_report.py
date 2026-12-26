@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reduce a gta6x native radio report to the compact slot -> AWC table.
+"""Reduce a native radio report to the compact slot -> AWC table.
 
     python3 devtools/import_native_report.py \
         --report native_report.json \
@@ -11,11 +11,7 @@ turn an observed kind-15 slot hash into the stock AWC the engine would load:
     slot hash -> kind-12 bank record id -> stored bank name -> *.awc member
                  (archive offset, size, stream id, provider duration)
 
-The native report is produced by:
-
-    python3 -m gta6x --root <title dir> radio \
-        --exe <title dir>/game_scarlett_master.exe \
-        --config-links --native-out native_report.json
+The native report is produced by the external native radio report tool.
 
 Only metadata is written here. No game audio or binary blobs are copied.
 """
@@ -82,9 +78,9 @@ def reduce_report(report: dict) -> dict:
     return {
         "format": "extended-radios.native-slots/1",
         "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "source": "gta6x native radio report (audio.rpf index + audio config)",
+        "source": "native radio report (audio.rpf index + audio config)",
         "source_archive": report.get("source"),
-        "game_build": "Xbox/Scarlett 1.0.2.1 (game_scarlett_master.exe, timestamp 0x6AF783D4)",
+        "game_build": "title build 1.0.2.1 (timestamp 0x6AF783D4)",
         "notes": [
             "Keys are kind-15 slot hashes observed in the live current-track record.",
             "bankName is the stored kind-12 name; awc is the verified native member name.",
@@ -99,7 +95,7 @@ def reduce_report(report: dict) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--report", required=True, help="gta6x --native-out JSON")
+    parser.add_argument("--report", required=True, help="native-out JSON report")
     parser.add_argument("--out", default="catalog/native_slots.json")
     args = parser.parse_args()
 

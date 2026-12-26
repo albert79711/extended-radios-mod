@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Minimal RPF9 reader / audio-config extractor for build_bundle.py.
 
-This module ports only the subset of the gta6x explorer that the Extended
+This module ports only the subset of the reference explorer that the Extended
 Radios builder needs: read an RPF9 directory (plain or encrypted), decode the
 raw/zlib chunk map of one member, and pull the stock family-86/166 audio
 config out of ``audio.rpf``.  It intentionally does **not** port the broader
@@ -61,8 +61,8 @@ What is not ported
 License / attribution
 ---------------------
 
-The RPF9 reader and cipher below are derived from the MIT-licensed gta6x
-explorer, Copyright (c) 2026 HolyRoses.  The RPF9 cipher, framing and
+The RPF9 reader and cipher below are derived from a MIT-licensed third-party
+explorer implementation, Copyright (c) 2026 HolyRoses.  The RPF9 cipher, framing and
 independent-stream model in that explorer in turn adapt forge9,
 Copyright (c) 2026 nineforge0, commit 4381033b41de3bcddb2ef2c267ceaa14a5ccf5e6
 (MIT).  The original notices follow.  This file as a whole is distributed

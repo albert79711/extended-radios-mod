@@ -19,12 +19,11 @@ Example:
     python3 tools/build_custom_resource.py \
         --family86 family86.bin --family166 family166.bin \
         --station 0x89290e4e --name song1 --seconds 215.5 \
-        --out-dir out/song1 --gta6x /path/to/gta6-explorer
+        --out-dir out/song1
 
 The tool writes `family86_custom.bin`, `family166_custom.bin` and
-`manifest.json`, then validates the new station path and provider duration with
-gta6x when available. Runtime installation of the patched buffers is the next
-step; this tool proves the records themselves are valid.
+`manifest.json`. Runtime installation of the patched buffers is the next step;
+this tool proves the records themselves are valid.
 """
 from __future__ import annotations
 
@@ -443,34 +442,6 @@ def build_family86(
     }
 
 
-def validate(f86: bytes, f166: bytes, station_key: int, name: str, gta6x: str | None) -> str:
-    if gta6x:
-        sys.path.insert(0, gta6x)
-    try:
-        from gta6x.radio_bank_selection import _Directory, parse_provider_index
-        from gta6x.radio_config_stations import parse_resource
-    except ImportError:
-        return "validation skipped: gta6x is not importable"
-    view = parse_provider_index(f166, max_nodes=1_000_000)
-    _Directory(f166, view, 1_000_000)
-    report = parse_resource(
-        f86,
-        select_station_ids=[f"0x{station_key:08x}"],
-        max_nodes=1_000_000,
-        max_aux_entries=1_000_000,
-    )
-    found = [
-        path
-        for path in report.get("paths", [])
-        if (path.get("stored_bank_name") or "").lower() == name.lower()
-    ]
-    return (
-        f"family166 records: {len(view['records'])}; "
-        f"station paths: {len(report.get('paths', []))}; "
-        f"custom path: {'yes' if found else 'no'}"
-    )
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--family86", required=True)
@@ -482,7 +453,6 @@ def main() -> int:
     ap.add_argument("--stream-name-id", default="0x40000000")
     ap.add_argument("--seconds", type=float, default=215.0)
     ap.add_argument("--out-dir", required=True)
-    ap.add_argument("--gta6x", help="optional gta6x checkout for validation")
     args = ap.parse_args()
 
     f86 = Path(args.family86).read_bytes()
@@ -533,7 +503,6 @@ def main() -> int:
                 print(f"  {sub}: {item}")
         else:
             print(f"{key}: {value}")
-    print(validate(new86, new166, int(args.station, 0), name, args.gta6x))
     return 0
 
 

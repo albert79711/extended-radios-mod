@@ -14,8 +14,8 @@ table row points at the new wrapper. The original records are untouched.
         --station 0x89290e4e --donor-bank I_GUESS_THATS_WHY_THEY_CALL_IT_THE_BLUES \
         --name EXTENDED_TEST_SONG --out family86_clone.bin
 
-`--resource` is the decoded family-86 resource (11,030,779 bytes for 1.0.2.1).
-Use `--carve audio.rpf` to extract it with gta6x when available.
+`--resource` is the decoded family-86 resource (11,030,779 bytes for supported
+title build 1.0.2.1); extract it with `tools/rpf_audio.py`.
 
 The clone reuses the donor provider record, so the slot duration is still the
 donor's. Cloning the family-166 provider/wave record is the next step.
@@ -23,9 +23,7 @@ donor's. Cloning the family-166 provider/wave record is the next step.
 from __future__ import annotations
 
 import argparse
-import os
 import struct
-import sys
 from dataclasses import dataclass
 
 FOOTER = struct.pack("<4I", 4, 0, 4, 0)
@@ -344,66 +342,21 @@ def find_bank_group(resource: Resource, group_key: int) -> tuple[int, int, int]:
     raise LookupError(f"kind-1C group 0x{group_key:08x} not found")
 
 
-def validate_with_gta6x(data: bytes, station_key: int, name: str) -> str:
-    try:
-        from gta6x import audio_config, radio_config_stations
-    except ImportError:
-        return "validation skipped: gta6x is not importable"
-    view = audio_config.parse_index(data, max_nodes=1_000_000)
-    report = radio_config_stations.parse_resource(
-        data,
-        select_station_ids=[f"0x{station_key:08x}"],
-        max_nodes=1_000_000,
-        max_aux_entries=1_000_000,
-    )
-    found = [
-        path for path in report.get("paths", [])
-        if (path.get("stored_bank_name") or "").lower() == name.lower()
-    ]
-    return (
-        f"parse_index: {len(view['records'])} records; "
-        f"station paths: {len(report.get('paths', []))}; "
-        f"new path: {'yes' if found else 'no'}"
-    )
-
-
-def carve_family86(audio_rpf: str, limit: int = 64 * 1024 * 1024) -> bytes:
-    """Assemble the family-86 resource from the zlib pages before the AWC banks."""
-    try:
-        from gta6x import audio_config, rpf
-    except ImportError as exc:
-        raise SystemExit("gta6x is required for --carve; pass --gta6x or use --resource") from exc
-    start = rpf.read_header(audio_rpf).index_size
-    end = min(os.path.getsize(audio_rpf), start + limit)
-    for group, complete in audio_config._sources(audio_rpf, start, end):
-        data = b"".join(page.data for page in group)
-        if complete and len(data) >= 4 and struct.unpack_from("<I", data, 0)[0] == 86:
-            return data
-    raise SystemExit("family-86 resource not found in the carved range")
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--resource", help="decoded family-86 resource")
-    ap.add_argument("--carve", metavar="AUDIO_RPF", help="carve the family-86 resource from audio.rpf")
+    ap.add_argument("--resource", required=True, help="decoded family-86 resource")
     ap.add_argument("--station", default="0x89290e4e", help="target station key")
     ap.add_argument("--donor-bank", required=True, help="stored donor bank name")
     ap.add_argument("--name", default="EXTENDED_TEST_SONG", help="new bank name")
     ap.add_argument("--out", required=True, help="output resource")
-    ap.add_argument("--gta6x", help="optional gta6x checkout for carving/validation")
     args = ap.parse_args()
-    if args.gta6x:
-        sys.path.insert(0, args.gta6x)
-    if bool(args.resource) == bool(args.carve):
-        ap.error("pass exactly one of --resource or --carve")
-    data = carve_family86(args.carve) if args.carve else open(args.resource, "rb").read()
+    data = open(args.resource, "rb").read()
     resource = Resource.parse(data)
     out, info = build_clone(resource, int(args.station, 0), args.donor_bank, args.name)
     with open(args.out, "wb") as handle:
         handle.write(out)
     for key, value in info.items():
         print(f"{key}: {value}")
-    print(validate_with_gta6x(out, int(args.station, 0), args.name))
     return 0
 
 

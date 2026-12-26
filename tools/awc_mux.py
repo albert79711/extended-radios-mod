@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline AWC (ADAT) muxer for the observed GTA VI music layout.
+"""Offline AWC (ADAT) muxer for the observed title music layout.
 
 This is the reference implementation for the mod's transcode step: 48 kHz Opus
 packets in, one playable `*.awc` out, no RPF packing.

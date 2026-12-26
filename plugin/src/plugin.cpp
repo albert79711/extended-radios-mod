@@ -1,6 +1,6 @@
 // Extended Radios VISE plugin.
 //
-// Data-first radio extension for GTA VI 1.0.2.1:
+// Data-first radio extension for the title (supported build 1.0.2.1):
 //   - serves complete patched family-86 / family-166 resources from loose
 //     files at the RPF decoded read seam, before the title builds its own
 //     audio config tables;

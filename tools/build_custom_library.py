@@ -12,8 +12,7 @@ Single-station example:
     python3 tools/build_custom_library.py \
         --family86 stock/family86.bin --family166 stock/family166.bin \
         --station 0x89290e4e --count 100 --seconds 215.5 \
-        --out-dir out/custom_library \
-        --gta6x /path/to/gta6-explorer
+        --out-dir out/custom_library
 
 Multi-station example (each batch JSON is written by build_bundle.py and
 carries its own `station`, `station_folder`, `namespace`, and `songs`):
@@ -32,7 +31,6 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -301,7 +299,6 @@ def main() -> int:
         help="batch metadata JSON with its own station; repeat for multiple stations",
     )
     ap.add_argument("--out-dir", required=True)
-    ap.add_argument("--gta6x", help="optional gta6x checkout for validation")
     args = ap.parse_args()
 
     if args.batch:
@@ -345,41 +342,6 @@ def main() -> int:
         f"({len(manifest['songs'])} songs across {len(manifest['stations'])} station(s))"
     )
 
-    if args.gta6x:
-        sys.path.insert(0, args.gta6x)
-        try:
-            from gta6x.radio_bank_selection import _Directory, parse_provider_index
-            from gta6x.radio_config_stations import parse_resource
-        except Exception as exc:  # pragma: no cover - optional tool
-            print(f"validation unavailable: {exc}")
-            return 0
-        station_ids = [entry["station"] for entry in manifest["stations"]]
-        view = parse_provider_index(f166, max_nodes=1_000_000)
-        _Directory(f166, view, 1_000_000)
-        report = parse_resource(
-            f86,
-            select_station_ids=station_ids,
-            max_nodes=1_000_000,
-            max_aux_entries=1_000_000,
-        )
-        found = Counter(
-            (path.get("stored_bank_name") or "").lower()
-            for path in report.get("paths", [])
-        )
-        missing = []
-        for song in manifest["songs"]:
-            label = (song["family86"].get("bank_name") or song["name"]).lower()
-            if found[label] > 0:
-                found[label] -= 1
-            else:
-                missing.append(song["name"])
-        print(
-            f"gta6x: records={len(report.get('records', []))} "
-            f"paths={len(report.get('paths', []))} verified={len(manifest['songs']) - len(missing)} "
-            f"missing={missing[:5]}"
-        )
-        if missing:
-            return 1
     return 0
 
 

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Small read-only helpers for game_scarlett_master.exe (Xbox 1.0.2.1).
+"""Small read-only helpers for the title executable.
 
 Usage:
-    python3 devtools/pe_tools.py info  <exe>
-    python3 devtools/pe_tools.py xref  <exe> "Radio_M_%d"
-    python3 devtools/pe_tools.py rva   <exe> 0x5a8140
-    python3 devtools/pe_tools.py disasm <exe> 0x5a8140 0x200
+    python3 devtools/pe_tools.py info  <binary>
+    python3 devtools/pe_tools.py xref  <binary> "Radio_M_%d"
+    python3 devtools/pe_tools.py rva   <binary> 0x5a8140
+    python3 devtools/pe_tools.py disasm <binary> 0x5a8140 0x200
 
 All addresses printed by the tools/docs are RVAs from the preferred image base
-0x140000000. The title maps at that base under larp/CNF and the other runtimes.
+0x140000000. The title maps at that base under the supported runner.
 """
 from __future__ import annotations
 

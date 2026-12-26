@@ -1,14 +1,11 @@
 {
  "format": "extended-radios.radio-stations/1",
- "game_build": "GTA VI Xbox 1.0.2.1",
+ "game_build": "title build 1.0.2.1",
  "generated": "2026-12-10T15:24:30Z",
  "sources": {
-  "stations_structure": "gta6-explorer radio_catalog.json (audio.rpf membership)",
+  "stations_structure": "explorer radio catalog (audio.rpf membership)",
   "public_credits": [
-   "https://www.rockstargames.com/VI/credits",
-   "https://www.gamespot.com/articles/all-gta-6-radio-stations-and-songs/",
-   "https://www.vice.com/en/article/gta-6-radio-songs-list/",
-   "https://thetab.com/2026/11/19/the-full-gta-6-radio-song-list-every-single-track-broken-down-by-station"
+   "public credit metadata"
   ],
   "live_station_and_pool": "extended-radios probe logs",
   "record_sizes": "audio-config index (kind 16 station records)",

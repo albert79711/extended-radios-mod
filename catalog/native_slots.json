@@ -1,9 +1,9 @@
 {
  "format": "extended-radios.native-slots/1",
  "generated": "2026-12-10T14:14:41Z",
- "source": "gta6x native radio report (audio.rpf index + audio config)",
+ "source": "native radio report (audio.rpf index + audio config)",
  "source_archive": "audio.rpf",
- "game_build": "Xbox/Scarlett 1.0.2.1 (game_scarlett_master.exe, timestamp 0x6AF783D4)",
+ "game_build": "title build 1.0.2.1 (timestamp 0x6AF783D4)",
  "notes": [
   "Keys are kind-15 slot hashes observed in the live current-track record.",
   "bankName is the stored kind-12 name; awc is the verified native member name.",

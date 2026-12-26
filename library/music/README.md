@@ -41,13 +41,12 @@ their `.gitkeep` files and this README are tracked.
    ```
 
    It finds `library/music/`, asks for the prepared and output folders, the
-   stock or game source, and preparation options. Then it shows the prepare
+   stock or game folder, and preparation options. Then it shows the prepare
    and build logs. Use `--non-interactive` and flags for automation.
 
 4. Copy the **contents** of the output folder into the VISE runner folder
-   (the folder with `plugins/` and `mods/` beside the runner `.exe`). Keep
-   `enable_plugin_watch = false` in `vise.ini`, then tune to the stations you
-   filled.
+   (the folder with `plugins/` and `mods/`). Keep `enable_plugin_watch = false`
+   in `vise.ini`, then tune to the stations you filled.
 
 ## Manual workflow
 
@@ -58,14 +57,13 @@ python3 tools/prepare_audio.py library/music library-work/prepared
 python3 tools/build_bundle.py \
   --target library-work/prepared \
   --out library-work/dist \
-  --game-dir /path/to/GTA6
+  --game-dir /path/to/game
 ```
 
 Use `--stock-dir stock` instead of `--game-dir` when decoded `family86.bin` and
 `family166.bin` files are present. With `--game-dir`, the native RPF reader
-extracts them from `audio.rpf` and uses the matching game executable to decrypt
-the directory. You do not need a gta6x checkout or an executable copy. The
-legacy `--gta6x-dir` / `GTA6X_DIR` backend is only a fallback.
+extracts them from `audio.rpf` and uses the matching title binary in that
+folder to decrypt the directory; pass `--exe PATH` if it is elsewhere.
 
 The builder needs `dist/extended-radios.asi` from `./build.sh`, unless you pass
 `--plugin`.
@@ -77,9 +75,8 @@ the file directly:
 
 ```json
 {
-  "game_dir": "/path/to/GTA6",
+  "game_dir": "/path/to/game",
   "stock_dir": "/path/to/decoded-stock",
-  "gta6x_dir": "/path/to/gta6-explorer",
   "native_ref_dir": "/path/to/native-references"
 }
 ```
@@ -90,6 +87,7 @@ for custom station folders.
 
 ## Requirements
 
+- VISE upstream (plugin hook ABI 1.10+) for the supported title build 1.0.2.1.
 - Python 3.10 or newer, and `ffmpeg` and `ffprobe` on `PATH`.
 - NumPy is optional but strongly recommended for BPM, energy and beat analysis.
   Without it, preparation still writes the audio and a minimal sidecar with
@@ -103,25 +101,27 @@ for custom station folders.
   `tools/radio_builder.py` shows the exact interpreter and install command when
   it finds this mismatch. The builder analyzes minimal sidecars again on a
   later run when NumPy is available. It leaves other existing sidecars alone.
-- Stock config: `--game-dir` or `--stock-dir`. The repository never stores game
-  data or stock config.
+- Stock config: `--game-dir` (`audio.rpf` plus the title binary) or `--stock-dir`
+  (decoded `family86.bin` and `family166.bin`). The repository never stores
+  title data or stock config.
 
 ## What preparation does
 
 `tools/prepare_audio.py` never changes the source tree. For each file it:
 
-- trims leading and trailing silence,
-- applies a short fade-out, clamped to half the track,
+- leaves source timing intact by default; leading/trailing silence trimming
+  (`--trim`) and fade-out (`--fade-out <seconds>`) are opt-in,
 - normalizes the whole track to the native-reference loudness. It uses the
   median of `samples/native_ref/**/*.wav` when at least three references exist.
   Otherwise it uses the built-in -11.5 LUFS / -1.0 dBTP default,
 - writes a 48 kHz stereo copy in the same container format,
 - copies an existing `<stem>.meta` sidecar and refreshes only a stored
   duration,
-- generates a missing `.meta` file with `tools/analyze_audio.py`.
+- generates a missing `.meta` file with `tools/analyze_audio.py` (sparse
+  `beat_sections` plus mood/DJ markers).
 
-Use `--no-analyze` to leave missing sidecars absent, or `--overwrite` to
-prepare existing audio again.
+Use `--no-analyze` to leave missing sidecars absent, `--reanalyze` to refresh
+sidecars without re-encoding, or `--overwrite` to prepare existing audio again.
 
 ## Sidecars
 
@@ -160,10 +160,10 @@ library-work/dist/
   README.txt
 ```
 
-The plugin serves the patched audio-config resources at the native decoded read
-seam, redirects only custom AWC opens to the loose files, and registers labels
-through VISE text_set. It never replaces stock songs and does not write or copy
-an RPF.
+The plugin serves the patched audio-config resources at the title's decoded
+read seam, redirects only custom AWC opens to the loose files, and supplies
+custom radio labels through the native label getters and text dictionary. It
+never replaces stock songs and does not write or copy an archive.
 
 ## Station folders
 
@@ -220,14 +220,13 @@ names short and ASCII-safe if you want the leaf to stay predictable.
 ## Limits
 
 - **4096 songs per station** is the runtime loader's parse cap.
-- The builder warns above **1000 songs per station**. This is above the tested
+- The builder warns above **1000 songs per station**, which is above the tested
   scale.
 - The real structural caps are higher: 19-bit row handles, 24-bit data
-  references, and the family-166 record size. The old 500-song limit was an
-  arbitrary builder limit, not an engine limit.
+  references, and the family-166 record size.
 
 ## Licensing and data hygiene
 
-Do not commit copyrighted audio, sidecars or game data. The station folders
+Do not commit copyrighted audio, sidecars or title data. The station folders
 track only `.gitkeep` files. Prepared audio, sidecars and built bundles belong
 in ignored working folders (`library-work/`, `dist/`, `plugin/build/`).

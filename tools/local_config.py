@@ -12,16 +12,14 @@ variables override path values; command-line flags override both.
 
 Supported keys include:
     source_dir, prepared_dir, out_dir
-    game_dir, stock_dir, gta6x_dir, native_ref_dir, temp_dir
+    game_dir, stock_dir, native_ref_dir
     encoder, jobs, fade_out, target_lufs, analyze, skip_decode, keep_build,
     overwrite
 
 Environment variables:
     EXTENDED_RADIOS_GAME_DIR
     EXTENDED_RADIOS_STOCK_DIR
-    EXTENDED_RADIOS_GTA6X_DIR   (GTA6X_DIR is also accepted)
     EXTENDED_RADIOS_NATIVE_REF_DIR
-    EXTENDED_RADIOS_TEMP_DIR
     EXTENDED_RADIOS_LOCAL_CONFIG  (path to a different JSON file)
 """
 from __future__ import annotations
@@ -37,9 +35,7 @@ DEFAULT_CONFIG_PATH = ROOT / "extended-radios.local.json"
 ENV_KEYS = {
     "game_dir": ("EXTENDED_RADIOS_GAME_DIR",),
     "stock_dir": ("EXTENDED_RADIOS_STOCK_DIR",),
-    "gta6x_dir": ("EXTENDED_RADIOS_GTA6X_DIR", "GTA6X_DIR"),
     "native_ref_dir": ("EXTENDED_RADIOS_NATIVE_REF_DIR",),
-    "temp_dir": ("EXTENDED_RADIOS_TEMP_DIR",),
 }
 
 PATH_KEYS = {
@@ -48,9 +44,7 @@ PATH_KEYS = {
     "out_dir",
     "game_dir",
     "stock_dir",
-    "gta6x_dir",
     "native_ref_dir",
-    "temp_dir",
     "dll_path",
     "ini_path",
 }

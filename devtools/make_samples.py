@@ -5,7 +5,7 @@ The audio is intentionally kept outside git (see .gitignore). The generated
 names are stable leaves (`1`, `2`, ...) so the e2e library builder sees one
 song per file and the UI/log lines are easy to read.
 
-    python3 devtools/make_samples.py --source ../arctsound-suspense-dark-647921.mp3 \
+    python3 devtools/make_samples.py --source source.mp3 \
         --count 199 --out samples/flash_fm
 
 Each `<n>.meta` sets a unique title and a HIGH energy marker at 0 s. That is a

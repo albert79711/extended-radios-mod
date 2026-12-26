@@ -5,7 +5,7 @@
 ```text
 plugin/
   src/plugin.cpp          VISE C++20 plugin
-  vendor/vise/            VISE ABI headers copied from VISE v1.0.1+ (MIT)
+  vendor/vise/            VISE ABI headers copied from VISE upstream (MIT)
   CMakeLists.txt          optional CMake/MSVC build
 tools/                    end-user converter + native resource builder
   prepare_audio.py        normalize + optional trim/fade + analyze/reanalyze sidecars
@@ -55,23 +55,15 @@ and 48 kHz stereo conversion are applied, but silence trimming (`--trim`) and
 fade-out (`--fade-out <seconds>`) are opt-in. Use trimming only for tracks with
 unreasonably long near-silence.
 
-Example with only local decoded stock:
-
-```sh
-python3 tools/build_bundle.py \
-  --target library-work/prepared \
-  --out library-work/dist \
-  --stock-dir stock
-```
-
 Example with a game folder (extracts family-86/166 from `audio.rpf` using
-`rpf_audio.py`; needs the matching executable for the encrypted directory):
+`rpf_audio.py`; uses the title binary in that folder for encrypted directory
+decryption, or pass `--exe` explicitly):
 
 ```sh
 python3 tools/build_bundle.py \
   --target library-work/prepared \
   --out library-work/dist \
-  --game-dir /path/to/GTA6
+  --game-dir /path/to/game
 ```
 
 Output layout is the VISE overlay described in the root README. The builder
@@ -87,9 +79,9 @@ table leaves the runtime block table zeroed and selects only the final block.
 
 ### Beat metadata pipeline
 
-`tools/analyze_audio.py` now emits `markers.beat_sections` (sparse native
-sections: start seconds + beats until the next section) from the tracked beat
-grid. `prepare_audio.py` requests only the sparse sections, not the dense
+`tools/analyze_audio.py` emits `markers.beat_sections` (sparse native sections:
+start seconds + beats until the next section) from the tracked beat grid.
+`prepare_audio.py` requests only the sparse sections, not the dense
 `markers.beats` array:
 
 ```sh
@@ -113,9 +105,7 @@ with `--reanalyze` rewrites sidecars but leaves existing prepared audio alone;
 
 The analyzer is best-effort: its tempo estimate can choose a half/double-time
 octave on ambiguous songs, and it tracks one global tempo rather than native
-editorial half-time/silence changes. For example, current `Tigerlily`
-sidecars keep the 142.4 BPM reading and only mention 71.2 BPM as a half-time
-ambiguity note. Regenerated sidecars are suitable starting
+editorial half-time/silence changes. Regenerated sidecars are suitable starting
 data; tracks used for exact dance reactions should be reviewed and their
 `markers.beat_sections` edited by hand when needed (see `docs/song-meta.md`).
 
@@ -135,9 +125,10 @@ goes under ignored `library-work/sample-bundle/`.
 python3 scripts/check-repo.py
 ```
 
-Checks required files, shipping tools, Python syntax, plugin version marker and
-that generated `dist/`/`release/` files are not tracked. CI installs MinGW and
-runs `./build.sh`, then verifies `vise_plugin_start_early` is exported.
+Checks required files, shipping tools, Python syntax, plugin version marker,
+that generated `dist/` / `release/` files are not tracked, and that tracked
+text files contain no platform or external-path references. CI installs MinGW
+and runs `./build.sh`, then verifies `vise_plugin_start_early` is exported.
 
 ## Release packaging
 
@@ -147,14 +138,14 @@ python3 scripts/build-release.py --build-dll
 
 Builds `release/radios-builder/` (tools + `dist/extended-radios.asi` + station
 skeleton) and zips. `--publish` uploads to Forgejo using
-`FORGEJO_TOKEN`/`EXTENDED_RADIOS_RELEASE_TOKEN` or
+`FORGEJO_TOKEN` / `EXTENDED_RADIOS_RELEASE_TOKEN` or
 `~/.config/extended-radios/release-token`.
 
 ## Guidelines
 
-- Keep stock resources/game binaries/audio out of git.
+- Keep stock resources, title binaries and audio out of git.
 - Bump `EXTENDED_RADIOS_VERSION` in `plugin/src/plugin.cpp`.
 - Re-verify RVAs and prologue bytes after title updates.
 - Keep the default path safe: no live audio-config table mutation.
-- Record live playtest results in the commit/doc notes; distinguish compiled,
+- Record verification results in commit/doc notes; distinguish compiled,
   offline-validated and live-verified behavior.

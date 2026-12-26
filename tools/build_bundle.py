@@ -35,7 +35,6 @@ import argparse
 import ctypes
 import datetime as dt
 import hashlib
-import importlib.util
 import json
 import math
 import os
@@ -44,7 +43,6 @@ import shutil
 import struct
 import subprocess
 import sys
-import tempfile
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -642,7 +640,7 @@ def write_report(
     readme = f"""Extended Radios generated bundle (VISE plugin)
 
 Copy the contents of this folder into the VISE runner folder (the folder that
-has `plugins/` and `mods/` beside the runner `.exe`):
+has `plugins/` and `mods/`):
 
   plugins/extended-radios.asi
   plugins/extended-radios.ini
@@ -671,51 +669,14 @@ any listed station after loading a save. See report.txt for per-song details.
 
 
 
-def find_gta6x(explicit: str | None) -> Path | None:
-    """Return a configured gta6x checkout, or None when the package is installed."""
-    if explicit:
-        candidate = Path(explicit).expanduser().resolve()
-    else:
-        configured = local_config.path_setting("gta6x_dir")
-        candidate = configured.expanduser().resolve() if configured else None
-    if candidate is not None:
-        if (candidate / "gta6x").is_dir():
-            return candidate
-        raise SystemExit(f"gta6x checkout {candidate} does not contain the gta6x package")
-    if importlib.util.find_spec("gta6x") is not None:
-        return None  # installed package; `python -m gta6x` works from anywhere
-    raise SystemExit(
-        "gta6x checkout not found. Auto-extraction needs the gta6x package "
-        "(the RPF9/zlib decoder). Pass --gta6x-dir /path/to/gta6-explorer, "
-        "set EXTENDED_RADIOS_GTA6X_DIR/GTA6X_DIR, add gta6x_dir to "
-        "extended-radios.local.json, install the package, or use --stock-dir "
-        "with already decoded family86.bin/family166.bin."
-    )
-
-
-def temporary_parent(explicit: str | None) -> Path:
-    """A writable local temp directory (Windows %TEMP%, Unix /tmp, or --temp-dir)."""
-    candidates: list[Path] = []
-    if explicit:
-        candidates.append(Path(explicit).expanduser())
-    configured_temp = local_config.path_setting("temp_dir")
-    if configured_temp is not None:
-        candidates.append(configured_temp)
-    system = Path(tempfile.gettempdir())
-    candidates.append(system)
-    # Windows: %TEMP%; Unix: /tmp; if neither exists, use the user's cache.
-    candidates.append(Path.home() / ".cache" / "extended-radios")
-    for candidate in candidates:
-        try:
-            candidate.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            continue
-        if candidate.is_dir():
-            return candidate.resolve()
-    raise SystemExit(
-        "no writable temporary directory; pass --temp-dir with a local folder "
-        "(not the Windows-backed/FUSE game or output mount)"
-    )
+def find_title_executable(folder: Path) -> Path | None:
+    """Return the largest executable in the title folder, if any."""
+    if not folder.is_dir():
+        return None
+    candidates = [path for path in folder.glob("*.exe") if path.is_file()]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda path: path.stat().st_size)
 
 
 def extract_stock(args: argparse.Namespace, out: Path) -> tuple[Path, Path]:
@@ -723,9 +684,7 @@ def extract_stock(args: argparse.Namespace, out: Path) -> tuple[Path, Path]:
 
     audio.rpf root entry 14 is the nested audio-config archive. Inside it,
     member 6 is family-86 and member 15 is family-166. Both directories are
-    encrypted, so the matching title executable is required. The native
-    `tools/rpf_audio.py` reader is the default; `--gta6x-dir`/`GTA6X_DIR`
-    selects the legacy gta6x backend for unsupported future archives.
+    encrypted, so the matching title executable is required.
     """
     game_dir = Path(args.game_dir).expanduser().resolve() if args.game_dir else None
     audio_rpf = (
@@ -733,105 +692,34 @@ def extract_stock(args: argparse.Namespace, out: Path) -> tuple[Path, Path]:
         if args.audio_rpf
         else (game_dir / "audio.rpf" if game_dir else None)
     )
-    exe = (
-        Path(args.exe).expanduser().resolve()
-        if args.exe
-        else (game_dir / "game_scarlett_master.exe" if game_dir else None)
-    )
+    exe = Path(args.exe).expanduser().resolve() if args.exe else None
     if audio_rpf is None:
         raise SystemExit(
-            "stock resources are not decoded. Pass --game-dir DIR (DIR/audio.rpf + "
-            "DIR/game_scarlett_master.exe), --audio-rpf FILE, or --stock-dir DIR; "
-            "or set game_dir/stock_dir in extended-radios.local.json."
+            "stock resources are not decoded. Pass --game-dir DIR (containing audio.rpf "
+            "and the title executable), --audio-rpf FILE, or --stock-dir DIR; or set "
+            "game_dir/stock_dir in extended-radios.local.json."
         )
     if not audio_rpf.is_file():
         raise SystemExit(f"audio.rpf not found: {audio_rpf}")
     if exe is None:
-        exe = audio_rpf.parent / "game_scarlett_master.exe"
-    if not exe.is_file():
+        exe = find_title_executable(audio_rpf.parent)
+    if exe is None or not exe.is_file():
         raise SystemExit(
-            f"game executable needed to decrypt the archive directory: {exe}"
+            "title executable needed to decrypt the archive directory; pass --exe PATH"
         )
 
     stock_dir = out / "build/stock"
     stock_dir.mkdir(parents=True, exist_ok=True)
-    audio14 = stock_dir / "audio14.rpf"
     family86 = stock_dir / "family86.bin"
     family166 = stock_dir / "family166.bin"
 
     if family86.is_file() and family166.is_file():
         log(f"  reusing decoded stock resources in {stock_dir}")
-    elif not args.gta6x_dir and not os.environ.get("GTA6X_DIR"):
-        # Native RPF9 reader: read the nested archive in place, no temp exe.
+    else:
         log("[stock] extracting audio.rpf root entry 14 (native RPF9 reader)")
         result = rpf_audio.extract_stock_audio(audio_rpf, exe, stock_dir)
         family86 = Path(result.family86.output)
         family166 = Path(result.family166.output)
-    else:
-        gta6x_dir = find_gta6x(args.gta6x_dir)
-        # gta6x checks that the executable's stat identity is stable between
-        # the initial stat and the open. A Windows-backed/FUSE path, a symlink
-        # or an antivirus scanner can make ctime/mtime move under that check.
-        # Decode from a private copy; it is removed with the temporary folder.
-        stable_exe = exe
-        temp = None
-        try:
-            # Use a local temp directory: the output may live on the same
-            # Windows-backed/FUSE mount as the game, where a scanner can still
-            # move ctime while gta6x opens the copy. On Windows this is %TEMP%.
-            temp = tempfile.TemporaryDirectory(
-                prefix="er-stock-", dir=str(temporary_parent(args.temp_dir))
-            )
-            stable_exe = Path(temp.name) / "game_scarlett_master.exe"
-            log(f"[stock] copying the cipher executable to {stable_exe}")
-            shutil.copy2(exe, stable_exe)
-            if stable_exe.stat().st_size != exe.stat().st_size:
-                raise SystemExit("copied game executable is truncated")
-        except Exception:
-            if temp is not None:
-                temp.cleanup()
-            raise
-
-        helper = ROOT / "tools/gta6x_extract.py"
-
-        def extract(archive: Path, entry: int, output: Path, what: str) -> None:
-            command = [
-                sys.executable,
-                str(helper),
-                "--archive",
-                str(archive),
-                "--entry",
-                str(entry),
-                "--output",
-                str(output),
-                "--exe",
-                str(stable_exe),
-            ]
-            if gta6x_dir is not None:
-                command += ["--gta6x-dir", str(gta6x_dir)]
-            run(command, what, cwd=ROOT)
-
-        try:
-            log(f"[stock] extracting audio.rpf root entry 14 (audio-config archive)")
-            extract(audio_rpf, 14, audio14, "audio.rpf -> audio14.rpf")
-            if not audio14.is_file() or audio14.stat().st_size == 0:
-                raise SystemExit("gta6x did not produce audio14.rpf")
-            for entry, destination, what in (
-                (6, family86, "family-86"),
-                (15, family166, "family-166"),
-            ):
-                log(f"[stock] extracting inner entry {entry} ({what})")
-                extract(
-                    audio14,
-                    entry,
-                    destination,
-                    f"audio14.rpf -> {destination.name}",
-                )
-            # The 19.5 MB nested archive is only an intermediate; the two decoded
-            # resources are enough for the builders.
-            audio14.unlink(missing_ok=True)
-        finally:
-            temp.cleanup()
 
     for path, family in ((family86, 86), (family166, 166)):
         if not path.is_file() or path.stat().st_size < 8:
@@ -1365,18 +1253,10 @@ def main() -> int:
     ap.add_argument("--family166", help="decoded family-166 resource")
     ap.add_argument(
         "--game-dir",
-        help="game folder with audio.rpf and game_scarlett_master.exe (auto-extract)",
+        help="game folder with audio.rpf and a title executable (auto-extract)",
     )
     ap.add_argument("--audio-rpf", help="stock audio.rpf (auto-extract)")
-    ap.add_argument("--exe", help="matching game_scarlett_master.exe for encrypted directories")
-    ap.add_argument(
-        "--gta6x-dir",
-        help="legacy gta6x backend checkout (default: native tools/rpf_audio.py)",
-    )
-    ap.add_argument(
-        "--temp-dir",
-        help="legacy gta6x backend: writable temp folder for the stable exe copy",
-    )
+    ap.add_argument("--exe", help="matching title executable for encrypted directories")
     ap.add_argument(
         "--encoder",
         choices=("auto", "libopus", "ffmpeg"),

@@ -36,7 +36,7 @@ sidecar.
 Examples:
 
     python3 tools/prepare_audio.py library/music library-work/prepared
-    python3 tools/prepare_audio.py ~/Music/gta-radio ~/Music/gta-radio-prepared
+    python3 tools/prepare_audio.py ~/Music/radio-source ~/Music/radio-prepared
     python3 tools/prepare_audio.py library/music library-work/prepared --only flash_fm --only cocoteo_fm
 
 The built-in defaults are -11.5 LUFS integrated and -1.0 dBTP true peak, close

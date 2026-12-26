@@ -13,7 +13,7 @@ without depending on the DLL. One file describes any number of songs:
           "name": "song1",
           "title": "Cooties (Remix)",
           "artist": "Real Dimez, Sexyy Red",
-          "album": "GTA VI",
+          "album": "",
           "duration_ms": 169220,
           "bpm": 120.0,
           "beats": [0.0, 0.5, 1.0],

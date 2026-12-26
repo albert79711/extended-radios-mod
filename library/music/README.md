@@ -26,13 +26,13 @@ their `.gitkeep` files and this README are tracked.
 
    The builder never changes your source audio.
 
-2. If you work from source, build the runtime first:
+2. If you work from source, build the VISE plugin first:
 
    ```sh
    ./build.sh
    ```
 
-   This writes `dist/extended-radios.dll` and `dist/extended-radios.ini`.
+   This writes `dist/extended-radios.asi`.
 
 3. Run the interactive builder:
 
@@ -44,8 +44,10 @@ their `.gitkeep` files and this README are tracked.
    stock or game source, and preparation options. Then it shows the prepare
    and build logs. Use `--non-interactive` and flags for automation.
 
-4. Copy the **contents** of the output folder into the game's `mods` folder.
-   Tune to the stations you filled.
+4. Copy the **contents** of the output folder into the VISE runner folder
+   (the folder with `plugins/` and `mods/` beside the runner `.exe`). Keep
+   `enable_plugin_watch = false` in `vise.ini`, then tune to the stations you
+   filled.
 
 ## Manual workflow
 
@@ -65,8 +67,8 @@ extracts them from `audio.rpf` and uses the matching game executable to decrypt
 the directory. You do not need a gta6x checkout or an executable copy. The
 legacy `--gta6x-dir` / `GTA6X_DIR` backend is only a fallback.
 
-The builder needs `dist/extended-radios.dll` and `dist/extended-radios.ini`
-from `./build.sh`, unless you pass `--dll` and `--ini`.
+The builder needs `dist/extended-radios.asi` from `./build.sh`, unless you pass
+`--plugin`.
 
 The interactive builder saves your chosen paths and options for the next run.
 It writes `builder.config.json` in a packaged `radios-builder` folder, or the
@@ -135,29 +137,34 @@ A sidecar is a JSON object. It can set `title`, `artist`, `album` and a
 
 ## Output layout
 
-The built bundle has the clean runtime, one folder per station, and the AWC
-and runtime library files for that station:
+The built bundle is a VISE overlay with one complete patched family-86/166
+resource pair, an index and loose AWCs per station:
 
 ```text
 library-work/dist/
-  extended-radios.dll
-  extended-radios.ini
-  extended-radios/
-    flash_fm/
-      1.awc
-      ...
-      library.bin
-    cocoteo_fm/
-      ...
-      library.bin
+  plugins/
+    extended-radios.asi
+  mods/
+    extended-radios/
+      native/
+        family86.bin
+        family166.bin
+        index.bin
+        manifest.json
+      flash_fm/
+        1.awc
+        ...
+      cocoteo_fm/
+        ...
   manifest.json
   report.txt
   README.txt
 ```
 
-The DLL installs each station's `library.bin`, registers its wrappers against
-that station, and serves the loose AWCs from the same folder. It never replaces
-stock songs and does not write an RPF.
+The plugin serves the patched audio-config resources at the native decoded read
+seam, redirects only custom AWC opens to the loose files, and registers labels
+through VISE text_set. It never replaces stock songs and does not write or copy
+an RPF.
 
 ## Station folders
 
@@ -224,4 +231,4 @@ names short and ASCII-safe if you want the leaf to stay predictable.
 
 Do not commit copyrighted audio, sidecars or game data. The station folders
 track only `.gitkeep` files. Prepared audio, sidecars and built bundles belong
-in ignored working folders (`library-work/`, `dist/`, `runtime/archive/`).
+in ignored working folders (`library-work/`, `dist/`, `plugin/build/`).

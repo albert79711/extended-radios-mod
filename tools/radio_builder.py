@@ -338,8 +338,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", help="bundle output folder")
     ap.add_argument("--stock-dir", help="folder with decoded family86.bin/family166.bin")
     ap.add_argument("--game-dir", help="game folder with audio.rpf + game_scarlett_master.exe")
-    ap.add_argument("--dll", help="runtime DLL to copy into the bundle")
-    ap.add_argument("--ini", help="config INI to copy into the bundle")
+    ap.add_argument("--plugin", help="VISE plugin (.asi) to copy into the bundle")
     ap.add_argument("--jobs", type=int, default=None, help="parallel jobs (default: auto)")
     ap.add_argument("--encoder", choices=("auto", "ffmpeg", "libopus"), default=None)
     ap.add_argument("--fade-out", type=float, default=None, help="fade-out seconds (default: 2.0)")
@@ -585,10 +584,8 @@ def main(argv: list[str] | None = None) -> int:
         command.append("--no-decode")
     if keep_build:
         command.append("--keep-build")
-    if args.dll:
-        command += ["--dll", Path(args.dll).expanduser().resolve()]
-    if args.ini:
-        command += ["--ini", Path(args.ini).expanduser().resolve()]
+    if args.plugin:
+        command += ["--plugin", Path(args.plugin).expanduser().resolve()]
     run_command("Building bundle", command, dry_run=args.dry_run)
 
     print()
@@ -598,9 +595,9 @@ def main(argv: list[str] | None = None) -> int:
     ok(f"bundle ready: {out}")
     print()
     print("Next steps:")
-    print("  1. Copy the contents of the bundle into the game's mods folder.")
-    print("  2. Tune to each station you filled and let a track change.")
-    print("  3. If something is silent, check extended-radios.log beside the DLL.")
+    print("  1. Copy the contents of the bundle into the VISE runner folder (plugins/ + mods/).")
+    print("  2. Launch through VISE and tune to each station you filled.")
+    print("  3. If something is missing, check [extended-radios] lines in vise.log.")
     print()
     print("Audio and prepared files stay outside git; only the library/music skeleton is tracked.")
     return 0

@@ -50,7 +50,7 @@ Build the deployable bundle with:
 ./scripts/build-sample-bundle.sh
 ```
 
-The generated sample bundle is `library-work/sample-bundle/`; it is ignored and never committed. The clean runtime build is `dist/` (`./build.sh`), also ignored and generated on demand.
+The generated sample bundle is `library-work/sample-bundle/`; it is ignored and never committed. The clean plugin build is `dist/` (`./build.sh`), also ignored and generated on demand.
 
 ## Native reference
 

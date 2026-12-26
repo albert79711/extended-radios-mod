@@ -73,13 +73,15 @@ def song_markers(
     outro_frames: int | None = None,
     energy: list[tuple[str, int]] | None = None,
     beats: list[int] | None = None,
+    beat_sections: list[tuple[int, int]] | None = None,
     dj: list[int] | None = None,
 ) -> bytes:
     """Build a `0xbd` marker chunk.
 
     `energy` is `[(("LOW"|"MEDIUM"|"HIGH"), position_frames)]`; `beats` are
-    frame positions. Positions must be within `frames`. The engine builds a
-    per-track mood timeline from the energy tags and a beat timeline from BEAT.
+    frame positions and `beat_sections` are `(position_frames, beat_count)`
+    native-shaped sparse sections. Prefer `beat_sections`: the native BEAT
+    value is the number of beats to the next section, not a zero-filled grid.
     """
     events: list[tuple[int, float, int]] = []
     if track_id is not None:
@@ -90,6 +92,14 @@ def song_markers(
         if tag is None:
             raise ValueError(f"unknown energy level {level!r}")
         events.append((tag, 0.0, max(0, min(int(position), frames))))
+    for position, beats_count in beat_sections or []:
+        events.append(
+            (
+                TAG_BEAT,
+                float(max(1, int(beats_count))),
+                max(0, min(int(position), frames)),
+            )
+        )
     for position in beats or []:
         events.append((TAG_BEAT, 0.0, max(0, min(int(position), frames))))
     for position in dj or []:

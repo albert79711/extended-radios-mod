@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the release `radios-builder` folder and zip, optionally publishing.
 
-Run after building the clean runtime (``./build.sh``):
+Run after building the VISE plugin (``./build.sh``):
 
     python3 scripts/build-release.py
     python3 scripts/build-release.py --build-dll
@@ -25,8 +25,7 @@ Output:
         builder.config.json
         LICENSE
         dist/
-          extended-radios.dll
-          extended-radios.ini
+          extended-radios.asi
         tools/
           <end-user builder tools>
         catalog/
@@ -38,8 +37,8 @@ Output:
 
 The builder folder is designed to be placed at ``<game>/radios-builder``. The
 interactive builder detects the parent game folder automatically and saves
-chosen paths/options to ``builder.config.json``. The mod zip contains only the
-runtime DLL and INI, ready to copy into a mods folder.
+chosen paths/options to ``builder.config.json``. The mod zip contains the VISE
+plugin and is extracted into the VISE runner folder (plugins/ + mods/).
 """
 from __future__ import annotations
 
@@ -70,7 +69,6 @@ TOOL_FILES = [
     "build_bundle.py",
     "build_custom_library.py",
     "build_custom_resource.py",
-    "build_runtime_library.py",
     "family86_clone.py",
     "gta6x_extract.py",
     "local_config.py",
@@ -101,13 +99,12 @@ def log(message: str) -> None:
 
 
 def read_version() -> str:
-    cargo = (ROOT / "runtime" / "Cargo.toml").read_text()
-    for line in cargo.splitlines():
-        if line.startswith("version = "):
-            parts = line.split('"')
-            if len(parts) >= 2:
-                return parts[1]
-    raise SystemExit("cannot read version from runtime/Cargo.toml")
+    import re
+    text = (ROOT / "plugin" / "src" / "plugin.cpp").read_text()
+    match = re.search(r'#define EXTENDED_RADIOS_VERSION "([^"]+)"', text)
+    if not match:
+        raise SystemExit("cannot read version from plugin/src/plugin.cpp")
+    return match.group(1)
 
 
 def write_text(path: Path, text: str, *, crlf: bool = False) -> None:
@@ -174,22 +171,25 @@ music files. No game archives are modified; stock songs stay in the rotation.
    `--non-interactive` and flags for automation.
 
    The builder prepares a copy, analyses missing `.meta` sidecars, encodes the
-   AWC audio, builds the per-station library.bin files, and writes a bundle to
-   library-work\\dist\\ (or the output folder in your config).
+   AWC audio, builds one family-86/166 native config pair, and writes the VISE
+   bundle to library-work\\dist\\ (or the output folder in your config).
 
 4. Install
-   Copy the CONTENTS of library-work\\dist\\ into the game's `mods` folder:
+   Copy the CONTENTS of library-work\\dist\\ into the VISE runner folder
+   (the folder that has `plugins/` and `mods/` beside the runner .exe):
 
-       extended-radios.dll
-       extended-radios.ini
-       extended-radios\\<station>\\library.bin
-       extended-radios\\<station>\\<leaf>.awc
+       plugins\\extended-radios.asi
+       mods\\extended-radios\\native\\family86.bin
+       mods\\extended-radios\\native\\family166.bin
+       mods\\extended-radios\\native\\index.bin
+       mods\\extended-radios\\<station>\\<leaf>.awc
 
-   Start the game, load a save, and tune to a station you filled. Check
-   extended-radios.log beside the DLL if a song is silent.
+   Keep `enable_plugin_watch = false` in `vise.ini`. Start the game through
+   VISE, load a save, and tune to a station you filled. Check `[extended-radios]`
+   lines in vise.log if a song is missing.
 
 Requirements
-- Windows game build 1.0.2.1 and a mod host that loads mods\\*.dll (larp/CNF).
+- VISE v1.0.1 or newer, Windows game build 1.0.2.1.
 - Python 3.10 or newer on PATH.
 - ffmpeg and ffprobe on PATH.
 - Optional: NumPy (`python -m pip install numpy`) for BPM/beat/energy analysis.
@@ -209,8 +209,8 @@ Relative paths are resolved from this folder. Environment variables
 (EXTENDED_RADIOS_GAME_DIR, EXTENDED_RADIOS_STOCK_DIR, etc.) override the config;
 command-line flags override both.
 
-The clean runtime DLL/INI live in dist/ (extended-radios.dll and
-extended-radios.ini). The builder copies them into the generated bundle.
+The clean VISE plugin lives in dist/extended-radios.asi. The builder copies it
+into the generated bundle.
 
 This is an early mod build; known issues and updates are tracked in the project
 repository. License: GPL-3.0-or-later (see LICENSE).
@@ -243,11 +243,11 @@ def build_builder_tree(builder: Path, version: str) -> None:
     builder.mkdir(parents=True)
 
     dist_src = ROOT / "dist"
-    for name in ("extended-radios.dll", "extended-radios.ini"):
+    for name in ("extended-radios.asi",):
         source = dist_src / name
         if not source.is_file() or source.stat().st_size == 0:
             raise SystemExit(
-                f"missing clean runtime file {source}; run ./build.sh first"
+                f"missing clean plugin file {source}; run ./build.sh first"
             )
         dest = builder / "dist" / name
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -282,11 +282,11 @@ def write_mod_zip(dist: Path, zip_path: Path) -> str:
     if zip_path.exists():
         zip_path.unlink()
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-        for name in ("extended-radios.dll", "extended-radios.ini"):
+        for name in ("extended-radios.asi",):
             source = dist / name
             if not source.is_file() or source.stat().st_size == 0:
-                raise SystemExit(f"missing runtime file {source}; run ./build.sh first")
-            archive.write(source, name)
+                raise SystemExit(f"missing plugin file {source}; run ./build.sh first")
+            archive.write(source, f"plugins/{name}")
     return hashlib.sha256(zip_path.read_bytes()).hexdigest()
 
 
@@ -467,14 +467,14 @@ def default_release_body(version: str) -> str:
     return f"""Extended Radios {version}
 
 Assets:
-- `extended-radios-mod-{version}.zip` — copy `extended-radios.dll` + `extended-radios.ini` into your `mods` folder.
+- `extended-radios-mod-{version}.zip` — extract the plugin into your VISE runner folder.
 - `extended-radios-builder-{version}.zip` — packaged `radios-builder` folder for building custom station libraries.
 
 Quick start:
 1. Extract `radios-builder` into the game folder next to `game_scarlett_master.exe` and `audio.rpf`.
 2. Add songs under `library/music/<station>/`.
 3. Run `Build Radio Library.cmd`.
-4. Copy the contents of `library-work/dist/` into the game's `mods` folder.
+4. Copy the contents of `library-work/dist/` into your VISE runner folder.
 
 Targets Xbox/Scarlett 1.0.2.1. See the repository README and `docs/known-issues.md` for requirements and known issues.
 """
@@ -562,7 +562,7 @@ def main(argv: list[str] | None = None) -> int:
         build_script = ROOT / "build.sh"
         if not build_script.is_file():
             raise SystemExit(f"missing {build_script}")
-        log("== building clean runtime")
+        log("== building clean VISE plugin")
         subprocess.run(["bash", str(build_script)], cwd=ROOT, check=True)
 
     version = read_version()

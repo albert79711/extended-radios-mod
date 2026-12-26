@@ -1,108 +1,115 @@
 # Development and build workflow
 
-This document is the repository map for contributors. User setup and the
-packaged builder workflow are in the root [`README.md`](../README.md).
-
 ## Layout
 
 ```text
-runtime/                  Rust crate + production/debug INI
-  Cargo.toml, Cargo.lock
-  src/
-  extended-radios.ini
-  extended-radios-debug.ini
-scripts/
-  build-runtime.sh        builds and stages dist/
-  build-sample-bundle.sh  synthetic developer smoke bundle
-  build-release.py        packages radios-builder and release zips
-  check-repo.py           fast local/CI repository checks
-tools/                    supported end-user builder path
-devtools/                 research, verification and catalog scripts
-docs/                     active docs, reference, research and archive
-catalog/                  station/song catalog data
+plugin/
+  src/plugin.cpp          VISE C++20 plugin
+  vendor/vise/            VISE ABI headers copied from VISE v1.0.1+ (MIT)
+  CMakeLists.txt          optional CMake/MSVC build
+tools/                    end-user converter + native resource builder
+  prepare_audio.py        trim/fade/normalize + analyze sidecars
+  analyze_audio.py        BPM/beat_sections/energy/transitions
+  radio_meta.py           sidecar schema + beat-section helper
+  awc_mux.py              ADAT/Opus AWC container + marker writer
+  make_awc_from_audio.py  ffmpeg + Opus encoder port
+  build_bundle.py         builds the complete VISE bundle
+  build_custom_library.py combined family-86/166 builder
+  build_custom_resource.py one-song native record builder
+  family86_clone.py       family-86 parser helpers
+  rpf_audio.py            native RPF9 stock-resource extractor
+  radio_builder.py        interactive wrapper
+catalog/                  station map/catalog data
 library/music/            user song skeleton
+docs/                     active docs
+scripts/                  build/check/sample/release helpers
+devtools/                 developer-only research/sample tools
 ```
 
-`tools/` is the shipping boundary. `scripts/build-release.py` copies an
-explicit allowlist from `tools/` into the packaged builder; developer scripts
-belong in `devtools/` and are never shipped. `runtime/archive/` is ignored and not part of the build.
-
-## Runtime build
-
-The stable entrypoint is `./build.sh`, which delegates to
-`scripts/build-runtime.sh`:
+## Build the plugin
 
 ```sh
-./build.sh              # build + stage dist/extended-radios.dll and .ini
-./build.sh --no-build   # stage the existing release DLL only
+./build.sh                 # build + stage dist/extended-radios.asi
+./build.sh --no-build      # stage existing plugin/build/extended-radios.asi
 ```
 
-The script:
+`scripts/build-plugin.sh` uses `x86_64-w64-mingw32-g++` (or `CXX=...`). It
+validates the output is an x86_64 PE DLL, checks the exported names, and stages
+`dist/extended-radios.asi`.
 
-1. reads the version from `runtime/Cargo.toml` and checks `Cargo.lock`;
-2. requires `runtime/extended-radios.ini` to select `preset=library`;
-3. builds with `cargo-xwin --locked --release --target x86_64-pc-windows-msvc`;
-4. validates the resulting PE is an x86_64 DLL;
-5. replaces `dist/` atomically with the two runtime files.
+MSVC users can instead configure `plugin/CMakeLists.txt`.
 
-`runtime/Cargo.toml` is the single source for the DLL version:
-`runtime/src/lib.rs` uses `env!("CARGO_PKG_VERSION")`. Do not add a second
-hardcoded version string.
-
-`dist/` is generated and ignored by git. CI builds it and can upload it as an
-artifact; releases are packaged by `scripts/build-release.py`.
-
-## Sample bundle
-
-`samples/` and `stock/` are ignored local inputs. Generate synthetic audio with
-`devtools/make_samples.py`, then run:
+## Build a bundle
 
 ```sh
-./scripts/build-sample-bundle.sh           # rebuild runtime, then bundle
-./scripts/build-sample-bundle.sh --dist    # reuse existing dist/
+./build.sh
+python3 tools/prepare_audio.py library/music library-work/prepared
+python3 tools/build_bundle.py \
+  --target library-work/prepared \
+  --out library-work/dist \
+  --stock-dir stock
 ```
 
-The output goes to `library-work/sample-bundle/` (ignored). This is a
-developer smoke test, not the clean release.
-
-## Release packaging
-
-Build the runtime first, then:
+Example with only local decoded stock:
 
 ```sh
-python3 scripts/build-release.py
-# or build in one command:
-python3 scripts/build-release.py --build-dll
+python3 tools/build_bundle.py \
+  --target library-work/prepared \
+  --out library-work/dist \
+  --stock-dir stock
 ```
 
-This creates the ignored `release/` folder with the end-user
-`radios-builder` tree and the release zips. Only files in `TOOL_FILES` in
-`scripts/build-release.py` are copied to the packaged `tools/` directory.
-
-Maintainers publish the zips to Forgejo with:
+Example with a game folder (extracts family-86/166 from `audio.rpf` using
+`rpf_audio.py`; needs the matching executable for the encrypted directory):
 
 ```sh
-python3 scripts/build-release.py --publish --build-dll
+python3 tools/build_bundle.py \
+  --target library-work/prepared \
+  --out library-work/dist \
+  --game-dir /path/to/GTA6
 ```
 
-`--publish` creates or reuses the release tag `v<version>` and uploads both
-zips. Authentication is read from `FORGEJO_TOKEN` (or
-`EXTENDED_RADIOS_RELEASE_TOKEN`) in the environment, or from
-`~/.config/extended-radios/release-token` (mode `600`); never commit the
-token. `FORGEJO_URL` and `FORGEJO_REPO` override the defaults derived from the
-`origin` remote, and `--notes-file FILE` sets the release body.
+Output layout is the VISE overlay described in the root README. The builder
+validates native resources, key ordering, alignment, station counts,
+`stream_name_id`, provider durations and index serialization before reporting
+success.
 
-## Checks and CI
+## Developer sample smoke test
+
+```sh
+./scripts/build-sample-bundle.sh          # rebuilds plugin then sample bundle
+./scripts/build-sample-bundle.sh --dist   # reuse dist/extended-radios.asi
+```
+
+Synthetic samples are generated locally with `devtools/make_samples.py`; output
+goes under ignored `library-work/sample-bundle/`.
+
+## Checks
 
 ```sh
 python3 scripts/check-repo.py
 ```
 
-The check verifies required paths, Cargo version consistency, production/debug
-INI switches, Python syntax in `tools/`, `devtools/` and `scripts/`, and that
-generated `dist/`/`release/` artifacts are not tracked. The Forgejo Actions
-workflow (`.forgejo/workflows/ci.yml`) runs this check and then builds the
-runtime DLL with `./build.sh` when a runner is configured for the repository.
+Checks required files, shipping tools, Python syntax, plugin version marker and
+that generated `dist/`/`release/` files are not tracked. CI installs MinGW and
+runs `./build.sh`, then verifies `vise_plugin_start_early` is exported.
 
-When changing runtime behavior, also update the relevant docs under `docs/`
-and keep `docs/known-issues.md` accurate about what is proven versus mitigated.
+## Release packaging
+
+```sh
+python3 scripts/build-release.py --build-dll
+```
+
+Builds `release/radios-builder/` (tools + `dist/extended-radios.asi` + station
+skeleton) and zips. `--publish` uploads to Forgejo using
+`FORGEJO_TOKEN`/`EXTENDED_RADIOS_RELEASE_TOKEN` or
+`~/.config/extended-radios/release-token`.
+
+## Guidelines
+
+- Keep stock resources/game binaries/audio out of git.
+- Bump `EXTENDED_RADIOS_VERSION` in `plugin/src/plugin.cpp`.
+- Re-verify RVAs and prologue bytes after title updates.
+- Keep the default path safe: no live audio-config table mutation.
+- Record live playtest results in the commit/doc notes; distinguish compiled,
+  offline-validated and live-verified behavior.

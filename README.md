@@ -1,122 +1,73 @@
 # Extended Radios Mod
 
-Adds your own songs to the game's existing radio stations at runtime. Stock
-songs stay in the rotation, and the mod does not change game archives.
+Adds your own songs to GTA VI's existing radio stations using **VISE** and
+native audio-config resources. Stock songs stay in the rotation and no game
+archive is modified or copied.
 
-Target: `game_scarlett_master.exe` on Xbox / Scarlett **1.0.2.1**. The mod is a
-DLL that a mod host loads from the `mods` folder. It works, but it has known
-bugs and open investigations (see below).
+Target: `game_scarlett_master.exe` on Xbox / Scarlett **1.0.2.1** with
+**VISE v1.0.1 or newer**.
 
-## What it does
+## Why this design
 
-The mod has two parts:
+`audio.rpf` is ~27 GiB. Rebuilding or copying it like a small metadata archive
+would be unusable, so the mod does **not** patch RPFs. Instead it ships only the
+decoded audio-config resources (about 27 MiB total), the encoded songs, and a
+small VISE plugin:
 
-1. **Offline builder** — reads a folder of music and writes two items for each
-   station:
-   - `*.awc` files: the songs in the game's native `ADAT`/Opus format, with
-     beat, energy, intro/outro and track-id markers.
-   - `library.bin`: the custom station records (wrapper, bank, slot, provider,
-     names and durations) that the DLL installs at runtime.
+- The plugin serves complete patched `family86` / `family166` resources at the
+  game's decoded RPF read seam, before the title parses its audio config. The
+  title then builds its own native tables, station pools, wrappers, providers,
+  durations and hidden-venue maps. There is no live table cloning, `AddTrack`
+  call, reconcile worker or save-reload repair.
+- Custom songs are ordinary native records inside those resources (bank, slot,
+  wrapper/flags, artist tags, provider and wave).
+- The plugin redirects only custom `Core.RadioStation...awc` opens to loose
+  `.awc` files under `mods/extended-radios/`.
+- Song titles and artists use the game's native `TRACKID` -> `%dS`/`%dA`
+  label path; the text itself is served by VISE's `text_set` API. No UI getter
+  hooks are installed.
+- Marker timelines are supplied to the native marker parser from precompiled
+  sparse marker records shipped in the index.
 
-   The builder also trims silence, applies a short fade-out, normalizes
-   loudness, and writes a `.meta` sidecar for each song when one is missing.
+## Layout
 
-2. **Runtime DLL** (`extended-radios.dll` plus `extended-radios.ini`) — when
-   the game starts, the DLL adds the custom records to the live radio station
-   data, registers the tracks with the game's station code, serves the loose
-   `.awc` files from the `mods` folder, and shows the custom song titles and
-   artists in the radio UI.
-
-The mod does not write to `audio.rpf` or any other game file. To remove the
-mod, remove the DLL and its files.
+```text
+plugin/                 VISE C++20 plugin (extended-radios.asi)
+tools/                  offline song converter and native-resource builder
+catalog/                station folders and catalog metadata
+library/music/          your source music tree (audio ignored by git)
+docs/                   concise design/development/reference docs
+scripts/                build, sample-smoke and release helpers
+```
 
 ## How to use
 
-Use the packaged `radios-builder` folder for a normal release, or use the
-repository for development.
+### 1. Build the plugin
 
-### Packaged builder in the game folder (recommended)
+```sh
+./build.sh
+```
 
-1. Extract the release's `radios-builder` folder into your game folder, next to
-   `game_scarlett_master.exe` and `audio.rpf`:
+This writes `dist/extended-radios.asi`. It needs a Windows x64 compiler
+(`x86_64-w64-mingw32-g++` or `CXX=...`). A CMake build is also provided in
+`plugin/CMakeLists.txt`.
 
-   ```text
-   <game>/radios-builder/
-     README.txt
-     Build Radio Library.cmd
-     builder.config.json
-     LICENSE
-     catalog/
-     dist/
-       extended-radios.dll
-       extended-radios.ini
-     tools/
-     library/
-       music/
-   ```
+### 2. Add songs and build a bundle
 
-2. Put your songs in the station folder you want under
-   `radios-builder/library/music/`. Folder names match the radio stations:
+Put audio files in station folders:
 
-   ```text
-   radios-builder/library/music/flash_fm/Midnight Drive.mp3
-   radios-builder/library/music/emotion/Another Song.flac
-   radios-builder/library/music/cocoteo_fm/...
-   ```
+```text
+library/music/flash_fm/Midnight Drive.mp3
+library/music/emotion/Another Song.flac
+```
 
-   The full station folder list is in
-   [`library/music/README.md`](library/music/README.md). Supported input
-   formats: `.mp3`, `.flac`, `.wav`, `.ogg`, `.opus`, `.m4a`, `.aac`.
+Then run the interactive builder:
 
-3. Double-click `Build Radio Library.cmd`, or run
-   `python tools\radio_builder.py` from the `radios-builder` folder.
+```sh
+python3 tools/radio_builder.py
+```
 
-   When `radios-builder` is inside the game folder, the builder finds the game
-   folder automatically. The first run asks for missing paths and options. It
-   saves your answers in `builder.config.json` and reuses them on later runs.
-   The builder prepares audio under `library-work/prepared/` and writes a
-   ready-to-install bundle under `library-work/dist/` (or the configured
-   `out_dir`).
-
-4. Copy the **contents** of `library-work/dist/` into the game's `mods` folder:
-
-   ```text
-   mods/extended-radios.dll
-   mods/extended-radios.ini
-   mods/extended-radios/<station>/library.bin
-   mods/extended-radios/<station>/<leaf>.awc
-   ```
-
-5. Start the game, load a save, and tune to a station that has custom songs. If
-   a song is silent or missing, check `extended-radios.log` beside the DLL.
-
-### From the repository
-
-1. Put songs in `library/music/<station>/`.
-2. Build the clean runtime if `dist/` is not present:
-
-   ```sh
-   ./build.sh
-   ```
-
-   This writes `dist/extended-radios.dll` and `dist/extended-radios.ini`.
-
-3. Run the interactive builder from the repository root:
-
-   ```sh
-   python3 tools/radio_builder.py
-   ```
-
-   The builder saves your paths and options in the ignored
-   `extended-radios.local.json` file. It prepares a copy under
-   `library-work/prepared/`, analyzes missing sidecars, encodes the AWCs,
-   builds one `library.bin` for each station, and writes the bundle under
-   `library-work/dist/`.
-
-4. Copy the contents of the bundle into the game's `mods` folder, then start
-   the game as above.
-
-For non-interactive builds, use two commands:
+Or run the two steps directly:
 
 ```sh
 python3 tools/prepare_audio.py library/music library-work/prepared
@@ -126,173 +77,81 @@ python3 tools/build_bundle.py \
   --game-dir /path/to/GTA6
 ```
 
-Use `--stock-dir stock` instead of `--game-dir` if `stock/family86.bin` and
-`stock/family166.bin` are already decoded.
+Use `--stock-dir stock` instead of `--game-dir` if decoded `family86.bin` and
+`family166.bin` are already present. Supported inputs are `.mp3`, `.flac`,
+`.wav`, `.ogg`, `.opus`, `.m4a` and `.aac`.
 
-### Local paths and saved options
+### 3. Install into the VISE runner
 
-The repository does not store paths for a specific machine. The interactive
-builder saves your answers in `builder.config.json` in the packaged builder, or
-in `extended-radios.local.json` at the repository root. Example:
+Copy the **contents** of the bundle into the VISE runner folder (the folder
+containing `plugins/` and `mods/` beside the runner `.exe`):
 
-```json
-{
-  "source_dir": "library/music",
-  "prepared_dir": "library-work/prepared",
-  "out_dir": "library-work/dist",
-  "game_dir": "/path/to/GTA6",
-  "stock_dir": "/path/to/decoded-stock",
-  "gta6x_dir": "/path/to/gta6-explorer",
-  "native_ref_dir": "/path/to/native-references"
-}
+```text
+plugins/extended-radios.asi
+mods/extended-radios/native/family86.bin
+mods/extended-radios/native/family166.bin
+mods/extended-radios/native/index.bin
+mods/extended-radios/native/manifest.json
+mods/extended-radios/<station>/<leaf>.awc
 ```
 
-Relative paths resolve from the folder that contains the config file.
-Environment variables override the file:
-`EXTENDED_RADIOS_GAME_DIR`, `EXTENDED_RADIOS_STOCK_DIR`,
-`EXTENDED_RADIOS_GTA6X_DIR` (or `GTA6X_DIR`) and
-`EXTENDED_RADIOS_NATIVE_REF_DIR`. Command-line flags override both.
+Keep `enable_plugin_watch = false` in `vise.ini` (the default) so VISE calls
+`vise_plugin_start_early` before the game reads its startup audio config.
+
+### 4. Minimal playtest checklist
+
+1. Start the game through VISE and open `vise.log`.
+2. Confirm lines such as:
+   - `plugin 'extended-radios.asi' started before the game`
+   - `[early] installed early config overlay`
+   - `[extended-radios] 0.17.0 ready: ... config=early name=on awc=on marker=on block=on`
+   - `[config] serving family-166 ...` and `[config] serving family-86 ...`
+   - `[labels] registered ... labels for ... songs`
+3. Tune to a station you filled. Custom tracks should appear in the native
+   rotation with their own title/artist, native duration and marker/beat data.
+4. Check stock stations, NPC car radios, save/reload and vehicle exit. Since
+   the old live-table hooks were removed, those paths are the main things to
+   confirm live.
+
+If the log shows `config=late` or no `[config]` lines, `enable_plugin_watch`
+was probably on or VISE did not call the early startup export.
+
+## How the plugin works
+
+`extended-radios.asi` is a VISE plugin using ABI 1.10. It installs only narrow
+seams (see [`docs/design.md`](docs/design.md) for RVAs and details):
+
+| Seam | Purpose |
+|---|---|
+| `0x01331670` / `0x00314330` | Serve patched family-86/166 decoded size and bytes at startup |
+| `0x00048D80` | Map synthetic stream-name ids to `Core.RadioStation.<station>\<leaf>` |
+| `0x02A89670` | Redirect only custom AWC device opens to loose files |
+| `0x018718E0` | Temporarily stage compiled custom marker events for the native parser, then restore the donor child |
+| `0x043B23B0` | Prevent custom streams from selecting only the final AWC block |
+| VISE `text_set` | Serve title/artist text for custom `TRACKID` values |
+
+The early config hooks use the plugin's own small trampoline because
+`vise_plugin_start_early` has no host table yet; all later hooks use VISE's
+`register_hook` API.
 
 ## Requirements
 
-- **Game and platform:** Xbox / Scarlett build 1.0.2.1 of the title, running
-  under a mod host that loads `mods\*.dll`.
-- **For the song builder:** Python 3.10 or newer, and `ffmpeg` and `ffprobe` on
-  `PATH`.
-- **Stock data:** the game folder (`audio.rpf` and
-  `game_scarlett_master.exe`) passed with `--game-dir`, or decoded
-  `family86.bin` and `family166.bin` files in `stock/`.
-- **Optional:** NumPy (`python3 -m pip install numpy`) for real BPM, beat and
-  energy analysis. Without NumPy, the builder still writes working audio, a
-  minimal title/artist/duration sidecar, and generic 120 BPM markers.
-- **To rebuild the DLL:** Rust with `cargo-xwin` and the
-  `x86_64-pc-windows-msvc` target. Normal users can use the generated `dist/`
-  runtime.
+- VISE v1.0.1+ (ABI 1.10) on Windows x64.
+- Game `game_scarlett_master.exe` Xbox/Scarlett 1.0.2.1.
+- Builder: Python 3.10+, `ffmpeg` and `ffprobe`.
+- Optional NumPy for BPM/beat/energy analysis.
+- Stock config: `audio.rpf` + executable, or decoded `family86.bin` /
+  `family166.bin`.
 
-## Building from source
+## Docs
 
-Build the clean runtime (`dist/extended-radios.dll` and
-`dist/extended-radios.ini` only):
+- [`docs/README.md`](docs/README.md) — documentation index.
+- [`docs/design.md`](docs/design.md) — architecture, compact override rationale,
+  hooks, native data model and index format.
+- [`docs/song-meta.md`](docs/song-meta.md) — sidecar metadata and marker mapping.
+- [`docs/development.md`](docs/development.md) — repository map, builds, checks
+  and release workflow.
 
-```sh
-./build.sh
-```
-
-Package the end-user `radios-builder` folder and the release zips:
-
-```sh
-python3 scripts/build-release.py
-# or build the runtime first in the same command:
-python3 scripts/build-release.py --build-dll
-```
-
-Default output:
-
-```text
-release/
-  extended-radios-builder-<version>.zip
-  extended-radios-mod-<version>.zip
-  radios-builder/
-    README.txt
-    Build Radio Library.cmd
-    builder.config.json
-    LICENSE
-    dist/extended-radios.dll
-    dist/extended-radios.ini
-    tools/
-    catalog/station_folders.json
-    library/music/<station folders>
-```
-
-The builder zip contains the `radios-builder/` folder, ready to extract into the
-game folder. It includes only the end-user tools and an empty `library/music`
-skeleton. It never includes personal audio or local config. The mod zip
-contains only `extended-radios.dll` and `extended-radios.ini` for copying into
-`mods/`. `./scripts/build-sample-bundle.sh` is a developer-only synthetic
-sample smoke test.
-
-`dist/` and `release/` are generated and ignored by git; publish release
-artifacts through GitHub Releases or CI artifacts. See
-[`CONTRIBUTING.md`](CONTRIBUTING.md) and
-[`docs/development.md`](docs/development.md) for the development workflow.
-
-## How the DLL works
-
-The mod host loads the DLL into the game process. A worker thread finds the
-mapped title image, checks the expected PE timestamp, size and code signature,
-and waits for the real decrypted image. The production `preset=library` config
-installs only the hooks it needs:
-
-- **Audio-config table install:** after station init finishes, the DLL copies
-  the live family-86 and family-166 category tables into new buffers. It
-  appends the custom records from each `library.bin` (wrappers, banks, slots,
-  providers and streams), swaps the category table pointers, and registers
-  each wrapper with the game's `AddTrack` (`0x14D88E0`). The old stock buffers
-  stay allocated and unchanged.
-- **Loose AWC serving:** an AWC stream-open detour at `0xFC242` sends custom
-  bank requests to the loose file under
-  `mods\extended-radios\<station>\<leaf>.awc`. The device layer opens the file
-  at `0x2A89670` and plays the native AWC format.
-- **Stream names:** a detour at `0x48A40` (`name_by_id`) maps synthetic stream
-  ids to paths such as `Core.RadioStation.flash_fm\<leaf>`. It does not change
-  the stock name pool.
-- **Markers:** a detour at `0x18718E0` (the `0xBD` marker parser) writes the
-  loose AWC's compiled marker bank child before the original parser runs. The
-  game then builds its own mood, beat and `TRACKID` timelines.
-- **UI labels:** text hooks at `0x4C0BBD0` (song title), `0x4C0BD00` (artist)
-  and the dictionary lookup `0x4FFE10` return custom titles and artists from
-  `library.bin` when the active track is a custom slot.
-
-The diagnostic hooks for probing (config reads, scheduler dumps, submix
-traces, voice state and others) are in the source but are off in the production
-INI. See [`docs/runtime-library.md`](docs/runtime-library.md) for the full
-runtime reference.
-
-## Known bugs and open investigations
-
-1. **All music can go silent while talk continues.** Sometimes every song,
-   including stock songs, becomes silent while DJ speech, ads and news keep
-   playing. This is intermittent and not diagnosed yet.
-2. **Music can stop when you leave a vehicle.** Exiting a vehicle with the
-   radio on can sometimes stop the music. This is also intermittent.
-3. **Handheld radio volume seems low.** Some users report low volume. This is
-   not confirmed as a mod bug and needs a comparison with vanilla.
-4. **The radio pool can return to the stock songs.** Sometimes the game
-   restores a station's original pool and the custom songs leave the rotation.
-   This is intermittent and the cause is not diagnosed. The shipped config
-   enables a reconcile worker that repairs the live tables and station wrapper
-   lists when it detects a reset; disable it with `library_reconcile=off` for
-   A/B testing.
-5. **Custom tracks can start at their final AWC block.** Joining a custom
-   track mid-track or transitioning between custom tracks can play only the
-   final block. `0.16.6` adds a custom-gated block-time correction; it is
-   built but awaiting live verification.
-
-Details and investigation status are in
-[`docs/known-issues.md`](docs/known-issues.md). Current priorities are in
-[`docs/roadmap.md`](docs/roadmap.md). Technical references, research notes and
-archived material are indexed in [`docs/README.md`](docs/README.md).
-
-## Repository layout
-
-```text
-build.sh                      stable entrypoint -> scripts/build-runtime.sh
-scripts/                      runtime build, sample bundle, release packaging
-runtime/                      DLL source, Cargo crate, production/debug INI
-tools/                        supported end-user builder tools (audio prep, AWC/library, analyzer)
-devtools/                     developer/research scripts (catalog, verification, samples)
-library/music/                put your songs in the station folders here
-library-work/                 ignored prepared and bundle output
-dist/                         ignored generated runtime: DLL + INI
-release/                      ignored generated radios-builder folder and zips
-docs/                         docs index, known issues, roadmap, development, references, research
-catalog/                      station names, hashes and song catalog
-```
-
-## Credits and license
-
-GPL-3.0-or-later. The hook mechanism is adapted from the first-person mod /
-Darner (`callhook`). RVAs and station structures were cross-checked against
-[bbc-mods](https://github.com/fxceless/bbc-mods) and
-[gta6-explorer](https://github.com/HolyRoses/gta6-explorer). The repository
-does not include game data or copyrighted audio.
+Game data, personal audio, decoded resources and generated artifacts are never
+committed. The mod does not modify `audio.rpf`; to remove it, delete the plugin
+and `mods/extended-radios/`.

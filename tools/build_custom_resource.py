@@ -125,8 +125,15 @@ def build_family166(
     donor_provider_key: int,
     provider_key: int,
     wave_key: int,
+    stream_name_id: int = 0x40000000,
 ) -> tuple[bytes, dict]:
-    """Clone the provider/wave layout with a new duration and channel id."""
+    """Clone the provider/wave layout with a new duration and channel id.
+
+    `stream_name_id` is written to wave+2. The runtime serves these synthetic
+    ids through its `name_by_id` hook (`0x40000000 + global song index`), so
+    multi-station builds must pass the same global index order as the runtime
+    index.
+    """
     res = Family166(data)
     provider_at, provider_len = res.record(donor_provider_key)
     if provider_len != 25 or data[provider_at : provider_at + 5] != b"\x08\x0b\x00\x01\x02":
@@ -146,14 +153,21 @@ def build_family166(
     wave_row = len(res.rows)
     struct.pack_into("<I", provider, 15, duration_ms)
     struct.pack_into("<I", provider, 21, wave_row)
-    # The wave bank key is a size-table key in stock data. A fresh hash keeps
-    # this song distinguishable; loose-file serving does not validate AWC size.
-    struct.pack_into("<I", wave, 2, joaat(name + "_BANK"))
+    # wave+2 is the stream name id resolved by name_by_id (0x48A40); wave+6
+    # is the channel/name hash. Synthetic name ids avoid touching the stock
+    # 4990-entry name pool and match the runtime's index-order mapping.
+    struct.pack_into("<I", wave, 2, stream_name_id)
     struct.pack_into("<I", wave, 6, joaat(name))
 
     region = data[8 : res.data_end] + bytes(provider) + bytes(wave)
     new_size = res.size + len(provider) + len(wave)
-    pairs = res.pairs + [(provider_key, provider_off), (wave_key, wave_off)]
+    # The resource key table is grouped by key low byte and sorted by full key
+    # inside each bucket; the loader builds its 256-entry directory from this
+    # order. Appending unsorted pairs breaks key lookup at config load.
+    pairs = sorted(
+        res.pairs + [(provider_key, provider_off), (wave_key, wave_off)],
+        key=lambda item: (item[0] & 0xFF, item[0]),
+    )
     rows = res.rows + [(wave_key, 2)]
     locations = sorted(
         res.locations
@@ -184,6 +198,7 @@ def build_family166(
         "wave_offset": wave_off,
         "wave_row": wave_row,
         "duration_ms": duration_ms,
+        "stream_name_id": f"0x{stream_name_id:08x}",
         "channel_hash": f"0x{joaat(name):08x}",
         "stream_id29": f"0x{joaat(name) & 0x1FFFFFFF:08x}",
     }
@@ -312,7 +327,14 @@ def build_family86(
     station[station_used + 12 :] = station_src[station_used:]
     struct.pack_into("<I", station, 60, station_count + 1)
 
-    bank_off = res.data_size
+    # The engine's metadata view (0x0F3D620) aligns its bucket/chain pointers
+    # to 4 bytes. Stock kind-16 station records are all 4-byte aligned, but the
+    # stock data region itself ends at offset mod 4 == 3, so appending records
+    # directly made every custom station record unaligned and caused the chain
+    # count to be read from shifted bytes. Pad each appended batch so the bank
+    # (and therefore slot, wrapper, station) stays 4-byte aligned.
+    pad = (-res.data_size) % 4
+    bank_off = res.data_size + pad
     slot_off = bank_off + len(bank)
     wrapper_off = slot_off + len(slot)
     station_off = wrapper_off + len(wrapper)
@@ -322,6 +344,7 @@ def build_family86(
         tag_offsets.append(station_off + len(station) + len(tag_bytes))
         tag_bytes += tag
     region = bytearray(data[8 : 8 + res.data_size])
+    region += b"\0" * pad
     region += bank + slot + wrapper + station + tag_bytes
 
     old_station_off = station_at - 8
@@ -341,6 +364,9 @@ def build_family86(
     ]
     for tag_key, tag_off in zip(tag_keys, tag_offsets):
         pairs.append((tag_key, tag_off))
+    # Match the stock key-index order: bucket by low byte, sorted by full key.
+    # The config loader builds its alternate lookup directory from this order.
+    pairs.sort(key=lambda item: (item[0] & 0xFF, item[0]))
 
     # The station record moved, so every reference-word location inside it has
     # moved too. Keep the loader's location table consistent with the *new*
@@ -453,6 +479,7 @@ def main() -> int:
     ap.add_argument("--group", default=f"0x{DEFAULT_GROUP:08x}")
     ap.add_argument("--provider", default=f"0x{DEFAULT_PROVIDER:08x}")
     ap.add_argument("--name", default="song1")
+    ap.add_argument("--stream-name-id", default="0x40000000")
     ap.add_argument("--seconds", type=float, default=215.0)
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--gta6x", help="optional gta6x checkout for validation")
@@ -475,6 +502,7 @@ def main() -> int:
         int(args.provider, 0),
         provider_key,
         wave_key,
+        int(args.stream_name_id, 0),
     )
     new86, info86 = build_family86(
         f86,

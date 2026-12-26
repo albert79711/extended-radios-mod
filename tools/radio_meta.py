@@ -24,9 +24,9 @@ without depending on the DLL. One file describes any number of songs:
     }
 
 `name` is the stable internal leaf (AWC file, bank key, wrapper handle). The
-display identity is `title` -> bank name and `artist` -> one kind-7 tag per
-artist, which is what the native banks carry (`COOTIES` + `REALDIMEZ` /
-`SPECIAL`). `bpm`/`beats`/`energy` become AWC marker events.
+display identity is `title`/`artist`; the builder assigns a unique `text_id`
+(also written as the AWC TRACKID marker) and `stream_name_id`. `bpm`/
+`beat_sections`/`energy` become native-shaped sparse marker events.
 
 This module has no game dependency and is safe to import from the offline
 tools.
@@ -129,6 +129,32 @@ def _times(value: Any) -> list[float]:
     return sorted({max(0.0, float(v)) for v in value})
 
 
+def _beat_sections(value: Any) -> list[tuple[float, int]]:
+    if not value:
+        return []
+    sections: list[tuple[float, int]] = []
+    for item in value:
+        if isinstance(item, dict):
+            at = float(item.get("at", item.get("position", 0.0)) or 0.0)
+            beats = int(item.get("beats", item.get("count", 0)) or 0)
+        else:
+            at = float(item[0])
+            beats = int(item[1])
+        if beats <= 0:
+            raise ValueError(f"beat section at {at} needs at least one beat")
+        sections.append((max(0.0, at), beats))
+    sections.sort(key=lambda pair: pair[0])
+    return sections
+
+
+def _optional_int(value: Any) -> int | None:
+    if value in (None, ""):
+        return None
+    if isinstance(value, str):
+        return int(value, 0)
+    return int(value)
+
+
 @dataclass
 class SongMeta:
     name: str
@@ -138,11 +164,14 @@ class SongMeta:
     duration_ms: int | None
     bpm: float | None
     beats_s: list[float]
+    beat_sections: list[tuple[float, int]]
     energy: list[tuple[str, float]]
     intro_s: float | None
     outro_s: float | None
     dj_s: list[float]
     source: str
+    text_id: int | None = None
+    stream_name_id: int | None = None
 
     @property
     def bank_name(self) -> str:
@@ -202,10 +231,15 @@ def _song(entry: dict[str, Any], defaults: dict[str, Any]) -> SongMeta:
     bpm = float(bpm) if bpm not in (None, "", 0) else None
     duration_s = (duration_ms or 0) / 1000.0
     beats_s = _beats(entry.get("beats", markers.get("beats")), bpm, duration_s)
+    beat_sections = _beat_sections(
+        entry.get("beat_sections", markers.get("beat_sections"))
+    )
     energy = _energy(entry.get("energy", markers.get("energy")))
     intro_s = _seconds(entry.get("intro", markers.get("intro")))
     outro_s = _seconds(entry.get("outro", markers.get("outro")))
     dj_s = _times(entry.get("dj", markers.get("dj")))
+    text_id = _optional_int(entry.get("text_id"))
+    stream_name_id = _optional_int(entry.get("stream_name_id"))
     return SongMeta(
         name=name,
         title=title,
@@ -214,12 +248,77 @@ def _song(entry: dict[str, Any], defaults: dict[str, Any]) -> SongMeta:
         duration_ms=duration_ms,
         bpm=bpm,
         beats_s=beats_s,
+        beat_sections=beat_sections,
         energy=energy,
         intro_s=intro_s,
         outro_s=outro_s,
         dj_s=dj_s,
         source=_text(entry.get("source")),
+        text_id=text_id,
+        stream_name_id=stream_name_id,
     )
+
+
+def beat_sections_seconds(
+    song: SongMeta, duration_s: float
+) -> list[tuple[float, int]]:
+    """Return native-shaped sparse (start_seconds, beat_count) sections.
+
+    The native BEAT value is the number of beats to the next section, not a
+    zero-valued per-beat grid. A short one-beat tail gives the final section a
+    next position so the native parser and beat consumer recover exact BPM.
+    """
+    duration_s = max(0.0, float(duration_s))
+    if song.beat_sections:
+        sections = [
+            (min(max(0.0, at), duration_s), beats)
+            for at, beats in song.beat_sections
+        ]
+        sections.sort(key=lambda pair: pair[0])
+        if sections and song.bpm and song.bpm > 0:
+            step = 60.0 / song.bpm
+            last_at, last_beats = sections[-1]
+            tail = last_at + last_beats * step
+            if last_at + 1e-6 < tail <= duration_s + 0.001:
+                sections.append((tail, 1))
+        return sections
+    if song.beats_s:
+        beats = [t for t in song.beats_s if 0.0 <= t <= duration_s + 0.001]
+        sections = []
+        index = 0
+        while index < len(beats):
+            stop = min(index + 64, len(beats))
+            count = stop - index
+            if count <= 0:
+                break
+            sections.append((beats[index], count))
+            index = stop
+        if sections and len(beats) >= 2:
+            intervals = [
+                beats[i + 1] - beats[i]
+                for i in range(max(0, len(beats) - 10), len(beats) - 1)
+                if beats[i + 1] > beats[i]
+            ]
+            if intervals:
+                intervals.sort()
+                step = intervals[len(intervals) // 2]
+                tail = sections[-1][0] + sections[-1][1] * step
+                if sections[-1][0] + 1e-6 < tail <= duration_s + 0.001:
+                    sections.append((tail, 1))
+        return sections
+    bpm = song.bpm if song.bpm and song.bpm > 0 else 120.0
+    step = 60.0 / bpm
+    total_beats = max(1, int(duration_s / step + 1e-9))
+    sections = []
+    beat = 0
+    while beat < total_beats:
+        count = min(total_beats - beat, 64)
+        sections.append((beat * step, count))
+        beat += count
+    end = total_beats * step
+    if sections and sections[-1][0] + 1e-6 < min(end, duration_s + 0.001):
+        sections.append((min(end, duration_s), 1))
+    return sections
 
 
 def load(path: str | Path) -> dict[str, SongMeta]:
@@ -263,7 +362,7 @@ def template() -> dict[str, Any]:
                 "album": "",
                 "duration_ms": 169220,
                 "bpm": 120.0,
-                "beats": [],
+                "beat_sections": [{"at": 0.0, "beats": 64}],
                 "energy": [["LOW", 0.0], ["MEDIUM", 60.0], ["HIGH", 120.0]],
                 "intro": 0.5,
                 "outro": 169.0,

@@ -1,0 +1,1420 @@
+// Extended Radios VISE plugin.
+//
+// Data-first radio extension for GTA VI 1.0.2.1:
+//   - serves complete patched family-86 / family-166 resources at the RPF
+//     decoded read seam, before the title builds its own audio config tables;
+//   - serves custom AWC files by redirecting only Core.RadioStation.<song>.awc
+//     device opens to loose files under mods/extended-radios/;
+//   - serves synthetic stream names for the custom provider/wave records;
+//   - writes compiled marker events for custom songs before the native marker
+//     parser runs;
+//   - registers song/artist text labels through VISE's GameUI text_set.
+//
+// No live audio-config table is cloned, mutated, reconciled, or repaired.
+
+#include <vise.hpp>
+#include <vise/game_ui.hpp>
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifdef __MINGW32__
+#include <windows.h>
+#else
+#include <Windows.h>
+#endif
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#ifndef EXTENDED_RADIOS_VERSION
+#define EXTENDED_RADIOS_VERSION "0.17.0"
+#endif
+
+namespace {
+
+// ---------------------------------------------------------------------------
+// 1.0.2.1 constants
+// ---------------------------------------------------------------------------
+
+constexpr uint64_t kRvaConfigSize       = 0x01331670ull;
+constexpr uint64_t kRvaConfigRead       = 0x00314330ull;
+constexpr uint64_t kRvaNameById         = 0x00048D80ull;
+constexpr uint64_t kRvaDeviceOpen       = 0x02A89670ull;
+constexpr uint64_t kRvaMarkerParse      = 0x018718E0ull;
+constexpr uint64_t kRvaBlockSchedule    = 0x043B23B0ull;
+
+constexpr uint64_t kRvaTrackHandleKey   = 0x04DD3330ull;
+constexpr uint64_t kRvaMetadataObject   = 0x00E10050ull;
+constexpr uint64_t kRvaObjectByKey      = 0x08EC090ull;
+constexpr uint64_t kRvaMetadataParse    = 0x04ED7230ull;
+constexpr uint64_t kRvaMarkerRef        = 0x04FFFA90ull;
+constexpr uint64_t kRvaMetadataBankTable = 0x0A9246E8ull;
+constexpr uint64_t kRvaMetadataChildRecords = 0x04F133F0ull;
+constexpr uint64_t kRvaMetadataChildSelect  = 0x04F13310ull;
+constexpr uint64_t kRvaVectorGrow8      = 0x01F745B0ull;
+constexpr uint64_t kRvaVectorGrow8TrackId = 0x01F74550ull;
+constexpr uint32_t kMetadataBankStride  = 0x868u;
+constexpr uint32_t kTagTrackId          = 0xA6D93246u;
+
+constexpr uint64_t kStockFamily86Size   = 11030779ull;
+constexpr uint64_t kStockFamily166Size  = 15574663ull;
+
+constexpr uint8_t kExpectedConfigSize[] = {
+    0x56, 0x57, 0x48, 0x83, 0xEC, 0x28,
+};
+constexpr uint8_t kExpectedConfigRead[] = {
+    0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83,
+    0xEC, 0x30, 0x44, 0x89, 0xCE, 0x4C, 0x89, 0xC7,
+};
+constexpr uint8_t kExpectedNameById[] = {
+    0x56, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xCE,
+};
+constexpr uint8_t kExpectedDeviceOpen[] = {
+    0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x38,
+    0x01, 0x00, 0x00, 0x4C, 0x89, 0xC7, 0x48, 0x89, 0xCE,
+};
+constexpr uint8_t kExpectedMarkerParse[] = {
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54,
+};
+constexpr uint8_t kExpectedBlockSchedule[] = {
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54,
+};
+
+constexpr uint32_t kProgramCurrentTrack = 0x2F8u;
+constexpr uint32_t kStateMemberIndex    = 0x10008u;
+constexpr uint32_t kStateCursor         = 0x10010u;
+
+// ---------------------------------------------------------------------------
+// Bundle model
+// ---------------------------------------------------------------------------
+
+struct Station {
+    uint32_t hash = 0;
+    std::string folder;
+    std::string ns;
+};
+
+struct Song {
+    uint32_t station_index = 0;
+    uint32_t text_id = 0;
+    uint32_t stream_name_id = 0;
+    uint32_t slot_key = 0;
+    uint32_t channel_id = 0;
+    uint32_t duration_ms = 0;
+    uint32_t bpm_milli = 0;
+    uint32_t title_label = 0;
+    uint32_t artist_label = 0;
+    std::string leaf;
+    std::string awc_rel;
+    std::string title;
+    std::string artist;
+    // Filled after the index is loaded; stable for the process lifetime.
+    std::string stream_name;
+    std::string stream_name_lower;
+    std::string absolute_awc;
+    std::vector<uint8_t> markers;
+};
+
+struct Runtime {
+    const vise_host_api_v1* host = nullptr;
+    uint64_t image_base = 0;
+    std::filesystem::path base_dir;
+    std::filesystem::path data_dir;
+
+    std::vector<uint8_t> family86;
+    std::vector<uint8_t> family166;
+    std::vector<Station> stations;
+    std::vector<Song> songs;
+
+    std::unordered_map<uint32_t, const Song*> by_name_id;
+    std::unordered_map<uint32_t, const Song*> by_slot;
+    std::unordered_map<std::string, const Song*> by_leaf;
+    std::unordered_map<std::string, const Song*> by_stream_name;
+
+    std::vector<vise_handle_t> hook_handles;
+    vise_handle_t tick_handle{};
+    bool resources_loaded = false;
+    bool early_hooks_installed = false;
+    std::string load_error;
+    std::string early_note;
+    std::string init_note;
+
+    bool labels_registered = false;
+    uint32_t label_attempts = 0;
+    uint32_t config_size_hits = 0;
+    uint32_t config_read_hits = 0;
+    uint32_t name_hits = 0;
+    uint32_t awc_hits = 0;
+    uint32_t marker_hits = 0;
+    uint32_t block_fixes = 0;
+};
+
+Runtime g_rt;
+std::atomic<uint32_t> g_served_family86{0};
+std::atomic<uint32_t> g_served_family166{0};
+std::atomic<uint32_t> g_marker_bank_writes{0};
+std::atomic<uint32_t> g_awc_redirect_logs{0};
+std::atomic<uint32_t> g_hook_errors{0};
+
+using ConfigSizeFn = uint64_t(uint64_t, uint32_t);
+using ConfigReadFn = int32_t(uint64_t, uint64_t, void*, uint32_t);
+using NameByIdFn = const char*(uint32_t);
+using DeviceOpenFn = uint64_t(uint64_t, const char*, uint64_t, uint64_t, uint64_t);
+using MarkerParseFn = void(uint64_t);
+using BlockScheduleFn = void(uint64_t, uint64_t);
+using TrackHandleKeyFn = void(uint32_t, uint32_t*);
+using MetadataObjectFn = uint64_t(uint32_t);
+using ObjectByKeyFn = uint64_t(uint32_t);
+using MetadataParseFn = uint64_t(uint64_t, uint8_t*);
+using MarkerRefFn = uint8_t(uint8_t*, uint64_t, uint32_t);
+using ChildRecordsFn = uint64_t(uint64_t, int32_t);
+using ChildSelectFn = int32_t(uint64_t, int32_t, uint32_t);
+using VectorGrow8Fn = void(uint64_t, uint32_t);
+
+ConfigSizeFn* g_orig_config_size = nullptr;
+ConfigReadFn* g_orig_config_read = nullptr;
+NameByIdFn* g_orig_name_by_id = nullptr;
+DeviceOpenFn* g_orig_device_open = nullptr;
+MarkerParseFn* g_orig_marker_parse = nullptr;
+BlockScheduleFn* g_orig_block_schedule = nullptr;
+
+void log_line(vise_log_level_t level, const std::string& message) noexcept
+{
+    if (g_rt.host != nullptr && g_rt.host->log != nullptr) {
+        try {
+            g_rt.host->log(g_rt.host->ctx, level, vise::view(message));
+        } catch (...) {
+        }
+    }
+}
+
+std::string hex32(uint32_t value)
+{
+    char buffer[11];
+    std::snprintf(buffer, sizeof(buffer), "0x%08x", value);
+    return buffer;
+}
+
+std::string lower_ascii(std::string_view input)
+{
+    std::string output;
+    output.resize(input.size());
+    for (std::size_t i = 0; i < input.size(); ++i) {
+        unsigned char c = static_cast<unsigned char>(input[i]);
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<unsigned char>(c - 'A' + 'a');
+        }
+        output[i] = static_cast<char>(c);
+    }
+    return output;
+}
+
+// ---------------------------------------------------------------------------
+// Small memory helpers
+// ---------------------------------------------------------------------------
+
+template <typename T>
+bool mem_read(uint64_t address, T& value) noexcept
+{
+    if (address < 0x10000ull) {
+        return false;
+    }
+    std::memcpy(&value, reinterpret_cast<const void*>(address), sizeof(T));
+    return true;
+}
+
+template <typename T>
+bool mem_write(uint64_t address, const T& value) noexcept
+{
+    if (address < 0x10000ull) {
+        return false;
+    }
+    std::memcpy(reinterpret_cast<void*>(address), &value, sizeof(T));
+    return true;
+}
+
+bool read_u8(uint64_t address, uint8_t& value) noexcept { return mem_read(address, value); }
+bool read_u16(uint64_t address, uint16_t& value) noexcept { return mem_read(address, value); }
+bool read_u32(uint64_t address, uint32_t& value) noexcept { return mem_read(address, value); }
+bool read_u64(uint64_t address, uint64_t& value) noexcept { return mem_read(address, value); }
+bool write_u32(uint64_t address, uint32_t value) noexcept { return mem_write(address, value); }
+bool write_u64(uint64_t address, uint64_t value) noexcept { return mem_write(address, value); }
+bool write_bytes(uint64_t address, const void* data, std::size_t size) noexcept
+{
+    if (address < 0x10000ull || data == nullptr || size == 0u) {
+        return false;
+    }
+    std::memcpy(reinterpret_cast<void*>(address), data, size);
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Bundle index ("ERIX" version 1)
+// ---------------------------------------------------------------------------
+
+bool read_file(const std::filesystem::path& path, std::vector<uint8_t>& out, std::string& error)
+{
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(path, ec);
+    if (ec || size < 8u || size > 128ull * 1024ull * 1024ull) {
+        error = "cannot read " + path.string() + ": " + (ec ? ec.message() : "bad size");
+        return false;
+    }
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        error = "cannot open " + path.string();
+        return false;
+    }
+    out.resize(static_cast<std::size_t>(size));
+    in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()));
+    if (!in) {
+        error = "short read " + path.string();
+        out.clear();
+        return false;
+    }
+    return true;
+}
+
+bool parse_index(const std::filesystem::path& data_dir, std::string& error)
+{
+    std::vector<uint8_t> raw;
+    if (!read_file(data_dir / "native" / "index.bin", raw, error)) {
+        return false;
+    }
+    auto u32 = [&](std::size_t at, uint32_t& value) -> bool {
+        if (at > raw.size() || raw.size() - at < 4u) {
+            return false;
+        }
+        value = static_cast<uint32_t>(raw[at]) |
+                (static_cast<uint32_t>(raw[at + 1]) << 8) |
+                (static_cast<uint32_t>(raw[at + 2]) << 16) |
+                (static_cast<uint32_t>(raw[at + 3]) << 24);
+        return true;
+    };
+    if (raw.size() < 64u || std::memcmp(raw.data(), "ERIX", 4) != 0) {
+        error = "native/index.bin is not an ERIX index";
+        return false;
+    }
+    uint32_t version = 0, station_count = 0, song_count = 0;
+    uint32_t stations_off = 0, songs_off = 0, strings_off = 0, strings_size = 0;
+    uint32_t markers_off = 0, markers_size = 0;
+    u32(4, version);
+    u32(8, station_count);
+    u32(12, song_count);
+    u32(16, stations_off);
+    u32(20, songs_off);
+    u32(24, strings_off);
+    u32(28, strings_size);
+    u32(32, markers_off);
+    u32(36, markers_size);
+    if (version != 1u || station_count == 0u || song_count == 0u ||
+        station_count > 4096u || song_count > 65536u) {
+        error = "unsupported ERIX index header";
+        return false;
+    }
+    constexpr uint32_t kStationRec = 32u;
+    constexpr uint32_t kSongRec = 80u;
+    const uint64_t station_end = static_cast<uint64_t>(stations_off) + static_cast<uint64_t>(station_count) * kStationRec;
+    const uint64_t song_end = static_cast<uint64_t>(songs_off) + static_cast<uint64_t>(song_count) * kSongRec;
+    const uint64_t strings_end = static_cast<uint64_t>(strings_off) + strings_size;
+    const uint64_t markers_end = static_cast<uint64_t>(markers_off) + markers_size;
+    if (stations_off < 64u || station_end > raw.size() || song_end > raw.size() ||
+        strings_end > raw.size() || markers_end > raw.size()) {
+        error = "ERIX index sections are out of bounds";
+        return false;
+    }
+    const uint8_t* strings = raw.data() + strings_off;
+    const uint8_t* markers = raw.data() + markers_off;
+    auto text = [&](uint32_t off, uint32_t len, std::string& out) -> bool {
+        if (off > strings_size || len > strings_size - off) {
+            return false;
+        }
+        out.assign(reinterpret_cast<const char*>(strings + off), len);
+        return true;
+    };
+
+    g_rt.stations.clear();
+    g_rt.songs.clear();
+    g_rt.stations.reserve(station_count);
+    g_rt.songs.reserve(song_count);
+
+    for (uint32_t i = 0; i < station_count; ++i) {
+        const std::size_t base = stations_off + static_cast<std::size_t>(i) * kStationRec;
+        Station st{};
+        uint32_t folder_off = 0, folder_len = 0, ns_off = 0, ns_len = 0;
+        u32(base + 0, st.hash);
+        u32(base + 4, folder_off);
+        u32(base + 8, folder_len);
+        u32(base + 12, ns_off);
+        u32(base + 16, ns_len);
+        if (!text(folder_off, folder_len, st.folder) || !text(ns_off, ns_len, st.ns)) {
+            error = "station text is out of bounds";
+            return false;
+        }
+        g_rt.stations.push_back(std::move(st));
+    }
+
+    for (uint32_t i = 0; i < song_count; ++i) {
+        const std::size_t base = songs_off + static_cast<std::size_t>(i) * kSongRec;
+        uint32_t f[20]{};
+        for (uint32_t k = 0; k < 20u; ++k) {
+            u32(base + static_cast<std::size_t>(k) * 4u, f[k]);
+        }
+        Song song{};
+        song.station_index = f[0];
+        song.text_id = f[1];
+        song.stream_name_id = f[2];
+        song.slot_key = f[3];
+        song.channel_id = f[4];
+        song.duration_ms = f[5];
+        song.bpm_milli = f[6];
+        song.title_label = f[7];
+        song.artist_label = f[8];
+        if (song.station_index >= g_rt.stations.size()) {
+            error = "song station index is out of bounds";
+            return false;
+        }
+        if (!text(f[9], f[10], song.leaf) || !text(f[11], f[12], song.awc_rel) ||
+            !text(f[13], f[14], song.title) || !text(f[15], f[16], song.artist)) {
+            error = "song text is out of bounds";
+            return false;
+        }
+        const uint32_t moff = f[17], mlen = f[18];
+        if (moff > markers_size || mlen > markers_size - moff || (mlen % 16u) != 0u) {
+            error = "song marker bytes are out of bounds";
+            return false;
+        }
+        song.markers.assign(markers + moff, markers + moff + mlen);
+        g_rt.songs.push_back(std::move(song));
+    }
+
+    g_rt.by_name_id.clear();
+    g_rt.by_slot.clear();
+    g_rt.by_leaf.clear();
+    g_rt.by_stream_name.clear();
+    for (Song& song : g_rt.songs) {
+        const Station& station = g_rt.stations[song.station_index];
+        song.stream_name = station.ns + "\\" + song.leaf;
+        song.stream_name_lower = lower_ascii(song.stream_name);
+        std::filesystem::path awc = data_dir;
+        for (char& c : song.awc_rel) {
+            if (c == '/') {
+                c = '\\';
+            }
+        }
+        awc /= std::filesystem::path(song.awc_rel);
+        std::error_code ec;
+        const auto absolute_path = std::filesystem::absolute(awc, ec);
+        const std::u8string utf8_path = absolute_path.u8string();
+        song.absolute_awc.assign(reinterpret_cast<const char*>(utf8_path.data()), utf8_path.size());
+        g_rt.by_name_id.emplace(song.stream_name_id, &song);
+        g_rt.by_slot.emplace(song.slot_key, &song);
+        g_rt.by_leaf.emplace(lower_ascii(song.leaf), &song);
+        g_rt.by_stream_name.emplace(song.stream_name_lower, &song);
+    }
+    return true;
+}
+
+std::filesystem::path current_module_dir()
+{
+    HMODULE module = nullptr;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&current_module_dir), &module) == 0 ||
+        module == nullptr) {
+        return std::filesystem::current_path();
+    }
+    wchar_t buffer[MAX_PATH * 4]{};
+    const DWORD length = GetModuleFileNameW(module, buffer, static_cast<DWORD>(std::size(buffer)));
+    if (length == 0u || length >= std::size(buffer)) {
+        return std::filesystem::current_path();
+    }
+    return std::filesystem::path(buffer).parent_path();
+}
+
+std::filesystem::path resolve_base_dir(const std::filesystem::path& plugin_dir)
+{
+    const std::wstring leaf = plugin_dir.filename().wstring();
+    if (_wcsicmp(leaf.c_str(), L"plugins") == 0 && plugin_dir.has_parent_path()) {
+        return plugin_dir.parent_path();
+    }
+    return plugin_dir;
+}
+
+bool load_bundle(const std::filesystem::path& base_dir, uint64_t image_base, std::string& error)
+{
+    if (g_rt.resources_loaded) {
+        if (image_base != 0u) {
+            g_rt.image_base = image_base;
+        }
+        return true;
+    }
+    g_rt.base_dir = base_dir;
+    g_rt.data_dir = base_dir / L"mods" / L"extended-radios";
+    if (image_base != 0u) {
+        g_rt.image_base = image_base;
+    }
+    if (!std::filesystem::is_directory(g_rt.data_dir)) {
+        error = "missing data folder " + g_rt.data_dir.string();
+        return false;
+    }
+    if (!parse_index(g_rt.data_dir, error)) {
+        return false;
+    }
+    if (!read_file(g_rt.data_dir / L"native" / L"family86.bin", g_rt.family86, error) ||
+        !read_file(g_rt.data_dir / L"native" / L"family166.bin", g_rt.family166, error)) {
+        return false;
+    }
+    auto check_family = [](const std::vector<uint8_t>& bytes, uint32_t family) -> bool {
+        if (bytes.size() < 8u) {
+            return false;
+        }
+        uint32_t got = 0;
+        std::memcpy(&got, bytes.data(), 4u);
+        return got == family;
+    };
+    if (!check_family(g_rt.family86, 86u) || !check_family(g_rt.family166, 166u)) {
+        error = "native resource header mismatch";
+        return false;
+    }
+    g_rt.resources_loaded = true;
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Early inline hooks for the audio-config resources
+// ---------------------------------------------------------------------------
+
+struct EarlyPatch {
+    uint8_t* target = nullptr;
+    uint32_t patch_len = 0;
+    uint8_t original[8]{};
+};
+
+uint8_t* alloc_near(uintptr_t near_address, std::size_t size) noexcept
+{
+    const uintptr_t granularity = 0x10000u;
+    const uintptr_t start = near_address & ~(granularity - 1u);
+    constexpr uintptr_t kReach = 0x70000000ull;
+    for (uintptr_t distance = granularity; distance < kReach; distance += granularity) {
+        for (int direction = -1; direction <= 1; direction += 2) {
+            const uintptr_t candidate = direction < 0 ? start - distance : start + distance;
+            if (candidate < 0x10000u || candidate > 0x7FFFFFFF0000ull - size) {
+                continue;
+            }
+            MEMORY_BASIC_INFORMATION info{};
+            if (VirtualQuery(reinterpret_cast<const void*>(candidate), &info, sizeof(info)) == 0 ||
+                info.State != MEM_FREE) {
+                continue;
+            }
+            const uintptr_t region_start = reinterpret_cast<uintptr_t>(info.BaseAddress);
+            const uintptr_t region_end = region_start + info.RegionSize;
+            const uintptr_t aligned = (candidate + granularity - 1u) & ~(granularity - 1u);
+            if (aligned + size > region_end) {
+                continue;
+            }
+            void* block = VirtualAlloc(reinterpret_cast<void*>(aligned), size,
+                                       MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+            if (block != nullptr) {
+                return static_cast<uint8_t*>(block);
+            }
+        }
+    }
+    return nullptr;
+}
+
+bool install_early_patch(EarlyPatch& patch, uint64_t target_address, void* detour,
+                         void** original_slot, const uint8_t* expected, std::size_t expected_len,
+                         uint32_t patch_len, std::string& error)
+{
+    if (patch_len < 5u || patch_len > sizeof(patch.original) || expected_len < patch_len) {
+        error = "bad early patch description";
+        return false;
+    }
+    auto* target = reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(target_address));
+    if (std::memcmp(target, expected, expected_len) != 0) {
+        error = "prologue mismatch";
+        return false;
+    }
+    uint8_t* block = alloc_near(static_cast<uintptr_t>(target_address), 0x1000u);
+    if (block == nullptr) {
+        error = "no executable memory near target";
+        return false;
+    }
+    uint8_t* trampoline = block;
+    uint8_t* relay = block + 0x200u;
+    std::memcpy(trampoline, target, patch_len);
+    const uint8_t abs_jump[6] = {0xFF, 0x25, 0x00, 0x00, 0x00, 0x00};
+    std::memcpy(trampoline + patch_len, abs_jump, sizeof(abs_jump));
+    const uint64_t resume = target_address + patch_len;
+    std::memcpy(trampoline + patch_len + sizeof(abs_jump), &resume, sizeof(resume));
+    std::memcpy(relay, abs_jump, sizeof(abs_jump));
+    const uint64_t detour_address = reinterpret_cast<uint64_t>(detour);
+    std::memcpy(relay + sizeof(abs_jump), &detour_address, sizeof(detour_address));
+
+    DWORD old = 0;
+    if (!VirtualProtect(block, 0x1000u, PAGE_EXECUTE_READ, &old)) {
+        error = "VirtualProtect(block) failed";
+        return false;
+    }
+    const int64_t rel = static_cast<int64_t>(reinterpret_cast<uintptr_t>(relay)) -
+                        static_cast<int64_t>(target_address + 5u);
+    if (rel < std::numeric_limits<int32_t>::min() || rel > std::numeric_limits<int32_t>::max()) {
+        error = "relay out of range";
+        return false;
+    }
+    uint8_t code[16]{};
+    code[0] = 0xE9;
+    const int32_t rel32 = static_cast<int32_t>(rel);
+    std::memcpy(code + 1, &rel32, sizeof(rel32));
+    for (uint32_t i = 5u; i < patch_len; ++i) {
+        code[i] = 0x90;
+    }
+    if (!VirtualProtect(target, patch_len, PAGE_EXECUTE_READWRITE, &old)) {
+        error = "VirtualProtect(target) failed";
+        return false;
+    }
+    std::memcpy(patch.original, target, patch_len);
+    std::memcpy(target, code, patch_len);
+    FlushInstructionCache(GetCurrentProcess(), target, patch_len);
+    DWORD restored = 0;
+    VirtualProtect(target, patch_len, old, &restored);
+    patch.target = target;
+    patch.patch_len = patch_len;
+    if (original_slot != nullptr) {
+        *original_slot = trampoline;
+    }
+    return true;
+}
+
+void revert_early_patch(EarlyPatch& patch) noexcept
+{
+    if (patch.target == nullptr || patch.patch_len == 0u) {
+        return;
+    }
+    DWORD old = 0;
+    if (VirtualProtect(patch.target, patch.patch_len, PAGE_EXECUTE_READWRITE, &old)) {
+        std::memcpy(patch.target, patch.original, patch.patch_len);
+        FlushInstructionCache(GetCurrentProcess(), patch.target, patch.patch_len);
+        DWORD restored = 0;
+        VirtualProtect(patch.target, patch.patch_len, old, &restored);
+    }
+    patch.target = nullptr;
+    patch.patch_len = 0u;
+}
+
+EarlyPatch g_early_size_patch{};
+EarlyPatch g_early_read_patch{};
+
+// ---------------------------------------------------------------------------
+// Config resource detours
+// ---------------------------------------------------------------------------
+
+int32_t config_read_detour(uint64_t entry, uint64_t state, void* dest, uint32_t count)
+{
+    auto* original = g_orig_config_read;
+    if (original == nullptr) {
+        return -1;
+    }
+    uint32_t member_index = 0;
+    const bool have_index = read_u32(state + kStateMemberIndex, member_index);
+    uint64_t stock_size = 0;
+    if (g_orig_config_size != nullptr && have_index) {
+        stock_size = g_orig_config_size(entry, member_index);
+    }
+    const std::vector<uint8_t>* buffer = nullptr;
+    if (stock_size == kStockFamily86Size) {
+        buffer = &g_rt.family86;
+    } else if (stock_size == kStockFamily166Size) {
+        buffer = &g_rt.family166;
+    }
+    if (buffer == nullptr) {
+        return original(entry, state, dest, count);
+    }
+    uint64_t offset = 0;
+    if (!read_u64(state + kStateCursor, offset) || offset >= buffer->size() || count == 0u) {
+        return 0;
+    }
+    if (dest == nullptr) {
+        return -1;
+    }
+    const std::size_t take = std::min<std::size_t>(count, buffer->size() - static_cast<std::size_t>(offset));
+    std::memcpy(dest, buffer->data() + offset, take);
+    const uint64_t next = offset + take;
+    if (!write_u64(state + kStateCursor, next)) {
+        return -1;
+    }
+    auto& served = buffer == &g_rt.family86 ? g_served_family86 : g_served_family166;
+    const uint32_t before = served.fetch_add(static_cast<uint32_t>(take));
+    if (before == 0u) {
+        log_line(VISE_LOG_INFO,
+                 std::string("[config] serving ") +
+                     (buffer == &g_rt.family86 ? "family-86" : "family-166") +
+                     " (" + std::to_string(buffer->size()) + " bytes)");
+    }
+    if (next == buffer->size()) {
+        log_line(VISE_LOG_INFO,
+                 std::string("[config] served ") +
+                     (buffer == &g_rt.family86 ? "family-86" : "family-166") + " complete");
+    }
+    return static_cast<int32_t>(take);
+}
+
+uint64_t config_size_detour(uint64_t entry, uint32_t index)
+{
+    auto* original = g_orig_config_size;
+    if (original == nullptr) {
+        return 0;
+    }
+    const uint64_t stock = original(entry, index);
+    if (stock == kStockFamily86Size && !g_rt.family86.empty()) {
+        if (g_rt.config_size_hits++ < 4u) {
+            log_line(VISE_LOG_INFO, "[config] family-86 size " + std::to_string(stock) +
+                                        " -> " + std::to_string(g_rt.family86.size()));
+        }
+        return g_rt.family86.size();
+    }
+    if (stock == kStockFamily166Size && !g_rt.family166.empty()) {
+        if (g_rt.config_size_hits++ < 4u) {
+            log_line(VISE_LOG_INFO, "[config] family-166 size " + std::to_string(stock) +
+                                        " -> " + std::to_string(g_rt.family166.size()));
+        }
+        return g_rt.family166.size();
+    }
+    return stock;
+}
+
+// ---------------------------------------------------------------------------
+// Stream name / AWC path detours
+// ---------------------------------------------------------------------------
+
+const char* name_by_id_detour(uint32_t id)
+{
+    const auto it = g_rt.by_name_id.find(id);
+    if (it != g_rt.by_name_id.end()) {
+        if (g_rt.name_hits++ < 8u) {
+            try {
+                log_line(VISE_LOG_INFO, "[name] " + hex32(id) + " -> " + it->second->stream_name);
+            } catch (...) {
+            }
+        }
+        return it->second->stream_name.c_str();
+    }
+    return g_orig_name_by_id != nullptr ? g_orig_name_by_id(id) : nullptr;
+}
+
+const Song* find_song_for_awc_path(const char* raw_path)
+{
+    if (raw_path == nullptr || *raw_path == '\0') {
+        return nullptr;
+    }
+    std::string path = lower_ascii(raw_path);
+    for (char& c : path) {
+        if (c == '/') {
+            c = '\\';
+        }
+    }
+    if (path.size() >= 4u && path.compare(path.size() - 4u, 4u, ".awc") == 0) {
+        path.resize(path.size() - 4u);
+    }
+    const auto at = path.rfind("core.radiostation.");
+    if (at != std::string::npos) {
+        const std::string key = path.substr(at);
+        const auto it = g_rt.by_stream_name.find(key);
+        if (it != g_rt.by_stream_name.end()) {
+            return it->second;
+        }
+        return nullptr;
+    }
+    // A custom device path without the namespace still has to name RadioStation.
+    if (path.find("radiostation") == std::string::npos) {
+        return nullptr;
+    }
+    const auto slash = path.find_last_of("\\/");
+    const std::string leaf = slash == std::string::npos ? path : path.substr(slash + 1);
+    const auto it = g_rt.by_leaf.find(leaf);
+    return it != g_rt.by_leaf.end() ? it->second : nullptr;
+}
+
+uint64_t device_open_detour(uint64_t a, const char* path, uint64_t c, uint64_t flag, uint64_t e)
+{
+    auto* original = g_orig_device_open;
+    if (original == nullptr) {
+        return 0;
+    }
+    if (g_rt.resources_loaded) {
+        const Song* song = nullptr;
+        try {
+            song = find_song_for_awc_path(path);
+        } catch (...) {
+            song = nullptr;
+        }
+        if (song != nullptr && !song->absolute_awc.empty()) {
+            if (g_awc_redirect_logs.fetch_add(1u) < 16u) {
+                try {
+                    log_line(VISE_LOG_INFO, "[awc] " + std::string(path != nullptr ? path : "?") +
+                                                " -> " + song->absolute_awc);
+                } catch (...) {
+                }
+            }
+            return original(a, song->absolute_awc.c_str(), c, 0u, e);
+        }
+    }
+    return original(a, path, c, flag, e);
+}
+
+// ---------------------------------------------------------------------------
+// Marker child write + native marker parser detour
+// ---------------------------------------------------------------------------
+
+bool marker_indices(uint64_t program, uint64_t& marker, uint32_t (&indices)[2])
+{
+    indices[0] = 0xFFFFFFFFu;
+    indices[1] = 0xFFFFFFFFu;
+    if (g_rt.image_base < 0x10000u || program < 0x10000u) {
+        return false;
+    }
+    uint64_t carrier = 0, track = 0;
+    if (!read_u64(program + 0x318u, carrier) || carrier < 0x10000u ||
+        !read_u64(carrier + 0x48u, marker) || marker < 0x10000u ||
+        !read_u64(program + kProgramCurrentTrack, track) || track < 0x10000u) {
+        return false;
+    }
+    uint32_t handle = 0;
+    if (!read_u32(track + 0xCu, handle)) {
+        return false;
+    }
+    const auto key_fn = reinterpret_cast<TrackHandleKeyFn*>(g_rt.image_base + kRvaTrackHandleKey);
+    const auto obj_fn = reinterpret_cast<MetadataObjectFn*>(g_rt.image_base + kRvaMetadataObject);
+    const auto get_fn = reinterpret_cast<ObjectByKeyFn*>(g_rt.image_base + kRvaObjectByKey);
+    const auto parse_fn = reinterpret_cast<MetadataParseFn*>(g_rt.image_base + kRvaMetadataParse);
+    uint32_t key = 0;
+    key_fn(handle, &key);
+    const uint64_t obj = obj_fn(key);
+    if (obj < 0x10000u) {
+        return false;
+    }
+    uint8_t count = 0;
+    read_u8(obj + 5u, count);
+    count = std::min<uint8_t>(count, static_cast<uint8_t>(2));
+    for (uint8_t i = 0; i < count; ++i) {
+        uint32_t hash = 0;
+        if (!read_u32(obj + 6u + static_cast<uint64_t>(i) * 4u, hash)) {
+            continue;
+        }
+        uint32_t child_key = 0;
+        key_fn(hash, &child_key);
+        const uint64_t child = get_fn(child_key);
+        uint8_t kind = 0;
+        if (child < 0x10000u || !read_u8(child, kind) || kind != 0x0Cu) {
+            continue;
+        }
+        uint8_t parsed[0x100]{};
+        const uint64_t cursor = parse_fn(child, parsed);
+        if (cursor >= 0x10000u) {
+            uint32_t index = 0xFFFFFFFFu;
+            if (read_u32(cursor + 4u, index)) {
+                indices[i] = index;
+            }
+        }
+    }
+    return true;
+}
+
+struct SavedBankWrite {
+    uint64_t data = 0;
+    uint64_t record = 0;
+    uint64_t old_packed = 0;
+    std::vector<uint8_t> original;
+};
+
+void restore_bank_events(std::vector<SavedBankWrite>& saved) noexcept
+{
+    for (auto it = saved.rbegin(); it != saved.rend(); ++it) {
+        if (!it->original.empty()) {
+            write_bytes(it->data, it->original.data(), it->original.size());
+        }
+        write_u64(it->record, it->old_packed);
+    }
+}
+
+bool write_custom_bank_events(uint64_t program, const Song& song,
+                              std::vector<SavedBankWrite>& saved)
+{
+    if (song.markers.empty() || (song.markers.size() % 16u) != 0u ||
+        g_rt.image_base < 0x10000u) {
+        return false;
+    }
+    uint64_t marker = 0;
+    uint32_t indices[2]{};
+    if (!marker_indices(program, marker, indices)) {
+        return false;
+    }
+    const auto ref_fn = reinterpret_cast<MarkerRefFn*>(g_rt.image_base + kRvaMarkerRef);
+    const auto records_fn =
+        reinterpret_cast<ChildRecordsFn*>(g_rt.image_base + kRvaMetadataChildRecords);
+    const auto select_fn =
+        reinterpret_cast<ChildSelectFn*>(g_rt.image_base + kRvaMetadataChildSelect);
+    bool wrote = false;
+    for (uint32_t index : indices) {
+        if (index == 0xFFFFFFFFu) {
+            continue;
+        }
+        uint8_t reference[8]{};
+        reference[0] = 0xFF;
+        reference[1] = 0xFF;
+        reference[2] = 0xFF;
+        reference[3] = 0xFF;
+        if (ref_fn(reference, marker, index) == 0u) {
+            continue;
+        }
+        int16_t bank_slot = 0;
+        uint16_t index_word = 0;
+        std::memcpy(&bank_slot, reference, sizeof(bank_slot));
+        std::memcpy(&index_word, reference + 2, sizeof(index_word));
+        if (bank_slot < 0 || index_word == 0xFFFFu) {
+            continue;
+        }
+        uint64_t table = 0;
+        if (!read_u64(g_rt.image_base + kRvaMetadataBankTable, table) || table < 0x10000u) {
+            continue;
+        }
+        const uint64_t bank = table + static_cast<uint64_t>(bank_slot) * kMetadataBankStride;
+        uint64_t block = 0;
+        if (!read_u64(bank + 8u, block) || block < 0x10000u) {
+            continue;
+        }
+        uint64_t child_source = 0;
+        if (!read_u64(block + 0x30u, child_source) || child_source < 0x10000u) {
+            continue;
+        }
+        const int32_t selected = select_fn(block + 0x30u, static_cast<int32_t>(index_word), 0xD4CB98BDu);
+        const uint64_t records = records_fn(block + 0x30u, static_cast<int32_t>(index_word));
+        if (selected < 0 || records < 0x10000u) {
+            continue;
+        }
+        const uint64_t record_addr = records + static_cast<uint64_t>(selected) * 8u;
+        uint64_t packed = 0;
+        if (!read_u64(record_addr, packed)) {
+            continue;
+        }
+        const uint64_t offset = packed & 0x0FFFFFFFull;
+        const uint64_t old_size = (packed >> 28u) & 0x0FFFFFFFull;
+        const uint8_t tag = static_cast<uint8_t>((packed >> 56u) & 0xFFu);
+        if (tag != 0xBDu || song.markers.size() > old_size || old_size > (4ull << 20)) {
+            continue;
+        }
+        const uint64_t data = child_source + offset;
+        SavedBankWrite entry{};
+        entry.data = data;
+        entry.record = record_addr;
+        entry.old_packed = packed;
+        entry.original.resize(static_cast<std::size_t>(old_size));
+        std::memcpy(entry.original.data(), reinterpret_cast<const void*>(data), entry.original.size());
+        if (!write_bytes(data, song.markers.data(), song.markers.size())) {
+            continue;
+        }
+        const uint64_t new_packed = (packed & ~(0x0FFFFFFFull << 28u)) |
+                                    (static_cast<uint64_t>(song.markers.size()) << 28u);
+        if (!write_u64(record_addr, new_packed)) {
+            write_bytes(data, entry.original.data(), entry.original.size());
+            continue;
+        }
+        saved.push_back(std::move(entry));
+        wrote = true;
+    }
+    if (wrote && g_marker_bank_writes.fetch_add(1u) < 16u) {
+        log_line(VISE_LOG_INFO, "[markers] staged " + std::to_string(song.markers.size() / 16u) +
+                                    " events for " + song.leaf + " (restored after parse)");
+    }
+    return wrote;
+}
+
+struct BeatSection {
+    uint32_t position_ms;
+    uint32_t beats;
+};
+
+void beat_sections_for(const Song& song, std::vector<BeatSection>& sections, uint32_t& total_beats)
+{
+    const double step = song.bpm_milli > 0u ? 60000.0 / (static_cast<double>(song.bpm_milli) / 1000.0)
+                                           : 500.0;
+    total_beats = static_cast<uint32_t>(std::max(1.0, std::floor(static_cast<double>(song.duration_ms) / step)));
+    uint32_t beat = 0;
+    while (beat < total_beats) {
+        const uint32_t value = std::min(total_beats - beat, 64u);
+        sections.push_back({static_cast<uint32_t>(std::llround(static_cast<double>(beat) * step)), value});
+        beat += value;
+    }
+    const uint32_t end = static_cast<uint32_t>(std::llround(static_cast<double>(total_beats) * step));
+    if (!sections.empty() && sections.back().position_ms != end) {
+        sections.push_back({end, 1u});
+    }
+}
+
+void inject_custom_trackids(uint64_t program, const Song& song)
+{
+    if (song.markers.empty() || g_rt.image_base < 0x10000u) {
+        return;
+    }
+    std::vector<std::pair<uint32_t, uint32_t>> entries;
+    for (std::size_t at = 0; at + 16u <= song.markers.size(); at += 16u) {
+        uint32_t tag = 0;
+        std::memcpy(&tag, song.markers.data() + at, 4u);
+        if (tag != kTagTrackId) {
+            continue;
+        }
+        float value = 0.0f;
+        uint32_t position = 0;
+        std::memcpy(&value, song.markers.data() + at + 4u, 4u);
+        std::memcpy(&position, song.markers.data() + at + 8u, 4u);
+        const uint32_t position_ms = static_cast<uint32_t>(
+            std::llround(static_cast<double>(position) * 1000.0 / 48000.0));
+        entries.emplace_back(position_ms, static_cast<uint32_t>(std::llround(value)));
+    }
+    if (entries.empty()) {
+        return;
+    }
+    uint32_t capacity = 0;
+    if (!read_u32(program + 0xB8u, capacity)) {
+        return;
+    }
+    const uint32_t needed = static_cast<uint32_t>(entries.size());
+    if (capacity < needed) {
+        const auto grow = reinterpret_cast<VectorGrow8Fn*>(
+            g_rt.image_base + kRvaVectorGrow8TrackId);
+        grow(program + 0xB8u, needed);
+    }
+    uint64_t data = 0;
+    if (!read_u64(program + 0xC0u, data) || data < 0x10000u) {
+        return;
+    }
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (!write_u32(data + i * 8u, entries[i].first) ||
+            !write_u32(data + i * 8u + 4u, entries[i].second)) {
+            return;
+        }
+    }
+    write_u32(program + 0xBCu, needed);
+    if (g_rt.marker_hits++ < 8u) {
+        log_line(VISE_LOG_INFO, "[markers] injected TRACKID fallback for " + song.leaf +
+                                    " id=" + std::to_string(entries.front().second));
+    }
+}
+
+void inject_custom_beats(uint64_t program, const Song& song)
+{
+    if (song.duration_ms == 0u || g_rt.image_base < 0x10000u) {
+        return;
+    }
+    std::vector<BeatSection> sections;
+    uint32_t total_beats = 0;
+    beat_sections_for(song, sections, total_beats);
+    if (sections.size() < 2u) {
+        return;
+    }
+    uint32_t capacity = 0;
+    if (!read_u32(program + 0xC8u, capacity)) {
+        return;
+    }
+    const uint32_t needed = static_cast<uint32_t>(sections.size());
+    if (capacity < needed) {
+        const auto grow = reinterpret_cast<VectorGrow8Fn*>(g_rt.image_base + kRvaVectorGrow8);
+        grow(program + 0xC8u, needed);
+    }
+    uint64_t data = 0;
+    if (!read_u64(program + 0xD0u, data) || data < 0x10000u) {
+        return;
+    }
+    for (std::size_t i = 0; i < sections.size(); ++i) {
+        if (!write_u32(data + i * 8u, sections[i].position_ms) ||
+            !write_u32(data + i * 8u + 4u, sections[i].beats)) {
+            return;
+        }
+    }
+    write_u32(program + 0xCCu, needed);
+    if (g_rt.marker_hits++ < 8u) {
+        log_line(VISE_LOG_INFO, "[markers] injected beat fallback for " + song.leaf +
+                                    " sections=" + std::to_string(sections.size()));
+    }
+}
+
+void marker_parse_detour(uint64_t program)
+{
+    // Staging temporarily edits a shared metadata bank child. Serialize the
+    // parse calls that go through this detour so another audio thread cannot
+    // parse a stock program while the custom events are staged.
+    static std::atomic_flag parse_lock = ATOMIC_FLAG_INIT;
+    while (parse_lock.test_and_set(std::memory_order_acquire)) {
+        YieldProcessor();
+    }
+    struct Unlock {
+        std::atomic_flag& flag;
+        ~Unlock() { flag.clear(std::memory_order_release); }
+    } unlock{parse_lock};
+
+    const Song* custom = nullptr;
+    if (program >= 0x10000u) {
+        uint64_t track = 0;
+        uint32_t slot = 0;
+        if (read_u64(program + kProgramCurrentTrack, track) && track >= 0x10000u &&
+            read_u32(track + 8u, slot)) {
+            const auto it = g_rt.by_slot.find(slot);
+            if (it != g_rt.by_slot.end()) {
+                custom = it->second;
+            }
+        }
+    }
+    std::vector<SavedBankWrite> bank_writes;
+    bool bank_written = false;
+    if (custom != nullptr) {
+        try {
+            bank_written = write_custom_bank_events(program, *custom, bank_writes);
+        } catch (...) {
+            bank_written = false;
+        }
+    }
+    if (g_orig_marker_parse != nullptr) {
+        g_orig_marker_parse(program);
+    }
+    try {
+        restore_bank_events(bank_writes);
+    } catch (...) {
+    }
+    if (custom != nullptr) {
+        try {
+            if (bank_written) {
+                if (g_rt.marker_hits++ < 8u) {
+                    log_line(VISE_LOG_INFO, "[markers] native parser ran for " + custom->leaf);
+                }
+            } else {
+                inject_custom_trackids(program, *custom);
+                inject_custom_beats(program, *custom);
+            }
+        } catch (...) {
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Block scheduler correction for custom streams
+// ---------------------------------------------------------------------------
+
+void block_schedule_detour(uint64_t bank, uint64_t event)
+{
+    if (bank >= 0x10000u && event >= 0x10000u) {
+        uint64_t stream_entry = 0;
+        uint32_t id = 0;
+        if (read_u64(bank + 0xC0u, stream_entry) && stream_entry >= 0x10000u &&
+            read_u32(stream_entry + 4u, id) && g_rt.by_name_id.find(id) != g_rt.by_name_id.end()) {
+            uint64_t desc = 0;
+            uint32_t samples = 0;
+            uint16_t rate = 0;
+            uint8_t channels = 0;
+            if (read_u64(bank + 0xD0u, desc) && desc >= 0x10000u &&
+                read_u32(desc + 0x10u, samples) && read_u16(desc + 0x16u, rate) &&
+                read_u8(desc + 0x19u, channels)) {
+                const double denominator = static_cast<double>(rate) * static_cast<double>(channels);
+                const double duration = denominator > 0.0 ? static_cast<double>(samples) / denominator : 0.0;
+                uint64_t bits = 0;
+                if (duration > 0.0 && read_u64(event + 0x18u, bits)) {
+                    double time = 0.0;
+                    std::memcpy(&time, &bits, sizeof(time));
+                    if (std::isfinite(time) && time >= duration - 0.5) {
+                        const double zero = 0.0;
+                        uint64_t zero_bits = 0;
+                        std::memcpy(&zero_bits, &zero, sizeof(zero_bits));
+                        if (write_u64(event + 0x18u, zero_bits)) {
+                            if (g_rt.block_fixes++ < 8u) {
+                                log_line(VISE_LOG_INFO, "[voice] block time corrected for stream " +
+                                                            hex32(id));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (g_orig_block_schedule != nullptr) {
+        g_orig_block_schedule(bank, event);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// VISE text labels for custom TRACKID values
+// ---------------------------------------------------------------------------
+
+using GetGameUiApiFn = int(VISE_CALL*)(void*, uint32_t);
+
+GetGameUiApiFn resolve_game_ui_api() noexcept
+{
+    static GetGameUiApiFn cached = nullptr;
+    static std::atomic<bool> searched{false};
+    if (searched.load(std::memory_order_acquire)) {
+        return cached;
+    }
+    HMODULE core = GetModuleHandleW(L"vise_core.dll");
+    if (core != nullptr) {
+        cached = reinterpret_cast<GetGameUiApiFn>(
+            reinterpret_cast<void*>(GetProcAddress(core, "vise_core_get_gameui_api")));
+        searched.store(true, std::memory_order_release);
+    }
+    return cached;
+}
+
+void try_register_labels()
+{
+    if (g_rt.labels_registered) {
+        return;
+    }
+    if (g_rt.songs.empty()) {
+        g_rt.labels_registered = true;
+        return;
+    }
+    ++g_rt.label_attempts;
+    const GetGameUiApiFn get_api = resolve_game_ui_api();
+    if (get_api == nullptr) {
+        if (g_rt.label_attempts == 1u || g_rt.label_attempts % 600u == 0u) {
+            log_line(VISE_LOG_WARN,
+                     "[labels] vise_core_get_gameui_api not available yet; will retry");
+        }
+        return;
+    }
+    vise_gameui_api_v1 api{};
+    if (get_api(&api, sizeof(api)) == 0 ||
+        api.size < offsetof(vise_gameui_api_v1, text_set) + sizeof(api.text_set) ||
+        api.ctx == nullptr || api.text_set == nullptr) {
+        if (g_rt.label_attempts == 1u || g_rt.label_attempts % 600u == 0u) {
+            log_line(VISE_LOG_INFO, "[labels] waiting for VISE GameUI text bridge");
+        }
+        return;
+    }
+    uint32_t ok = 0, failed = 0;
+    std::string first_error;
+    for (const Song& song : g_rt.songs) {
+        const vise_status_t st_title = api.text_set(api.ctx, song.title_label, song.title.c_str());
+        if (st_title == VISE_OK) {
+            ++ok;
+        } else {
+            ++failed;
+            if (first_error.empty()) {
+                first_error = "title " + hex32(song.title_label) + " status " +
+                              std::to_string(static_cast<int>(st_title));
+            }
+        }
+        const vise_status_t st_artist = api.text_set(api.ctx, song.artist_label, song.artist.c_str());
+        if (st_artist == VISE_OK) {
+            ++ok;
+        } else {
+            ++failed;
+            if (first_error.empty()) {
+                first_error = "artist " + hex32(song.artist_label) + " status " +
+                              std::to_string(static_cast<int>(st_artist));
+            }
+        }
+    }
+    g_rt.labels_registered = true;
+    log_line(failed == 0u ? VISE_LOG_INFO : VISE_LOG_WARN,
+             "[labels] registered " + std::to_string(ok) + " labels for " +
+                 std::to_string(g_rt.songs.size()) + " songs" +
+                 (failed != 0u ? "; failed=" + std::to_string(failed) + " (" + first_error + ")" : ""));
+}
+
+void VISE_CALL on_tick(void*, double)
+{
+    try {
+        try_register_labels();
+    } catch (...) {
+    }
+}
+
+// ---------------------------------------------------------------------------
+// VISE hook registration helpers
+// ---------------------------------------------------------------------------
+
+template <typename Fn>
+bool register_vise_hook(const vise::Host& api, uint64_t rva, Fn* detour, Fn** original,
+                        const uint8_t* expected, std::size_t expected_len, const char* what)
+{
+    vise_handle_t handle{};
+    const auto status = api.register_hook<Fn>(
+        rva, detour, original, &handle,
+        std::span<const uint8_t>(expected, expected_len));
+    if (status != VISE_OK) {
+        log_line(VISE_LOG_WARN, std::string("[hooks] ") + what + " failed: " + vise_status_name(status));
+        g_hook_errors.fetch_add(1u);
+        return false;
+    }
+    g_rt.hook_handles.push_back(handle);
+    return true;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// VISE exports
+// ---------------------------------------------------------------------------
+
+VISE_PLUGIN_START_EARLY(const vise_target_image_info_v1* image)
+{
+    try {
+        if (g_rt.resources_loaded) {
+            return;
+        }
+        const std::filesystem::path plugin_dir = current_module_dir();
+        const std::filesystem::path base_dir = resolve_base_dir(plugin_dir);
+        const uint64_t image_base = image != nullptr ? image->base_address : 0u;
+        std::string error;
+        if (!load_bundle(base_dir, image_base, error)) {
+            g_rt.load_error = error;
+            return;
+        }
+        if (image_base == 0u) {
+            g_rt.early_note = "early image base missing";
+            return;
+        }
+        std::string error_size;
+        if (!install_early_patch(g_early_size_patch, image_base + kRvaConfigSize,
+                                 reinterpret_cast<void*>(&config_size_detour),
+                                 reinterpret_cast<void**>(&g_orig_config_size),
+                                 kExpectedConfigSize, sizeof(kExpectedConfigSize), 6u,
+                                 error_size)) {
+            g_rt.early_note = "config size hook failed: " + error_size;
+            return;
+        }
+        std::string error_read;
+        if (!install_early_patch(g_early_read_patch, image_base + kRvaConfigRead,
+                                 reinterpret_cast<void*>(&config_read_detour),
+                                 reinterpret_cast<void**>(&g_orig_config_read),
+                                 kExpectedConfigRead, sizeof(kExpectedConfigRead), 6u,
+                                 error_read)) {
+            revert_early_patch(g_early_size_patch);
+            g_orig_config_size = nullptr;
+            g_rt.early_note = "config read hook failed: " + error_read;
+            return;
+        }
+        g_rt.early_hooks_installed = true;
+        g_rt.early_note = "installed early config overlay";
+    } catch (...) {
+        g_rt.early_note = "early start threw an exception";
+    }
+}
+
+VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
+{
+    try {
+        vise::Host api(host);
+        if (const auto status = api.check(); status != VISE_OK) {
+            return status;
+        }
+        if (const auto status = vise::fill_info(info, "extended-radios",
+                                                EXTENDED_RADIOS_VERSION, "extended-radios");
+            status != VISE_OK) {
+            return status;
+        }
+        if (g_rt.host != nullptr) {
+            return VISE_ERR_ALREADY_REGISTERED;
+        }
+        g_rt.host = host;
+
+        if (!g_rt.resources_loaded) {
+            const std::filesystem::path base_dir = resolve_base_dir(current_module_dir());
+            std::string error;
+            if (!load_bundle(base_dir, g_rt.image_base, error)) {
+                log_line(VISE_LOG_ERROR, "[extended-radios] " + error);
+                return VISE_OK; // stay loaded; nothing was hooked
+            }
+        }
+        vise_target_image_info_v1 image{};
+        image.size = sizeof(image);
+        if (api.target_image(&image) == VISE_OK && image.base_address != 0u) {
+            g_rt.image_base = image.base_address;
+        }
+        if (g_rt.image_base == 0u) {
+            log_line(VISE_LOG_ERROR, "[extended-radios] game image base is unknown; standby");
+            return VISE_OK;
+        }
+
+        if (!api.has_hooks()) {
+            log_line(VISE_LOG_ERROR, "[extended-radios] host does not offer the hooks capability");
+            return VISE_OK;
+        }
+
+        if (!g_rt.early_hooks_installed) {
+            if (!g_rt.early_note.empty()) {
+                log_line(VISE_LOG_WARN, "[early] " + g_rt.early_note);
+            }
+            register_vise_hook(api, kRvaConfigSize, &config_size_detour, &g_orig_config_size,
+                               kExpectedConfigSize, sizeof(kExpectedConfigSize), "config size");
+            register_vise_hook(api, kRvaConfigRead, &config_read_detour, &g_orig_config_read,
+                               kExpectedConfigRead, sizeof(kExpectedConfigRead), "config read");
+        } else {
+            log_line(VISE_LOG_INFO, "[early] " + g_rt.early_note);
+        }
+
+        const bool name_ok = register_vise_hook(
+            api, kRvaNameById, &name_by_id_detour, &g_orig_name_by_id,
+            kExpectedNameById, sizeof(kExpectedNameById), "stream name lookup");
+        const bool awc_ok = register_vise_hook(
+            api, kRvaDeviceOpen, &device_open_detour, &g_orig_device_open,
+            kExpectedDeviceOpen, sizeof(kExpectedDeviceOpen), "AWC device open");
+        const bool marker_ok = register_vise_hook(
+            api, kRvaMarkerParse, &marker_parse_detour, &g_orig_marker_parse,
+            kExpectedMarkerParse, sizeof(kExpectedMarkerParse), "marker parser");
+        const bool block_ok = register_vise_hook(
+            api, kRvaBlockSchedule, &block_schedule_detour, &g_orig_block_schedule,
+            kExpectedBlockSchedule, sizeof(kExpectedBlockSchedule), "stream block schedule");
+
+        if (api.register_tick(&on_tick, nullptr, &g_rt.tick_handle) != VISE_OK) {
+            log_line(VISE_LOG_WARN, "[extended-radios] could not register label tick");
+            g_rt.tick_handle = {};
+        }
+
+        log_line(VISE_LOG_INFO,
+                 "[extended-radios] " + std::string(EXTENDED_RADIOS_VERSION) +
+                     " ready: " + std::to_string(g_rt.stations.size()) + " stations, " +
+                     std::to_string(g_rt.songs.size()) + " songs; config=" +
+                     (g_rt.early_hooks_installed ? "early" : "late") +
+                     " name=" + (name_ok ? "on" : "off") + " awc=" + (awc_ok ? "on" : "off") +
+                     " marker=" + (marker_ok ? "on" : "off") +
+                     " block=" + (block_ok ? "on" : "off"));
+        return VISE_OK;
+    } catch (...) {
+        return VISE_ERR_INTERNAL;
+    }
+}
+
+VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
+{
+    if (g_rt.host == nullptr || host != g_rt.host) {
+        return;
+    }
+    try {
+        vise::Host api(host);
+        if (vise_handle_valid(g_rt.tick_handle)) {
+            api.unregister_tick(g_rt.tick_handle);
+            g_rt.tick_handle = {};
+        }
+        log_line(VISE_LOG_INFO, "[extended-radios] shutting down");
+    } catch (...) {
+    }
+    g_rt.host = nullptr;
+}

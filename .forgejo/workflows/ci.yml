@@ -13,14 +13,9 @@ jobs:
       - name: Repository checks
         run: python3 scripts/check-repo.py
 
-      - name: Build Windows runtime
+      - name: Build Windows plugin
         run: |
-          if ! command -v cargo >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          fi
-          if [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
-          rustup target add x86_64-pc-windows-msvc
           sudo apt-get update
-          sudo apt-get install -y clang lld
-          command -v cargo-xwin >/dev/null 2>&1 || cargo install cargo-xwin --locked
+          sudo apt-get install -y g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64
           ./build.sh
+          x86_64-w64-mingw32-objdump -p dist/extended-radios.asi | grep -q vise_plugin_start_early

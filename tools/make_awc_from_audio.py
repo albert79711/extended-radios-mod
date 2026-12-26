@@ -199,8 +199,10 @@ def build(
     vbr: int = 1,
     extra: tuple[int, int, int] = (0, 0, 0),
     descriptor_unknown: int = 0x11,
+    track_id: int | None = None,
     bpm: float | None = None,
     beats_s: list[float] | None = None,
+    beat_sections: list[tuple[float, int]] | None = None,
     energy: list[tuple[str, float]] | None = None,
     intro_s: float | None = None,
     outro_s: float | None = None,
@@ -214,15 +216,37 @@ def build(
     frames -= frames % FRAME
     channel_id = awc_mux.joaat(name) & 0x1FFFFFFF
     duration_s = frames / RATE
-    if beats_s:
-        beat_frames = [int(round((beat_offset_s + t) * RATE)) for t in beats_s]
-    elif bpm and bpm > 0:
-        step = 60.0 / float(bpm)
-        beat_frames = [int(round((beat_offset_s + i * step) * RATE)) for i in range(int(duration_s / step) + 1)]
+    if beat_sections is None:
+        if beats_s:
+            section_list = []
+            index = 0
+            while index < len(beats_s):
+                stop = min(index + 64, len(beats_s))
+                count = stop - index
+                if count <= 0:
+                    break
+                section_list.append((beats_s[index], count))
+                index = stop
+        else:
+            section_bpm = bpm if bpm and bpm > 0 else 120.0
+            step = 60.0 / float(section_bpm)
+            total_beats = max(1, int(duration_s / step + 1e-9))
+            section_list = []
+            beat = 0
+            while beat < total_beats:
+                count = min(total_beats - beat, 64)
+                section_list.append((beat * step, count))
+                beat += count
+            end = min(total_beats * step, duration_s)
+            if section_list and section_list[-1][0] + 1e-6 < end:
+                section_list.append((end, 1))
     else:
-        # Legacy fallback for test tones: a 120 BPM grid.
-        beat_frames = list(range(0, frames, RATE // 2))
-    beat_frames = sorted({max(0, min(f, frames)) for f in beat_frames})
+        section_list = beat_sections
+    beat_section_frames = []
+    for when, count in section_list:
+        position = int(round((beat_offset_s + float(when)) * RATE))
+        position = max(0, min(position, frames))
+        beat_section_frames.append((position, max(1, int(count))))
     if energy:
         energy_frames = [
             (level, max(0, min(int(round(at * RATE)), frames))) for level, at in energy
@@ -234,13 +258,14 @@ def build(
     dj_frames = [
         max(0, min(int(round(at * RATE)), frames)) for at in (dj_s or [])
     ]
+    marker_track_id = channel_id if track_id is None else int(track_id)
     markers = awc_mux.song_markers(
         frames,
-        track_id=channel_id,
+        track_id=marker_track_id,
         intro_frames=intro_frames,
         outro_frames=outro_frames,
         energy=energy_frames,
-        beats=beat_frames,
+        beat_sections=beat_section_frames,
         dj=dj_frames,
     )
     return awc_mux.build_music_awc(

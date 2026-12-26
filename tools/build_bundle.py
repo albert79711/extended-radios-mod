@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a complete loose-file radio bundle from a prepared music tree.
+"""Build a complete VISE-native radio bundle from a prepared music tree.
 
 Input layout (one folder per station):
 
@@ -9,58 +9,31 @@ Input layout (one folder per station):
         Midnight Drive.meta
       cocoteo_fm/
         ...
-      gloriana_blues/
-        ...
 
-`<name>.meta` is the per-file JSON sidecar documented in docs/song-meta.md.
-The file stem becomes the stable AWC leaf after ASCII sanitizing; the sidecar
-supplies title/artist/BPM/beats/energy/intro/outro/DJ. A missing sidecar uses
-the filename as the title and "Unknown" as the artist.
+`<name>.meta` is the per-file JSON sidecar. The file stem becomes the stable
+AWC leaf after ASCII sanitizing; the sidecar supplies title/artist/BPM/
+beat_sections/energy/intro/outro/DJ. A missing sidecar uses filename/Unknown
+fallbacks. `tools/prepare_audio.py` produces this tree from a source tree.
 
-`tools/prepare_audio.py` produces this tree from an untouched source tree:
-trim, fade, loudness-match to the native-reference median or built-in default,
-and analyze missing sidecars. The builder writes `<station>/<leaf>.awc` under
-the target and one `<station>/library.bin` beside them.
+The output is a VISE runner overlay (copy the contents into the runner folder):
 
-Every song is encoded at **120 kbps hard CBR** for all lengths. That is the
-known-good loose-AWC profile: 128k CBR is silent above ~160 s, while 120k has
-been verified through 308.6 s / 11 blocks.
+    plugins/extended-radios.asi
+    mods/extended-radios/native/family86.bin
+    mods/extended-radios/native/family166.bin
+    mods/extended-radios/native/index.bin
+    mods/extended-radios/native/manifest.json
+    mods/extended-radios/<station>/<leaf>.awc
 
-The tool also builds the family-86/166 records and the runtime libraries, then
-copies the runtime DLL/config from dist/ and writes a bundle report. It does not
-modify any RPF and does not include stock config/audio in the repository.
-
-The stock resources are not in the repo. Pass either:
-
-    --game-dir DIR        DIR/audio.rpf + DIR/game_scarlett_master.exe
-                          (the tool extracts root entry 14, then entries 6/15)
-    --audio-rpf FILE      audio.rpf; --exe FILE for the encrypted directory
-    --stock-dir DIR       already decoded DIR/family86.bin + family166.bin
-
-Example, straight from an installed game dump:
-
-    python3 tools/build_bundle.py \\
-        --target library-work/prepared \\
-        --game-dir ~/Games/GTA6 \\
-        --out library-work/dist
-
-The clean runtime (extended-radios.dll + extended-radios.ini) is taken
-from dist/ (built by ./build.sh) unless --dll / --ini are supplied.
-
-    # bundle/
-    #   extended-radios.dll
-    #   extended-radios.ini
-    #   extended-radios/<station>/library.bin
-    #   extended-radios/<station>/<leaf>.awc
-    #   manifest.json
-    #   report.txt
-    #   README.txt
+The complete family-86/166 resources are served at the RPF decoded read seam by
+the plugin; the title builds its own native config tables. No RPF is modified or
+copied. The plugin is taken from dist/extended-radios.asi (or --plugin).
 """
 from __future__ import annotations
 
 import argparse
 import ctypes
 import datetime as dt
+import hashlib
 import importlib.util
 import json
 import math
@@ -80,11 +53,11 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import awc_mux  # noqa: E402
 import local_config  # noqa: E402
-import build_runtime_library  # noqa: E402
 import make_awc_from_audio  # noqa: E402
 import radio_meta  # noqa: E402
 import rpf_audio  # noqa: E402
-from family86_clone import Resource, joaat  # noqa: E402
+from build_custom_resource import Family166  # noqa: E402
+from family86_clone import Resource, bank_name, find_station, joaat, u32  # noqa: E402
 from make_test_awc import RATE, load_opus  # noqa: E402
 
 AUDIO_SUFFIXES = {".mp3", ".flac", ".wav", ".ogg", ".opus", ".m4a", ".aac"}
@@ -94,6 +67,8 @@ DEFAULT_BITRATE = 120_000
 MAX_SONGS = 4096
 SOFT_SONG_WARNING = 1000
 BUNDLE_DIR = "extended-radios"
+TEXT_ID_BASE = 9_900_000
+STREAM_NAME_BASE = 0x4000_0000
 _DECODE_UNAVAILABLE = False
 
 MARKER_NAMES = {
@@ -298,6 +273,7 @@ def collect_songs(
     target: Path,
     used: set[str] | None = None,
     leaf_prefix: str | None = None,
+    reserved: set[str] | None = None,
 ) -> list[dict]:
     files = sorted(
         (p for p in station_dir.iterdir() if p.is_file() and p.suffix.lower() in AUDIO_SUFFIXES),
@@ -311,16 +287,20 @@ def collect_songs(
         log(f"  note: {len(files)} songs in {station_dir.name}; this is above the tested {SOFT_SONG_WARNING}-song scale")
 
     used = used if used is not None else set()
+    reserved = reserved or set()
+    taken = used | reserved
     songs: list[dict] = []
     for path in files:
         leaf = sanitize_leaf(path.stem)
-        if leaf in used and leaf_prefix:
-            leaf = sanitize_leaf(f"{leaf_prefix}_{path.stem}")
-        base = leaf
-        n = 2
-        while leaf in used:
-            leaf = f"{base}_{n}"
-            n += 1
+        if leaf in taken:
+            base = leaf
+            leaf = f"{base}_custom"
+            n = 2
+            while leaf in taken:
+                leaf = f"{base}_custom_{n}"
+                n += 1
+            log(f"  renamed colliding leaf {base!r} -> {leaf!r}")
+        taken.add(leaf)
         used.add(leaf)
 
         meta_path = path.with_suffix(".meta")
@@ -366,10 +346,13 @@ def collect_songs(
     return songs
 
 
-def write_batch(path: Path, station: str, songs: list[dict]) -> dict:
+def write_batch(path: Path, station: dict, songs: list[dict]) -> dict:
     batch = {
         "version": 1,
-        "station": station,
+        "station": station["hash"],
+        "station_folder": station["folder"],
+        "station_name": station["name"],
+        "namespace": station["namespace"],
         "defaults": {"artist": "Unknown", "album": ""},
         "songs": [song["entry"] for song in songs],
     }
@@ -381,15 +364,18 @@ def write_batch(path: Path, station: str, songs: list[dict]) -> dict:
 def encode_song(
     song: dict, meta: radio_meta.SongMeta, out_path: Path, bitrate: int, encoder: str
 ) -> tuple[float, int]:
-    seconds = (meta.duration_ms / 1000.0) if meta.duration_ms else None
+    seconds = (meta.duration_ms / 1000.0) if meta.duration_ms else song["source_duration_s"]
+    sections = radio_meta.beat_sections_seconds(meta, seconds)
     blob, duration = make_awc_from_audio.build(
         str(song["audio"]),
         meta.name,
         seconds=seconds,
         bitrate=bitrate,
         vbr=0,
+        track_id=meta.text_id,
         bpm=meta.bpm,
         beats_s=meta.beats_s,
+        beat_sections=sections,
         energy=meta.energy,
         intro_s=meta.intro_s,
         outro_s=meta.outro_s,
@@ -452,7 +438,9 @@ def awc_info(path: Path) -> dict:
     )
     marker_rel, marker_len = tags.get(awc_mux.TAG_MARKERS, (0, 0))
     markers: dict[str, int] = {}
+    marker_bytes = b""
     if marker_len:
+        marker_bytes = data[marker_rel : marker_rel + marker_len]
         for at in range(marker_rel, marker_rel + marker_len, 16):
             if at + 16 > len(data):
                 break
@@ -470,6 +458,7 @@ def awc_info(path: Path) -> dict:
         "codec": codec,
         "mode": mode,
         "markers": markers,
+        "marker_bytes": marker_bytes,
         "data_bytes": tags.get(awc_mux.TAG_DATA, (0, 0))[1],
     }
 
@@ -559,29 +548,17 @@ def run(cmd: list[str], what: str, cwd: Path | None = None) -> None:
         raise SystemExit(f"{what} failed with exit code {proc.returncode}")
 
 
-def copy_runtime(out: Path, stations: list[dict], args: argparse.Namespace) -> list[str]:
+def copy_plugin(out: Path, args: argparse.Namespace) -> list[str]:
     warnings: list[str] = []
-    default_dll = ROOT / "dist" / "extended-radios.dll"
-    default_ini = ROOT / "dist" / "extended-radios.ini"
-    dll = Path(args.dll).expanduser() if args.dll else default_dll
-    if not dll.is_file():
+    default_plugin = ROOT / "dist" / "extended-radios.asi"
+    plugin = Path(args.plugin).expanduser() if args.plugin else default_plugin
+    if not plugin.is_file():
         raise SystemExit(
-            f"runtime DLL not found: {dll}. Run ./build.sh to create dist/ or pass --dll FILE."
+            f"VISE plugin not found: {plugin}. Run ./build.sh to create dist/ or pass --plugin FILE."
         )
-    shutil.copy2(dll, out / "extended-radios.dll")
-
-    ini = Path(args.ini).expanduser() if args.ini else default_ini
-    if not ini.is_file():
-        raise SystemExit(
-            f"runtime INI not found: {ini}. Run ./build.sh to create dist/ or pass --ini FILE."
-        )
-    text = ini.read_text()
-    text = re.sub(r"(?m)^library_station\s*=.*\n?", "", text)
-    # Do not bake relative paths into the INI. The DLL resolves the
-    # defaults beside itself, which is what the AWC serve hook needs.
-    text = re.sub(r"(?m)^library_dir\s*=.*\n?", "", text)
-    text = re.sub(r"(?m)^library_awc_dir\s*=.*\n?", "", text)
-    (out / "extended-radios.ini").write_text(text)
+    plugin_dir = out / "plugins"
+    plugin_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(plugin, plugin_dir / "extended-radios.asi")
     return warnings
 
 
@@ -590,6 +567,7 @@ def write_report(
     target: Path,
     bitrate: int,
     stations: list[dict],
+    native_summary: dict,
     warnings: list[str],
 ) -> None:
     lines = [
@@ -598,6 +576,13 @@ def write_report(
         f"input: {target}",
         f"stations: {len(stations)}",
         f"bitrate: {bitrate} bps hard CBR",
+        f"native family-86: {native_summary['family86_bytes']} bytes, "
+        f"{native_summary['family86_rows']} rows "
+        f"(stock {native_summary['family86_stock_rows']}, "
+        f"+{native_summary['custom_rows']})",
+        f"native family-166: {native_summary['family166_bytes']} bytes, "
+        f"{native_summary['family166_rows']} rows "
+        f"(stock {native_summary['family166_stock_rows']})",
         "",
     ]
     total_bytes = 0
@@ -606,10 +591,14 @@ def write_report(
     for station in stations:
         songs = station["songs"]
         total_songs += len(songs)
+        native = station.get("native", {})
+        native86 = native.get("family86", {})
         lines += [
             f"== {station['name']} ({station['folder']})  {station['hash']}",
             f"   namespace: {station['namespace']}",
-            f"   library:   {station['library_bytes']} bytes, {station['library_rows']} rows",
+            f"   native:    {native86.get('row_count', 0)} custom rows, "
+            f"{native86.get('data_len', 0)} data bytes, "
+            f"station entries {native.get('stock_entries', '?')} -> {native.get('entries', '?')}",
             "",
             f"{'leaf':24} {'title':24} {'artist':22} {'bpm':>5} {'dur':>8} {'blocks':>6} {'bytes':>9} {'beats':>6}",
             "-" * 118,
@@ -643,14 +632,20 @@ def write_report(
         f"{len(station['songs'])} songs"
         for station in stations
     )
-    readme = f"""Extended Radios generated bundle
+    readme = f"""Extended Radios generated bundle (VISE plugin)
 
-Copy the contents of this folder into the game's `mods` folder:
+Copy the contents of this folder into the VISE runner folder (the folder that
+has `plugins/` and `mods/` beside the runner `.exe`):
 
-  extended-radios.dll
-  extended-radios.ini
-  extended-radios/<station>/library.bin
-  extended-radios/<station>/<leaf>.awc
+  plugins/extended-radios.asi
+  mods/extended-radios/native/family86.bin
+  mods/extended-radios/native/family166.bin
+  mods/extended-radios/native/index.bin
+  mods/extended-radios/native/manifest.json
+  mods/extended-radios/<station>/<leaf>.awc
+
+Keep `enable_plugin_watch = false` in `vise.ini` so VISE calls the plugin's
+early startup export before the game reads its audio config.
 
 Stations:
 {station_lines}
@@ -658,10 +653,11 @@ Stations:
 Songs: {total_songs}
 Profile: {bitrate} bps hard CBR (all lengths)
 
-The libraries append clean custom records; stock songs remain. Tune to any
-listed station after loading a save. The sidecar title/artist/BPM are in the
-per-station library files and the AWC 0xBD marker stream. See report.txt for
-per-song details.
+The plugin serves the complete patched family-86/166 resources at the RPF
+decoded read seam so the title builds its own native tables, pools, providers
+and durations. It redirects only custom AWC opens to the loose files and
+registers song/artist labels through VISE text_set. Stock songs remain. Tune to
+any listed station after loading a save. See report.txt for per-song details.
 """
     (out / "README.txt").write_text(readme)
 
@@ -842,99 +838,238 @@ def extract_stock(args: argparse.Namespace, out: Path) -> tuple[Path, Path]:
     return family86, family166
 
 
-def library_header(path: Path) -> dict:
-    raw = path.read_bytes()
-    if raw[:4] != b"ERLX" or len(raw) < 0x38:
-        raise SystemExit(f"{path} is not an ERLX library")
-    fields = struct.unpack_from("<4sIIIIIIIIIIIII", raw, 0)
-    (
-        _magic,
-        _version,
-        station,
-        songs,
-        data_len,
-        rows,
-        template,
-        names_len,
-        rows_off,
-        data_off,
-        names_off,
-        stock_data,
-        stock_rows,
-        namespace_len,
-    ) = fields
-    return {
-        "station": station,
-        "songs": songs,
-        "data_len": data_len,
-        "rows": rows,
-        "template": template,
-        "names_len": names_len,
-        "rows_off": rows_off,
-        "data_off": data_off,
-        "names_off": names_off,
-        "stock_data": stock_data,
-        "stock_rows": stock_rows,
-        "namespace_len": namespace_len,
-    }
-
-
-def verify_library(
-    path: Path,
-    station: str,
-    expected_data: int,
-    expected_rows: int,
+def verify_native_resources(
+    stock86: bytes,
+    stock166: bytes,
+    custom86: bytes,
+    custom166: bytes,
+    manifest: dict,
 ) -> dict:
-    info = library_header(path)
-    if info["station"] != int(station, 0):
-        raise SystemExit(f"{path}: station 0x{info['station']:08x} != {station}")
-    if info["stock_data"] != expected_data:
+    """Validate the combined complete family-86/166 pair and its index."""
+    s86 = Resource.parse(stock86)
+    c86 = Resource.parse(custom86)
+    s166 = Family166(stock166)
+    c166 = Family166(custom166)
+    songs = manifest.get("songs", [])
+    stations = manifest.get("stations", [])
+    if len(songs) != int(manifest.get("count", -1)):
         raise SystemExit(
-            f"{path}: stock_data {info['stock_data']} != expected {expected_data}"
+            f"native manifest count {manifest.get('count')} != {len(songs)} songs"
         )
-    if info["stock_rows"] != expected_rows:
-        raise SystemExit(f"{path}: stock_rows {info['stock_rows']} != expected {expected_rows}")
-    raw = path.read_bytes()
-    rows_off = info["rows_off"]
-    for index in range(info["rows"]):
-        at = rows_off + index * 10
-        b = struct.unpack_from("<I", raw, at + 4)[0]
-        tag = struct.unpack_from("<H", raw, at + 8)[0]
-        if tag == 2 and not (expected_data <= b < expected_data + info["data_len"]):
+    if len(c86.rows) < len(s86.rows) or c86.rows[: len(s86.rows)] != s86.rows:
+        raise SystemExit("custom family-86 rows do not start with the stock rows")
+    if c86.data_region[: s86.data_size] != s86.data_region[: s86.data_size]:
+        raise SystemExit("custom family-86 data does not start with the stock data")
+    if c166.rows[: len(s166.rows)] != s166.rows:
+        raise SystemExit("custom family-166 rows do not start with the stock rows")
+    expected_pairs = len(s166.pairs) + 2 * len(songs)
+    expected_rows = len(s166.rows) + len(songs)
+    expected_locations = len(s166.locations) + 3 * len(songs)
+    if len(c166.pairs) != expected_pairs:
+        raise SystemExit(
+            f"custom family-166 has {len(c166.pairs)} keys, expected {expected_pairs}"
+        )
+    if len(c166.rows) != expected_rows:
+        raise SystemExit(
+            f"custom family-166 has {len(c166.rows)} rows, expected {expected_rows}"
+        )
+    if len(c166.locations) != expected_locations:
+        raise SystemExit(
+            f"custom family-166 has {len(c166.locations)} reference locations, "
+            f"expected {expected_locations}"
+        )
+
+    c86_pairs = {key: offset for key, offset in c86.pairs}
+    c166_pairs = {key: offset for key, offset in c166.pairs}
+    if len(c86_pairs) != len(c86.pairs):
+        raise SystemExit("custom family-86 has duplicate record keys")
+    if len(c166_pairs) != len(c166.pairs):
+        raise SystemExit("custom family-166 has duplicate record keys")
+    missing_stock_86 = [key for key, _offset in s86.pairs if key not in c86_pairs]
+    if missing_stock_86:
+        raise SystemExit(
+            f"custom family-86 dropped {len(missing_stock_86)} stock record keys"
+        )
+    for key, offset in s166.pairs:
+        if c166_pairs.get(key) != offset:
             raise SystemExit(
-                f"{path}: row {index} points at 0x{b:x}, outside "
-                f"0x{expected_data:x}..0x{expected_data + info['data_len']:x}"
+                f"custom family-166 changed stock key 0x{key:08x} "
+                f"(offset {offset} -> {c166_pairs.get(key)})"
             )
-    for index in range(info["songs"]):
-        handle = struct.unpack_from("<I", raw, 0x38 + index * 40)[0]
-        row = handle & 0x7FFFF
-        if not (expected_rows <= row < expected_rows + info["rows"]):
+    # The config loader builds the key directory from pair order; a pair table
+    # that is not bucketed by key low byte and sorted inside each bucket breaks
+    # key lookup at config load time.
+    for label, pairs in (
+        ("family-86", c86.pairs),
+        ("family-166", c166.pairs),
+    ):
+        ordered = sorted(pairs, key=lambda item: (item[0] & 0xFF, item[0]))
+        if pairs != ordered:
             raise SystemExit(
-                f"{path}: song {index} handle row {row} outside "
-                f"{expected_rows}..{expected_rows + info['rows']}"
+                f"custom {label} key table is not sorted by (key & 0xff, key)"
             )
-    return info
+
+    station_keys = {int(entry["station"], 0) for entry in stations}
+    if len(station_keys) != len(stations):
+        raise SystemExit("native manifest has duplicate station entries")
+    station_song_counts: dict[str, int] = {}
+    for song in songs:
+        key = song.get("station")
+        station_song_counts[key] = station_song_counts.get(key, 0) + 1
+
+    station_summary: list[dict] = []
+    for entry in stations:
+        key = int(entry["station"], 0)
+        _stock_at, stock_entries = find_station(s86, key)
+        _custom_at, custom_entries = find_station(c86, key)
+        if _custom_at % 4:
+            raise SystemExit(
+                f"station {entry['station']}: custom metadata record offset "
+                f"0x{_custom_at:x} is not 4-byte aligned"
+            )
+        expected = station_song_counts.get(entry["station"], 0)
+        if custom_entries - stock_entries != expected:
+            raise SystemExit(
+                f"station {entry['station']}: custom entry count {custom_entries} "
+                f"- stock {stock_entries} != {expected} songs"
+            )
+        f86_meta = entry.get("family86", {})
+        if f86_meta.get("row_count", 0) <= 0 or f86_meta.get("data_len", 0) <= 0:
+            raise SystemExit(f"station {entry['station']}: empty native resource slice")
+        if (
+            f86_meta.get("row_start", 0) < len(s86.rows)
+            or f86_meta.get("row_start", 0) + f86_meta.get("row_count", 0) > len(c86.rows)
+            or f86_meta.get("data_start", 0) < s86.data_size
+            or f86_meta.get("data_start", 0) + f86_meta.get("data_len", 0) > c86.data_size
+        ):
+            raise SystemExit(f"station {entry['station']}: native slice is out of bounds")
+        station_summary.append(
+            {
+                "station": entry["station"],
+                "stock_entries": stock_entries,
+                "entries": custom_entries,
+                "rows": f86_meta["row_count"],
+                "data_len": f86_meta["data_len"],
+            }
+        )
+
+    for song_index, song in enumerate(songs):
+        name = song.get("name", "?")
+        info = song.get("family86", {})
+        wrapper_row = int(info.get("wrapper_row", -1))
+        bank_row = wrapper_row + 1
+        slot_row = wrapper_row + 2
+        provider_row = wrapper_row + 3
+        kind7_rows = [int(row) for row in info.get("kind7_rows", [])]
+        if wrapper_row < len(s86.rows) or provider_row >= len(c86.rows):
+            raise SystemExit(f"{name}: custom handle rows are out of range")
+        if int(info.get("handle", "0x0"), 0) != (0x00200000 | wrapper_row):
+            raise SystemExit(f"{name}: handle does not match wrapper row")
+        got_flags = [c86.rows[row][1] for row in range(wrapper_row, provider_row + 1)]
+        if got_flags != [4, 4, 4, 2]:
+            raise SystemExit(f"{name}: unexpected custom row flags {got_flags!r}")
+        if kind7_rows != [provider_row + 1 + i for i in range(len(kind7_rows))]:
+            raise SystemExit(f"{name}: kind-7 rows are not contiguous after provider")
+        if any(flag != 4 for _key, flag in c86.rows[provider_row + 1 : provider_row + 1 + len(kind7_rows)]):
+            raise SystemExit(f"{name}: kind-7 rows have unexpected flags")
+
+        for label, row, offset_key in (
+            ("wrapper", wrapper_row, "wrapper_offset"),
+            ("bank", bank_row, "bank_offset"),
+            ("slot", slot_row, "slot_offset"),
+        ):
+            key = c86.rows[row][0]
+            offset = int(info[offset_key])
+            if offset < s86.data_size or offset >= c86.data_size:
+                raise SystemExit(f"{name}: {label} offset 0x{offset:x} is outside the custom tail")
+            if c86_pairs.get(key) != offset:
+                raise SystemExit(f"{name}: {label} key 0x{key:08x} index mismatch")
+        for i, (row, offset) in enumerate(
+            zip(kind7_rows, [int(off) for off in info.get("kind7_offsets", [])])
+        ):
+            key = c86.rows[row][0]
+            if offset < s86.data_size or offset >= c86.data_size:
+                raise SystemExit(f"{name}: kind-7 {i} offset 0x{offset:x} is outside the custom tail")
+            if c86_pairs.get(key) != offset:
+                raise SystemExit(f"{name}: kind-7 {i} key 0x{key:08x} index mismatch")
+
+        info166 = song.get("family166", {})
+        provider_key = int(info166["provider_key"], 0)
+        wave_key = int(info166["wave_key"], 0)
+        provider_off = int(info166["provider_offset"])
+        wave_off = int(info166["wave_offset"])
+        if provider_off < s166.size or wave_off < s166.size or wave_off + 21 > c166.size:
+            raise SystemExit(f"{name}: family-166 record is outside the custom tail")
+        if c166_pairs.get(provider_key) != provider_off or c166_pairs.get(wave_key) != wave_off:
+            raise SystemExit(f"{name}: family-166 key index mismatch")
+        duration = struct.unpack_from("<I", custom166, 8 + provider_off + 15)[0]
+        if duration != int(song["duration_ms"]):
+            raise SystemExit(f"{name}: family-166 duration {duration} != {song['duration_ms']}")
+        stream_name_id = struct.unpack_from("<I", custom166, 8 + wave_off + 2)[0]
+        expected_name_id = 0x40000000 + song_index
+        if stream_name_id != expected_name_id:
+            raise SystemExit(
+                f"{name}: family-166 stream name id 0x{stream_name_id:08x} "
+                f"!= expected 0x{expected_name_id:08x}"
+            )
+        wave_row = int(info166["wave_row"])
+        if wave_row >= len(c166.rows) or c166.rows[wave_row][0] != wave_key:
+            raise SystemExit(f"{name}: family-166 wave row mismatch")
+        if c86.rows[provider_row][0] != provider_key:
+            raise SystemExit(f"{name}: family-86 provider key mismatch")
+
+    return {
+        "songs": len(songs),
+        "stations": len(stations),
+        "family86_bytes": len(custom86),
+        "family166_bytes": len(custom166),
+        "family86_sha256": hashlib.sha256(custom86).hexdigest(),
+        "family166_sha256": hashlib.sha256(custom166).hexdigest(),
+        "family86_data_size": c86.data_size,
+        "family86_stock_data_size": s86.data_size,
+        "family86_rows": len(c86.rows),
+        "family86_stock_rows": len(s86.rows),
+        "family166_size": c166.size,
+        "family166_stock_size": s166.size,
+        "family166_rows": len(c166.rows),
+        "family166_stock_rows": len(s166.rows),
+        "family166_pairs": len(c166.pairs),
+        "family166_locations": len(c166.locations),
+        "custom_data_len": c86.data_size - s86.data_size,
+        "custom_rows": len(c86.rows) - len(s86.rows),
+        "station_summary": station_summary,
+    }
 
 
 def build_station(
     station: dict,
     args: argparse.Namespace,
-    stock86: Path,
-    stock166: Path,
     used_leaves: set[str],
-    data_shift: int,
-    row_shift: int,
-) -> tuple[dict, int, int]:
+    reserved_leaves: set[str] | None = None,
+    global_song_start: int = 0,
+) -> dict:
     folder = station["folder"]
     station_dir: Path = station["dir"]
     log(f"[station] {station['name']} ({folder}) -> {station['hash']}")
 
-    songs = collect_songs(station_dir, args.out_target, used_leaves, folder)
+    songs = collect_songs(
+        station_dir,
+        args.out_target,
+        used_leaves,
+        folder,
+        reserved=reserved_leaves,
+    )
+    for offset, song in enumerate(songs):
+        global_index = global_song_start + offset
+        song["text_id"] = TEXT_ID_BASE + global_index + 1
+        song["stream_name_id"] = STREAM_NAME_BASE + global_index
+        song["entry"]["text_id"] = song["text_id"]
+        song["entry"]["stream_name_id"] = f"0x{song['stream_name_id']:08x}"
     log(f"  {len(songs)} songs, bitrate={args.bitrate} CBR")
     build_dir = args.out / "build" / folder
     build_dir.mkdir(parents=True, exist_ok=True)
     batch_path = build_dir / "meta.json"
-    write_batch(batch_path, station["hash"], songs)
+    write_batch(batch_path, station, songs)
     metas = radio_meta.load(batch_path)
 
     awc_dir = args.awc_root / folder
@@ -978,6 +1113,10 @@ def build_station(
             song["title"] = meta.title
             song["artist"] = ", ".join(meta.artists)
             song["bpm"] = meta.bpm
+            song["text_id"] = meta.text_id
+            song["stream_name_id"] = meta.stream_name_id
+            song["entry"]["text_id"] = meta.text_id
+            song["entry"]["stream_name_id"] = f"0x{meta.stream_name_id:08x}"
             local_warnings.extend(task_warnings)
             log(
                 f"  [{index}/{len(songs)}] {song['leaf']} -> {duration:.2f}s, "
@@ -987,60 +1126,10 @@ def build_station(
         if executor is not None:
             executor.shutdown(wait=True, cancel_futures=True)
 
-    # The encoded duration is authoritative: write the batch the config and
-    # library builders consume after all audio has been rounded to 20 ms frames.
-    write_batch(batch_path, station["hash"], songs)
-
-    log("  building family-86/166 records")
-    lib_dir = build_dir / "library"
-    run(
-        [
-            sys.executable,
-            "tools/build_custom_library.py",
-            "--family86",
-            str(stock86),
-            "--family166",
-            str(stock166),
-            "--station",
-            station["hash"],
-            "--count",
-            str(len(songs)),
-            "--meta",
-            str(batch_path),
-            "--out-dir",
-            str(lib_dir),
-        ],
-        f"{folder} family-86/166 library",
-    )
-    manifest = json.loads((lib_dir / "manifest.json").read_text())
-
-    custom = (lib_dir / "family86_custom.bin").read_bytes()
-    stock = stock86.read_bytes()
-    stock_res = Resource.parse(stock)
-    blob, summary = build_runtime_library.build(
-        custom,
-        stock,
-        manifest,
-        build_runtime_library.DEFAULT_PROVIDER,
-        namespace=station["namespace"],
-        data_shift=data_shift,
-        row_shift=row_shift,
-    )
-    library_path = args.library_root / folder / "library.bin"
-    library_path.parent.mkdir(parents=True, exist_ok=True)
-    library_path.write_bytes(blob)
-    expected_data = stock_res.data_size + data_shift
-    expected_rows = len(stock_res.rows) + row_shift
-    info = verify_library(
-        library_path,
-        station["hash"],
-        expected_data,
-        expected_rows,
-    )
-    log(
-        f"  library: {len(blob)} bytes, {info['songs']} songs, "
-        f"{info['rows']} rows, data +{info['data_len']} @ +0x{data_shift:x}"
-    )
+    # The encoded duration is authoritative: write the batch the combined
+    # native-resource builder consumes after all audio has been rounded to
+    # 20 ms frames.
+    write_batch(batch_path, station, songs)
 
     log("  validating")
     for song in songs:
@@ -1050,19 +1139,198 @@ def build_station(
         song["info"] = song_info
         local_warnings.extend(song_warnings)
 
-    station_result = {
+    return {
         **station,
         "songs": songs,
-        "manifest": manifest,
-        "library": info,
-        "library_path": str(library_path),
-        "library_rows": info["rows"],
-        "library_bytes": len(blob),
+        "batch_path": batch_path,
         "awc_dir": awc_dir,
-        "rows": info["rows"],
         "warnings": local_warnings,
     }
-    return station_result, summary["data_len"], summary["row_count"]
+
+
+NATIVE_INDEX_MAGIC = b"ERIX"
+NATIVE_INDEX_VERSION = 1
+TAG_BEAT = awc_mux.TAG_BEAT
+
+
+def _compiled_markers(awc_markers: bytes) -> bytes:
+    """Convert AWC 0xBD records to the compiled marker-child layout.
+
+    AWC AND compiled records are both 16 bytes, but the native compiled BEAT
+    handler reads the section beat count from +0x0C, while the AWC record keeps
+    that count as a float in +0x04. Non-BEAT records are copied unchanged.
+    """
+    out = bytearray()
+    for at in range(0, len(awc_markers), 16):
+        chunk = awc_markers[at : at + 16]
+        if len(chunk) != 16:
+            break
+        tag = struct.unpack_from("<I", chunk, 0)[0]
+        if tag == TAG_BEAT:
+            value = struct.unpack_from("<f", chunk, 4)[0]
+            beats = max(1, int(round(value)))
+            position = struct.unpack_from("<I", chunk, 8)[0]
+            out += struct.pack("<4I", tag, 0, position, beats)
+        else:
+            out += chunk
+    return bytes(out)
+
+
+def write_native_index(
+    path: Path,
+    station_results: list[dict],
+    combined_manifest: dict,
+    stock86_resource: Resource,
+    native_summary: dict,
+) -> dict:
+    """Write the compact VISE plugin index (`ERIX` version 1).
+
+    The complete family-86/166 resources remain authoritative for the native
+    record graph. This index carries only what the runtime plugin needs:
+    station/song labels, stream names, AWC paths, and precompiled marker bytes.
+    """
+    strings = bytearray()
+    marker_blob = bytearray()
+
+    def add_string(text: str) -> tuple[int, int]:
+        raw = str(text).encode("utf-8", "replace")
+        offset = len(strings)
+        strings.extend(raw)
+        return offset, len(raw)
+
+    def clean_label(text: str) -> str:
+        text = "".join(" " if ord(ch) < 0x20 or ord(ch) == 0x7F else ch for ch in str(text))
+        return text.encode("utf-8")[:255].decode("utf-8", "ignore")
+
+    station_index = {station["hash"]: i for i, station in enumerate(station_results)}
+    station_records = bytearray()
+    for station in station_results:
+        folder_off, folder_len = add_string(station["folder"])
+        ns_off, ns_len = add_string(station["namespace"])
+        station_records += struct.pack(
+            "<8I",
+            int(station["hash"], 0),
+            folder_off,
+            folder_len,
+            ns_off,
+            ns_len,
+            0,
+            0,
+            0,
+        )
+
+    songs_by_hash: dict[str, list[dict]] = {}
+    for song in combined_manifest["songs"]:
+        songs_by_hash.setdefault(song["station"], []).append(song)
+    for station in station_results:
+        if len(songs_by_hash.get(station["hash"], [])) != len(station["songs"]):
+            raise SystemExit(
+                f"{station['folder']}: combined manifest song count mismatch"
+            )
+
+    marker_by_leaf: dict[str, bytes] = {}
+    for station in station_results:
+        for station_song in station["songs"]:
+            marker_by_leaf[station_song["leaf"]] = station_song.get("info", {}).get(
+                "marker_bytes", b""
+            )
+
+    song_records = bytearray()
+    for song in combined_manifest["songs"]:
+        name = str(song["name"])
+        title = clean_label(song.get("title") or name)
+        artist = clean_label(song.get("artist") or "")
+        station_hash = song["station"]
+        station_pos = station_index[station_hash]
+        station_folder = str(song.get("station_folder") or "")
+        text_id = int(song.get("text_id") or 0)
+        if not text_id:
+            raise SystemExit(f"{name}: missing text_id")
+        if text_id > 0xFF_FFFF:
+            raise SystemExit(f"{name}: text_id {text_id} exceeds exact float range")
+        stream_name_id = int(str(song.get("stream_name_id") or "0"), 0)
+        slot_key = int(str(song.get("slot_key") or joaat(name + "_SLOT")), 0)
+        channel_id = int(str(song.get("channel_id") or "0"), 0)
+        duration_ms = int(song["duration_ms"])
+        bpm = song.get("bpm")
+        bpm_milli = int(round(float(bpm) * 1000)) if bpm else 0
+        title_label = joaat(f"{text_id}S")
+        artist_label = joaat(f"{text_id}A")
+        leaf_off, leaf_len = add_string(name)
+        title_off, title_len = add_string(title)
+        artist_off, artist_len = add_string(artist)
+        awc_rel = f"{station_folder}/{name}.awc"
+        awc_off, awc_len = add_string(awc_rel)
+        marker_bytes = _compiled_markers(marker_by_leaf.get(name, b""))
+        marker_off = len(marker_blob)
+        marker_blob += marker_bytes
+        song_records += struct.pack(
+            "<20I",
+            station_pos,
+            text_id,
+            stream_name_id,
+            slot_key,
+            channel_id,
+            duration_ms,
+            bpm_milli,
+            title_label,
+            artist_label,
+            leaf_off,
+            leaf_len,
+            awc_off,
+            awc_len,
+            title_off,
+            title_len,
+            artist_off,
+            artist_len,
+            marker_off,
+            len(marker_bytes),
+            0,
+        )
+
+    station_count = len(station_results)
+    song_count = len(combined_manifest["songs"])
+    header_len = 64
+    stations_off = header_len
+    songs_off = stations_off + len(station_records)
+    strings_off = songs_off + len(song_records)
+    markers_off = strings_off + len(strings)
+    header = struct.pack(
+        "<4s15I",
+        NATIVE_INDEX_MAGIC,
+        NATIVE_INDEX_VERSION,
+        station_count,
+        song_count,
+        stations_off,
+        songs_off,
+        strings_off,
+        len(strings),
+        markers_off,
+        len(marker_blob),
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    )
+    assert len(header) == header_len
+    blob = (
+        header
+        + station_records
+        + song_records
+        + bytes(strings)
+        + bytes(marker_blob)
+    )
+    path.write_bytes(blob)
+    return {
+        "file": "index.bin",
+        "bytes": len(blob),
+        "sha256": hashlib.sha256(blob).hexdigest(),
+        "stations": station_count,
+        "songs": song_count,
+        "format": "ERIX/1",
+    }
 
 
 def main() -> int:
@@ -1081,10 +1349,6 @@ def main() -> int:
         help="extra JSON map of folder -> {hash, namespace, name}",
     )
     ap.add_argument("--awc-dir", help="where to write <station>/<leaf>.awc (default: target)")
-    ap.add_argument(
-        "--library-dir",
-        help="where to write <station>/library.bin (default: target)",
-    )
     ap.add_argument("--stock-dir", help="folder with already-decoded family86.bin and family166.bin")
     ap.add_argument("--family86", help="decoded family-86 resource")
     ap.add_argument("--family166", help="decoded family-166 resource")
@@ -1115,8 +1379,7 @@ def main() -> int:
         help="parallel AWC encodes; 0 = auto (up to 16), 1 = sequential",
     )
     ap.add_argument("--bitrate", type=int, default=DEFAULT_BITRATE)
-    ap.add_argument("--dll", help="runtime DLL to copy into the bundle")
-    ap.add_argument("--ini", help="config INI to copy into the bundle")
+    ap.add_argument("--plugin", help="VISE plugin (.asi) to copy into the bundle")
     ap.add_argument("--no-decode", action="store_true", help="skip Opus sample decoding")
     ap.add_argument("--keep-build", action="store_true", help="keep family bins and batch meta under <out>/build")
     args = ap.parse_args()
@@ -1142,13 +1405,7 @@ def main() -> int:
     args.awc_root = (
         Path(args.awc_dir).expanduser().resolve() if args.awc_dir else args.out_target
     )
-    args.library_root = (
-        Path(args.library_dir).expanduser().resolve()
-        if args.library_dir
-        else args.out_target
-    )
     args.awc_root.mkdir(parents=True, exist_ok=True)
-    args.library_root.mkdir(parents=True, exist_ok=True)
 
     stock86 = Path(args.family86).expanduser() if args.family86 else None
     stock166 = Path(args.family166).expanduser() if args.family166 else None
@@ -1169,21 +1426,28 @@ def main() -> int:
         stock86, stock166 = extract_stock(args, args.out)
     stock86 = stock86.resolve()
     stock166 = stock166.resolve()
+    stock86_bytes = stock86.read_bytes()
+    stock166_bytes = stock166.read_bytes()
+    stock86_resource = Resource.parse(stock86_bytes)
+    reserved_leaves = {"song"}
+    for key, offset, length in stock86_resource.kind_records(12):
+        if length >= 108 and u32(stock86_resource.data, offset + 8) == key:
+            reserved_leaves.add(sanitize_leaf(bank_name(stock86_resource, offset, length)))
 
     stations, _flat = discover_stations(args.out_target, args)
     log(f"[1/6] scanning {len(stations)} station folders")
 
     build = args.out / "build"
-    bundle = args.out / BUNDLE_DIR
+    bundle = args.out / "mods" / BUNDLE_DIR
     bundle.mkdir(parents=True, exist_ok=True)
-    # Generated layout is one folder per radio station, with that station's
-    # library.bin beside its AWCs. Remove the old songs/ and library/ grouping
-    # (and any stale station output) before assembling.
-    shutil.rmtree(bundle / "songs", ignore_errors=True)
-    shutil.rmtree(bundle / "library", ignore_errors=True)
-    (bundle / "library.bin").unlink(missing_ok=True)
-    for station in stations:
-        shutil.rmtree(bundle / station["folder"], ignore_errors=True)
+    # Generated layout is `mods/extended-radios/native/` for the combined
+    # family-86/166 resources and one folder per station for loose AWCs. The
+    # whole generated subtree is builder-owned, so clear stale stations.
+    for child in bundle.iterdir():
+        if child.is_dir():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
     build.mkdir(parents=True, exist_ok=True)
 
     warnings: list[str] = []
@@ -1193,31 +1457,90 @@ def main() -> int:
         )
 
     used_leaves: set[str] = set()
-    data_shift = 0
-    row_shift = 0
     station_results: list[dict] = []
-    log("[2/6] encoding AWCs, building records and per-station libraries")
+    global_song_index = 0
+    log("[2/6] encoding AWCs and preparing metadata")
     for station in stations:
         try:
-            result, data_delta, row_delta = build_station(
+            result = build_station(
                 station,
                 args,
-                stock86,
-                stock166,
                 used_leaves,
-                data_shift,
-                row_shift,
+                reserved_leaves=reserved_leaves,
+                global_song_start=global_song_index,
             )
         except SystemExit:
             raise
         except Exception as exc:  # noqa: BLE001 - one station must not hide the rest
             raise SystemExit(f"{station['folder']}: {exc}") from exc
+        global_song_index += len(result["songs"])
         station_results.append(result)
         warnings.extend(result["warnings"])
-        data_shift += data_delta
-        row_shift += row_delta
 
-    log("[3/6] assembling bundle")
+    log("[3/6] building combined family-86/166 native resources")
+    native_build_dir = build / "native"
+    command = [
+        sys.executable,
+        "tools/build_custom_library.py",
+        "--family86",
+        str(stock86),
+        "--family166",
+        str(stock166),
+        "--out-dir",
+        str(native_build_dir),
+    ]
+    for station in station_results:
+        command += ["--batch", str(station["batch_path"])]
+    run(command, "combined family-86/166 native resources")
+    combined_manifest = json.loads((native_build_dir / "manifest.json").read_text())
+    custom86 = (native_build_dir / "family86_custom.bin").read_bytes()
+    custom166 = (native_build_dir / "family166_custom.bin").read_bytes()
+    native_summary = verify_native_resources(
+        stock86_bytes,
+        stock166_bytes,
+        custom86,
+        custom166,
+        combined_manifest,
+    )
+    log(
+        f"  family-86: {len(custom86)} bytes, {native_summary['family86_rows']} rows "
+        f"(+{native_summary['custom_rows']} custom)"
+    )
+    log(
+        f"  family-166: {len(custom166)} bytes, {native_summary['family166_rows']} rows, "
+        f"{native_summary['family166_pairs']} keys"
+    )
+
+    combined_stations = {
+        entry["station"]: entry for entry in combined_manifest["stations"]
+    }
+    station_summary = {
+        entry["station"]: entry for entry in native_summary["station_summary"]
+    }
+    station_songs_by_hash: dict[str, list[dict]] = {}
+    for song in combined_manifest["songs"]:
+        station_songs_by_hash.setdefault(song["station"], []).append(song)
+    for station in station_results:
+        native_station = combined_stations.get(station["hash"])
+        if native_station is None:
+            raise SystemExit(
+                f"{station['folder']}: missing combined station {station['hash']}"
+            )
+        station["manifest"] = {
+            **native_station,
+            "songs": station_songs_by_hash.get(station["hash"], []),
+        }
+        station["native"] = {
+            **native_station,
+            **station_summary.get(station["hash"], {}),
+        }
+        if len(station["manifest"]["songs"]) != len(station["songs"]):
+            raise SystemExit(
+                f"{station['folder']}: combined manifest has "
+                f"{len(station['manifest']['songs'])} songs, expected {len(station['songs'])}"
+            )
+
+    log("[4/6] assembling bundle")
     all_manifest_songs: list[dict] = []
     for station in station_results:
         folder = station["folder"]
@@ -1225,39 +1548,90 @@ def main() -> int:
         station_out.mkdir(parents=True, exist_ok=True)
         for song in station["songs"]:
             shutil.copy2(song["awc_path"], station_out / song["awc_path"].name)
-        shutil.copy2(station["library_path"], station_out / "library.bin")
         info_by_leaf = {song["leaf"]: song["info"] for song in station["songs"]}
         source_by_leaf = {song["leaf"]: song["entry"]["source"] for song in station["songs"]}
         for song in station["manifest"].get("songs", []):
             leaf = song.get("name")
             if leaf in info_by_leaf:
-                song["awc_info"] = info_by_leaf[leaf]
+                song["awc_info"] = {
+                    key: value
+                    for key, value in info_by_leaf[leaf].items()
+                    if key != "marker_bytes"
+                }
                 song["source"] = source_by_leaf[leaf]
             song["station"] = station["hash"]
             song["station_folder"] = folder
             all_manifest_songs.append(song)
 
-    log("[4/6] validating libraries")
-    data_cursor = Resource.parse(stock86.read_bytes()).data_size
-    row_cursor = len(Resource.parse(stock86.read_bytes()).rows)
-    for station in station_results:
-        info = station["library"]
-        if info["stock_data"] != data_cursor:
-            raise SystemExit(
-                f"{station['folder']}: library data base 0x{info['stock_data']:x} "
-                f"!= expected 0x{data_cursor:x}"
-            )
-        if info["stock_rows"] != row_cursor:
-            raise SystemExit(
-                f"{station['folder']}: library row base {info['stock_rows']} "
-                f"!= expected {row_cursor}"
-            )
-        data_cursor += info["data_len"]
-        row_cursor += info["rows"]
-    log(f"  cumulative: data 0x{data_cursor:x}, rows {row_cursor}")
+    native_out = bundle / "native"
+    native_out.mkdir(parents=True, exist_ok=True)
+    family86_out = native_out / "family86.bin"
+    family166_out = native_out / "family166.bin"
+    shutil.copy2(native_build_dir / "family86_custom.bin", family86_out)
+    shutil.copy2(native_build_dir / "family166_custom.bin", family166_out)
+    index_info = write_native_index(
+        native_out / "index.bin",
+        station_results,
+        combined_manifest,
+        stock86_resource,
+        native_summary,
+    )
+    native_resource_summary = {
+        key: value
+        for key, value in native_summary.items()
+        if key != "station_summary"
+    }
+    native_manifest = {
+        "version": 2,
+        "count": len(combined_manifest["songs"]),
+        "index": index_info,
+        "family86": {
+            "file": "family86.bin",
+            "bytes": len(custom86),
+            "sha256": native_summary["family86_sha256"],
+            "stock_bytes": len(stock86_bytes),
+            "stock_data_size": stock86_resource.data_size,
+            "data_size": native_resource_summary["family86_data_size"],
+            "stock_rows": len(stock86_resource.rows),
+            "rows": native_summary["family86_rows"],
+        },
+        "family166": {
+            "file": "family166.bin",
+            "bytes": len(custom166),
+            "sha256": native_summary["family166_sha256"],
+            "stock_bytes": len(stock166_bytes),
+            "stock_size": native_summary["family166_stock_size"],
+            "size": native_summary["family166_size"],
+            "stock_rows": native_summary["family166_stock_rows"],
+            "rows": native_summary["family166_rows"],
+            "keys": native_summary["family166_pairs"],
+        },
+        "stations": [
+            {
+                "folder": station["folder"],
+                "name": station["name"],
+                "hash": station["hash"],
+                "namespace": station["namespace"],
+                "songs": len(station["songs"]),
+                "family86": station["native"]["family86"],
+                "family166": station["native"]["family166"],
+                "stock_station_entries": station["native"].get("stock_entries"),
+                "station_entries": station["native"].get("entries"),
+            }
+            for station in station_results
+        ],
+        "songs": combined_manifest["songs"],
+    }
+    (native_out / "manifest.json").write_text(
+        json.dumps(native_manifest, indent=2) + "\n"
+    )
+    log(
+        f"  native resources: {len(custom86)} + {len(custom166)} bytes "
+        f"({len(combined_manifest['songs'])} custom songs)"
+    )
 
     log("[5/6] writing bundle files")
-    runtime_warnings = copy_runtime(args.out, station_results, args)
+    runtime_warnings = copy_plugin(args.out, args)
     warnings.extend(runtime_warnings)
     manifest_out = {
         "stations": [
@@ -1267,23 +1641,33 @@ def main() -> int:
                 "hash": station["hash"],
                 "namespace": station["namespace"],
                 "songs": len(station["songs"]),
-                "library": station["library"],
+                "native": station["native"],
             }
             for station in station_results
         ],
         "songs": all_manifest_songs,
+        "native": native_resource_summary,
         "build": {
             "generated": dt.datetime.now().isoformat(timespec="seconds"),
             "target": str(args.out_target),
             "bitrate": args.bitrate,
             "stations": len(station_results),
             "songs": len(all_manifest_songs),
-            "library_rows": sum(station["library_rows"] for station in station_results),
+            "custom_rows": native_summary["custom_rows"],
+            "native_family86_bytes": len(custom86),
+            "native_family166_bytes": len(custom166),
             "warnings": warnings,
         },
     }
     (args.out / "manifest.json").write_text(json.dumps(manifest_out, indent=2) + "\n")
-    write_report(args.out, args.out_target, args.bitrate, station_results, warnings)
+    write_report(
+        args.out,
+        args.out_target,
+        args.bitrate,
+        station_results,
+        native_summary,
+        warnings,
+    )
 
     if not args.keep_build:
         shutil.rmtree(build, ignore_errors=True)

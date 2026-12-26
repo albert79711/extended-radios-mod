@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build the local synthetic sample library and refresh the test bundle.
 #
-#   ./scripts/build-sample-bundle.sh              build the clean runtime, then library-work/sample-bundle/
-#   ./scripts/build-sample-bundle.sh --dist       reuse dist/ runtime without rebuilding
+#   ./scripts/build-sample-bundle.sh              build the VISE plugin, then library-work/sample-bundle/
+#   ./scripts/build-sample-bundle.sh --dist       reuse dist/ plugin without rebuilding
 #   ./scripts/build-sample-bundle.sh --no-decode  skip per-AWC Opus decode validation
 #   JOBS=4 ./scripts/build-sample-bundle.sh       number of parallel AWC encodes
 #
@@ -12,16 +12,14 @@
 #   STOCK_DIR=/path   or   GAME_DIR=/path/to/GTA6   (or extended-radios.local.json)
 #
 # This is the developer smoke-test bundle, not the end-user release. The clean
-# runtime is dist/ (extended-radios.dll + extended-radios.ini), built by
-# ./build.sh. Historical probe bundles live in runtime/archive/ and are ignored.
+# plugin is dist/extended-radios.asi, built by ./build.sh.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 samples="${SAMPLES:-$root/samples}"
 out="${OUT:-$root/library-work/sample-bundle}"
-dll="$root/dist/extended-radios.dll"
-ini="$root/dist/extended-radios.ini"
+plugin="$root/dist/extended-radios.asi"
 jobs="${JOBS:-0}"
 build_dll=1
 decode_args=()
@@ -57,8 +55,8 @@ fi
 if [[ "$build_dll" == "1" ]]; then
     "$root/build.sh"
 fi
-if [[ ! -f "$dll" || ! -f "$ini" ]]; then
-    echo "missing clean runtime under $root/dist; run ./build.sh first" >&2
+if [[ ! -f "$plugin" ]]; then
+    echo "missing plugin under $root/dist; run ./build.sh first" >&2
     exit 1
 fi
 
@@ -82,14 +80,12 @@ python3 "$root/tools/build_bundle.py" \
     --station-folder flash_fm \
     --station 0x89290e4e \
     --awc-dir "$out/build/awc" \
-    --library-dir "$out/build/library" \
     "${stock_args[@]}" \
-    --dll "$dll" \
-    --ini "$ini" \
+    --plugin "$plugin" \
     --jobs "$jobs" \
     "${decode_args[@]}"
 
 echo
 echo "sample bundle: $out"
-( cd "$out" && sha256sum extended-radios.dll extended-radios.ini \
-    extended-radios/library.bin 2>/dev/null || true )
+( cd "$out" && sha256sum plugins/extended-radios.asi \
+    mods/extended-radios/native/index.bin 2>/dev/null || true )

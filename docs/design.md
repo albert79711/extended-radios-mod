@@ -52,7 +52,8 @@ resources and append only new records/tables.
    | `0x00048D80` | stream `name_by_id(id)` | Synthetic id `0x40000000 + n` -> `Core.RadioStation.<station>\<leaf>` |
    | `0x02A89670` | device open | If path matches a custom song's `Core.RadioStation...\leaf.awc`, replace path with the loose AWC absolute path and set the verbatim-host flag (`r9b=0`) |
    | `0x018718E0` | `0xBD` marker parser | Temporarily substitute the song's compiled marker child (TRACKID/mood/BEAT) for the parse call, then restore the original bytes immediately; if no write slot is available, inject TRACKID and beat timelines directly into the program vectors |
-   | `0x02462C30` | radio text-id getter | Returns the custom song's `text_id` for the active program's current track slot (`program+0x2F8 -> track+8`), falling back to the native TRACKID timeline lookup. Added in 0.17.8 after 0.17.7 logs showed no custom-label dictionary lookups during custom playback. |
+   | `0x02462C30` | radio text-id getter | Returns the custom song's `text_id` for the active program's current track slot (`program+0x2F8 -> track+8`), falling back to the native TRACKID timeline lookup. While the native getter runs, the detour records the resolved custom song in thread-local state. |
+   | `0x04C0BBD0` / `0x04C0BD00` | native radio song/artist getters | Call the original getter (which identifies the active custom song via `0x2462C30`), then return that song's title/artist label hash directly. This matches the earlier working runtime design and guarantees the hash the UI receives is the one in the dictionary pool, independent of index label-hash versions or the game's `%dS`/`%dA` formatter. |
    | `0x043B23B0` | stream block schedule | For custom stream ids, replace a duration-end event time with `0.0`. Since 0.17.7 it also logs event time, descriptor block count, in-memory block-table sanity/entries, the position-derived block, and the sound objects appended to the entity event list. When the first registration selects the last block while the position-derived block is earlier, the `0x011CA840` hook rewrites that block argument before the sound is built. The 0.17.7 log showed `tbl_ok=0`, `t1=0`, `tlast=0`: custom AWC payloads had audio data before the block table, so the title's leading metadata read never populated `bank+0xD8`. The container builder now emits stock payload order (`0xA3`, `0x48`, `0xBD`, `0x55`). |
    | `0x011CA840` | block-sound create | Diagnostic/correction entry hook: for custom synthetic ids logs caller RVA, id, block, range base/length; rewrites the first/second `0x043B23B0` block argument only when it is the last block and differs from the predicted block for that event. |
    | `0x004FFE10` | radio text-table dictionary lookup | The actual radio UI path: `0x2462C30` -> `0x4C0BBD0`/`0x4C0BD00` format `%dS`/`%dA` -> `0x4FC2180` label hash -> UI dictionary lookup. The plugin copies the first stock answer's native text object (`{vtable, text}` and encoding, UTF-8 or UTF-16LE) and returns synthetic objects for custom title/artist hashes. |
@@ -87,11 +88,21 @@ resources and append only new records/tables.
    no dictionary hit. `build_bundle.py` had hashed the `%dS`/`%dA` label
    strings with `family86_clone.joaat` (case-sensitive UTF-8), while the game's
    `0x4FC2180` is case-insensitive ASCII (lowercasing before joaat). The
-   builder now uses `awc_mux.joaat` for `title_label`/`artist_label`, and the
-   existing index label hashes were corrected in place. Internal synthetic keys
-   (`_SLOT`, `_PROVIDER`, wrappers, etc.) keep `family86_clone.joaat` because
-   those hashes are stored in the native resource records and read back as
-   values.
+   builder now uses `awc_mux.joaat` for `title_label`/`artist_label`, the
+   existing index label hashes were corrected, and the plugin recomputes both
+   hashes from `text_id` at load so an older index cannot cause a mismatch.
+   Internal synthetic keys (`_SLOT`, `_PROVIDER`, wrappers, etc.) keep
+   `family86_clone.joaat` because those hashes are stored in the native
+   resource records and read back as values.
+
+   The master-branch Rust runtime had working UI with a slightly different
+   split: it hooked the two native getters `0x04C0BBD0`/`0x04C0BD00` directly
+   and returned the custom label hash, and `0x04FFE10` served the matching text
+   object. Because the 0.17.8 log still showed the wheel blank with no custom
+   dictionary lookup, 0.17.9 adopts that authoritative getter hook as well:
+   the getter detour calls the original getter, uses the thread-local song
+   resolved by the `0x2462C30` detour, and returns the plugin's label hash for
+   that song. The dictionary hook and label map use exactly the same hash.
 
    `0x04FFE10(dictionary_handle, hash)` returns a native text object
    `{const void* vtable, const char* text}`. The plugin hooks it at init
@@ -214,10 +225,11 @@ plugins/extended-radios/<station>/<leaf>.awc
   labels. 0.17.6 fixed the LMB `FF 25` slot for `0x037580D0`, but the radio
   wheel never called it. 0.17.7 added the actual `0x04FFE10` dictionary hook
   and captured the stock text-object template, but no custom label hash reached
-  it because the text-id getter returned no label. 0.17.8 adds the
-  `0x2462C30` track-slot -> custom `text_id` hook, and the builder/index label
-  hashes were fixed to use the game's lowercase joaat; live verification of
-  custom titles on the HUD/radio wheel is pending.
+  it because the text-id getter returned no label. 0.17.8 added the
+  `0x2462C30` track-slot -> custom `text_id` hook and fixed label hashes to
+  lowercase joaat. 0.17.9 adds the same direct `0x04C0BBD0`/`0x04C0BD00`
+  getter hook pair used by the working master-branch runtime; live verification
+  on the HUD/radio wheel is pending.
 - Block playback root cause (confirmed in 0.17.7 logs): the title reads the
   custom AWC's leading metadata region in one pass, assuming stock payload
   order (`0xA3` block table, `0x48` descriptor, `0xBD` markers, then `0x55`

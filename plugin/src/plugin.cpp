@@ -47,7 +47,7 @@
 #include <vector>
 
 #ifndef EXTENDED_RADIOS_VERSION
-#define EXTENDED_RADIOS_VERSION "0.17.8"
+#define EXTENDED_RADIOS_VERSION "0.17.9"
 #endif
 
 namespace {
@@ -61,6 +61,8 @@ constexpr uint64_t kRvaConfigRead       = 0x00314330ull;
 constexpr uint64_t kRvaTextFind         = 0x037580D0ull;
 constexpr uint64_t kRvaDictLookup       = 0x004FFE10ull;
 constexpr uint64_t kRvaTrackTextId      = 0x02462C30ull;
+constexpr uint64_t kRvaSongText         = 0x04C0BBD0ull;
+constexpr uint64_t kRvaArtistText       = 0x04C0BD00ull;
 constexpr uint64_t kRvaBlockSoundCreate = 0x011CA840ull;
 constexpr uint64_t kRvaNameById         = 0x00048D80ull;
 constexpr uint64_t kRvaStreamBuild      = 0x000FC1B0ull;
@@ -124,6 +126,11 @@ constexpr uint8_t kExpectedTrackTextId[] = {
     0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x01,
     0x48, 0x89, 0xCE, 0xFF, 0x90, 0x88, 0x00, 0x00,
     0x00,
+};
+constexpr uint8_t kExpectedRadioGetter[] = {
+    0x56, 0x48, 0x83, 0xEC, 0x50, 0x48, 0x8B, 0x01,
+    0x48, 0x8B, 0x49, 0x08, 0x48, 0x89, 0x44, 0x24,
+    0x28,
 };
 constexpr uint8_t kExpectedBlockSoundCreate[] = {
     0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48,
@@ -218,6 +225,8 @@ struct Runtime {
     bool dict_lookup_slot_hook = false;
     bool track_text_hook_installed = false;
     bool track_text_slot_hook = false;
+    bool song_text_slot_hook = false;
+    bool artist_text_slot_hook = false;
     std::string custom_song_prefix = "*";
     uint32_t label_attempts = 0;
     uint32_t config_size_hits = 0;
@@ -253,6 +262,7 @@ using ConfigReadFn = int32_t(uint64_t, uint64_t, void*, uint32_t);
 using TextFindFn = void*(void*, uint32_t, uint8_t, void*);
 using DictLookupFn = void*(uint32_t, uint32_t);
 using TrackTextIdFn = uint32_t(uint64_t);
+using RadioTextGetterFn = uint32_t(const uint64_t*);
 using BlockSoundCreateFn = uint64_t(uint64_t, uint64_t, uint32_t, uint32_t, uint8_t);
 using NameByIdFn = const char*(uint32_t);
 using StreamBuildFn = void(uint64_t);
@@ -274,6 +284,9 @@ ConfigReadFn* g_orig_config_read = nullptr;
 TextFindFn* g_orig_text_find = nullptr;
 DictLookupFn* g_orig_dict_lookup = nullptr;
 TrackTextIdFn* g_orig_track_text_id = nullptr;
+RadioTextGetterFn* g_orig_song_text_getter = nullptr;
+RadioTextGetterFn* g_orig_artist_text_getter = nullptr;
+thread_local const Song* g_radio_getter_song = nullptr;
 BlockSoundCreateFn* g_orig_block_sound_create = nullptr;
 NameByIdFn* g_orig_name_by_id = nullptr;
 StreamBuildFn* g_orig_stream_build = nullptr;
@@ -372,6 +385,23 @@ std::string lower_ascii(std::string_view input)
         output[i] = static_cast<char>(c);
     }
     return output;
+}
+
+uint32_t joaat_lower_ascii(std::string_view text)
+{
+    uint32_t hash = 0;
+    for (unsigned char c : text) {
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<unsigned char>(c - 'A' + 'a');
+        }
+        hash += c;
+        hash += hash << 10;
+        hash ^= hash >> 6;
+    }
+    hash += hash << 3;
+    hash ^= hash >> 11;
+    hash += hash << 15;
+    return hash;
 }
 
 // ---------------------------------------------------------------------------
@@ -713,6 +743,13 @@ bool load_bundle(const std::filesystem::path& plugin_dir, uint64_t image_base, s
     if (!parse_index(g_rt.data_dir, error)) {
         log_line(VISE_LOG_ERROR, "[load] " + error);
         return false;
+    }
+    // Derive label hashes from our numeric text ids at runtime so they match
+    // the game's lowercase %dS/%dA hash regardless of older index files.
+    for (Song& song : g_rt.songs) {
+        const std::string base = std::to_string(song.text_id);
+        song.title_label = joaat_lower_ascii(base + "S");
+        song.artist_label = joaat_lower_ascii(base + "A");
     }
     if (!read_file(g_rt.data_dir / L"family86.bin", g_rt.family86, error) ||
         !read_file(g_rt.data_dir / L"family166.bin", g_rt.family166, error)) {
@@ -2207,6 +2244,7 @@ uint32_t track_text_id_detour(uint64_t program)
             read_u32(track + 8u, slot)) {
             const auto it = g_rt.by_slot.find(slot);
             if (it != g_rt.by_slot.end()) {
+                g_radio_getter_song = it->second;
                 if (served_logs.fetch_add(1u) < 8u) {
                     log_line(VISE_LOG_INFO, "[ui] track text served slot=" + hex32(slot) +
                                                 " leaf=" + it->second->leaf + " id=" +
@@ -2257,6 +2295,89 @@ bool install_track_text_slot_hook(std::string& note)
         }
         g_orig_track_text_id = reinterpret_cast<TrackTextIdFn*>(static_cast<uintptr_t>(previous));
         g_rt.track_text_slot_hook = true;
+        note = "LMB entry slot -> " + hex64(previous);
+        return true;
+    }
+    return false;
+}
+
+uint32_t radio_text_getter_common(const uint64_t* entity, bool artist)
+{
+    RadioTextGetterFn* original = artist ? g_orig_artist_text_getter : g_orig_song_text_getter;
+    if (original == nullptr) {
+        return 0u;
+    }
+    const Song* outer_song = g_radio_getter_song;
+    g_radio_getter_song = nullptr;
+    const uint32_t stock = original(entity);
+    const Song* song = g_radio_getter_song;
+    g_radio_getter_song = outer_song;
+    if (song != nullptr) {
+        const uint32_t label = artist ? song->artist_label : song->title_label;
+        if (label != 0u) {
+            static std::atomic<uint32_t> getter_logs{0};
+            if (getter_logs.fetch_add(1u) < 16u) {
+                log_line(VISE_LOG_INFO,
+                         std::string("[ui] getter ") + (artist ? "artist" : "song") +
+                             " slot=" + hex32(song->slot_key) + " leaf=" + song->leaf +
+                             " label=" + hex32(label) + " stock=" + hex32(stock));
+            }
+            return label;
+        }
+    }
+    return stock;
+}
+
+uint32_t radio_song_text_detour(const uint64_t* entity)
+{
+    return radio_text_getter_common(entity, false);
+}
+
+uint32_t radio_artist_text_detour(const uint64_t* entity)
+{
+    return radio_text_getter_common(entity, true);
+}
+
+bool install_radio_getter_slot_hook(uint64_t rva, RadioTextGetterFn* detour,
+                                    RadioTextGetterFn** original, bool& slot_used,
+                                    std::string& note)
+{
+    if (g_rt.image_base < 0x10000u) {
+        note = "image base unavailable";
+        return false;
+    }
+    const uint64_t target = g_rt.image_base + rva;
+    const auto* code = reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(target));
+    if (code[0] == 0xFFu && code[1] == 0x25u) {
+        int32_t disp = 0;
+        std::memcpy(&disp, code + 2u, sizeof(disp));
+        const uint64_t slot = target + 6u + static_cast<int64_t>(disp);
+        uint64_t previous = 0;
+        if (!read_u64(slot, previous) || previous < 0x10000u ||
+            previous == reinterpret_cast<uint64_t>(detour)) {
+            note = "LMB entry slot target invalid";
+            return false;
+        }
+        DWORD old_protect = 0;
+        if (VirtualProtect(reinterpret_cast<void*>(static_cast<uintptr_t>(slot)), sizeof(previous),
+                           PAGE_EXECUTE_READWRITE, &old_protect) == 0) {
+            note = "LMB entry slot is not writable";
+            return false;
+        }
+        const uint64_t replacement = reinterpret_cast<uint64_t>(detour);
+        const bool wrote = write_u64(slot, replacement);
+        FlushInstructionCache(GetCurrentProcess(),
+                              reinterpret_cast<const void*>(static_cast<uintptr_t>(slot)),
+                              sizeof(replacement));
+        DWORD ignored = 0;
+        VirtualProtect(reinterpret_cast<void*>(static_cast<uintptr_t>(slot)), sizeof(previous),
+                       old_protect, &ignored);
+        if (!wrote) {
+            note = "LMB entry slot write failed";
+            return false;
+        }
+        *original = reinterpret_cast<RadioTextGetterFn*>(static_cast<uintptr_t>(previous));
+        slot_used = true;
         note = "LMB entry slot -> " + hex64(previous);
         return true;
     }
@@ -2398,15 +2519,38 @@ void VISE_CALL on_tick(void*, double)
                                         slot_target) &&
                                slot_target == reinterpret_cast<uint64_t>(&track_text_id_detour);
                 }
-                log_line((block_head == 0xE9 && text_ok && dict_ok && track_ok) ? VISE_LOG_INFO
-                                                                               : VISE_LOG_WARN,
+                auto entry_ok = [](uint64_t rva, bool slot_hook, const void* detour) -> bool {
+                    if (slot_hook) {
+                        uint64_t slot_target = 0;
+                        const auto* code = reinterpret_cast<const uint8_t*>(
+                            static_cast<uintptr_t>(g_rt.image_base + rva));
+                        int32_t disp = 0;
+                        std::memcpy(&disp, code + 2u, sizeof(disp));
+                        return read_u64(g_rt.image_base + rva + 6u + static_cast<int64_t>(disp),
+                                        slot_target) &&
+                               slot_target == reinterpret_cast<uint64_t>(detour);
+                    }
+                    uint8_t head = 0;
+                    std::memcpy(&head,
+                                reinterpret_cast<const void*>(g_rt.image_base + rva), 1);
+                    return head == 0xE9;
+                };
+                const bool song_text_ok = entry_ok(kRvaSongText, g_rt.song_text_slot_hook,
+                                                   reinterpret_cast<const void*>(&radio_song_text_detour));
+                const bool artist_text_ok = entry_ok(kRvaArtistText, g_rt.artist_text_slot_hook,
+                                                     reinterpret_cast<const void*>(&radio_artist_text_detour));
+                log_line((block_head == 0xE9 && text_ok && dict_ok && track_ok && song_text_ok &&
+                          artist_text_ok)
+                             ? VISE_LOG_INFO
+                             : VISE_LOG_WARN,
                          std::string("[verify] runtime hooks block_head=") + hex32(block_head) +
                              " text_head=" + hex32(text_head) +
                              " text_store=" + (text_ok ? "ok" : "changed") +
                              " dict_head=" + hex32(dict_head) +
                              " dict_lookup=" + (dict_ok ? "ok" : "changed") +
                              " track_head=" + hex32(track_head) +
-                             " track_text=" + (track_ok ? "ok" : "changed"));
+                             " track_text=" + (track_ok ? "ok" : "changed") +
+                             " getters=" + ((song_text_ok && artist_text_ok) ? "ok" : "changed"));
             }
         }
         if (g_rt.early_hooks_installed && !g_patch_drift_reported.load(std::memory_order_acquire)) {
@@ -2664,6 +2808,34 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         }
         g_rt.track_text_hook_installed = track_ok;
 
+        std::string song_slot_note;
+        bool song_ok = install_radio_getter_slot_hook(
+            kRvaSongText, &radio_song_text_detour, &g_orig_song_text_getter,
+            g_rt.song_text_slot_hook, song_slot_note);
+        if (!song_ok) {
+            if (!song_slot_note.empty()) {
+                log_line(VISE_LOG_INFO, "[ui] song text getter slot hook skipped: " + song_slot_note);
+            }
+            song_ok = register_vise_hook(
+                api, kRvaSongText, &radio_song_text_detour, &g_orig_song_text_getter,
+                kExpectedRadioGetter, sizeof(kExpectedRadioGetter), "radio song text getter");
+        }
+        std::string artist_slot_note;
+        bool artist_ok = install_radio_getter_slot_hook(
+            kRvaArtistText, &radio_artist_text_detour, &g_orig_artist_text_getter,
+            g_rt.artist_text_slot_hook, artist_slot_note);
+        if (!artist_ok) {
+            if (!artist_slot_note.empty()) {
+                log_line(VISE_LOG_INFO, "[ui] artist text getter slot hook skipped: " + artist_slot_note);
+            }
+            artist_ok = register_vise_hook(
+                api, kRvaArtistText, &radio_artist_text_detour, &g_orig_artist_text_getter,
+                kExpectedRadioGetter, sizeof(kExpectedRadioGetter), "radio artist text getter");
+        }
+        log_line((song_ok && artist_ok) ? VISE_LOG_INFO : VISE_LOG_WARN,
+                 std::string("[ui] radio getter hooks song=") + (song_ok ? "on" : "off") +
+                     " artist=" + (artist_ok ? "on" : "off"));
+
         const bool name_ok = register_vise_hook(
             api, kRvaNameById, &name_by_id_detour, &g_orig_name_by_id,
             kExpectedNameById, sizeof(kExpectedNameById), "stream name lookup");
@@ -2694,6 +2866,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         log_target_bytes("text-store", kRvaTextFind);
         log_target_bytes("dict-lookup", kRvaDictLookup);
         log_target_bytes("track-text", kRvaTrackTextId);
+        log_target_bytes("song-text", kRvaSongText);
+        log_target_bytes("artist-text", kRvaArtistText);
         log_target_bytes("block-schedule", kRvaBlockSchedule);
         log_target_bytes("block-create", kRvaBlockSoundCreate);
         log_target_bytes("name-by-id", kRvaNameById);
@@ -2709,6 +2883,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                      " text=" + (text_ok ? "on" : "off") +
                      " dict=" + (dict_ok ? "on" : "off") +
                      " tracktext=" + (track_ok ? "on" : "off") +
+                     " getters=" + ((song_ok && artist_ok) ? "on" : "off") +
                      " name=" + (name_ok ? "on" : "off") + " awc=" + (awc_ok ? "on" : "off") +
                      " marker=" + (marker_ok ? "on" : "off") +
                      " block=" + (block_ok ? "on" : "off") +

@@ -133,19 +133,21 @@ titles/artists untouched and changing the prefix does not require rebuilding.
 2. Confirm lines such as:
    - `plugin 'extended-radios.asi' started before the game`
    - `[early] start version=...`
-   - `[extended-radios] 0.17.8 ready: ... config=late text=on dict=on tracktext=on name=on awc=on marker=on block=on build=on state=on blockcreate=on`
+   - `[extended-radios] 0.17.9 ready: ... config=late text=on dict=on tracktext=on getters=on name=on awc=on marker=on block=on build=on state=on blockcreate=on`
    - `[config] served family-166 complete` and `[config] served family-86 complete`
    - `[ui] text store hook=on (LMB entry slot -> ..., serving ... labels directly)`
    - `[ui] dict lookup hook=on (LMB entry slot -> ...)` or `(VISE entry hook)`
    - `[ui] track text hook=on (...)` for the native `0x2462C30` text-id getter
+   - `[ui] radio getter hooks song=on artist=on` for the native
+     `0x04C0BBD0` / `0x04C0BD00` label getters
    - `[ui] dict template vtable=0x... encoding=UTF-8` or `UTF-16LE` after the
      first stock dictionary lookup (the plugin copies its vtable/encoding)
-   - `[verify] runtime hooks block_head=0xe9 text_head=0xff text_store=ok dict_head=0xff dict_lookup=ok track_head=0xff track_text=ok`
+   - `[verify] runtime hooks block_head=0xe9 text_head=0xff text_store=ok dict_head=0xff dict_lookup=ok track_head=0xe9 track_text=ok getters=ok`
      (LMB may replace entries with `FF 25` slot jumps; the slot-target checks
-     `text_store=ok` / `dict_lookup=ok` / `track_text=ok` are authoritative)
-   - `[ui] track text served slot=... leaf=... id=...` and
-     `[ui] dict served hash=... dictionary=... text="..."` when the radio UI
-     resolves a custom title/artist label
+     `text_store=ok` / `dict_lookup=ok` are authoritative)
+   - `[ui] getter song slot=... leaf=... label=0x... stock=0x...`,
+     `[ui] track text served ...`, and `[ui] dict served hash=... text="..."`
+     when the radio UI resolves a custom title/artist label
    - `[markers] native parser ran for ... trackids=1 beats=...` (or the
      injected fallback line if staging was unavailable)
 3. Tune to a station you filled. Custom tracks should appear in the native
@@ -173,7 +175,8 @@ seams (see [`docs/design.md`](docs/design.md) for RVAs and details):
 | `0x018718E0` | Temporarily stage compiled custom marker events for the native parser, then restore the donor child |
 | `0x043B23B0` | Trace custom block schedules (event time, descriptor block count, table sanity, predicted block, appended sounds) and correct a duration-end fallback; 0.17.7+ also corrects the first scheduled block when it lands on the last block instead of the position-derived block |
 | `0x011CA840` | Diagnostic/correction hook on block-sound creation: logs caller/id/block for custom streams and can rewrite the block argument when `0x043B23B0` supplied the last block by mistake |
-| `0x02462C30` | Radio text-id getter: maps the active program's current track slot to the custom song's `text_id` (fallback to the native TRACKID timeline lookup) |
+| `0x02462C30` | Radio text-id getter: maps the active program's current track slot to the custom song's `text_id` (fallback to the native TRACKID timeline lookup). Used to identify the active custom song while the native getters run |
+| `0x04C0BBD0` / `0x04C0BD00` | Native radio song/artist label getters: call the original getter, then return the custom song's `%dS`/`%dA` label hash when the tracked custom song was resolved, matching the known-working runtime implementation |
 | `0x037580D0` | Generic `LocalizedText` text-store find; serves synthetic text entries for custom label hashes as a secondary path (follows LMB's `FF 25` entry slot when present). The radio wheel does not use this path; see `0x04FFE10` |
 | `0x004FFE10` | Radio text-table dictionary lookup: copies the first stock answer's `{vtable, text}` template and returns synthetic objects for custom `%dS`/`%dA` label hashes (UTF-8 or UTF-16LE) |
 | `0x0375D280` | Removed: the plain string wrapper missed the dictionary/LocalizedText paths and conflicted with VISE `text_set` existence checks |

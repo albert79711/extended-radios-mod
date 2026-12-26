@@ -179,10 +179,10 @@ music files. No game archives are modified; stock songs stay in the rotation.
    (the folder that has `plugins/` and `mods/` beside the runner .exe):
 
        plugins\\extended-radios.asi
-       mods\\extended-radios\\native\\family86.bin
-       mods\\extended-radios\\native\\family166.bin
-       mods\\extended-radios\\native\\index.bin
-       mods\\extended-radios\\<station>\\<leaf>.awc
+       plugins\\extended-radios\\family86.bin
+       plugins\\extended-radios\\family166.bin
+       plugins\\extended-radios\\index.bin
+       plugins\\extended-radios\\<station>\\<leaf>.awc
 
    Keep `enable_plugin_watch = false` in `vise.ini`. Start the game through
    VISE, load a save, and tune to a station you filled. Check `[extended-radios]`

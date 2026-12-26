@@ -1,10 +1,11 @@
 // Extended Radios VISE plugin.
 //
 // Data-first radio extension for GTA VI 1.0.2.1:
-//   - serves complete patched family-86 / family-166 resources at the RPF
-//     decoded read seam, before the title builds its own audio config tables;
+//   - serves complete patched family-86 / family-166 resources from loose
+//     files at the RPF decoded read seam, before the title builds its own
+//     audio config tables;
 //   - serves custom AWC files by redirecting only Core.RadioStation.<song>.awc
-//     device opens to loose files under mods/extended-radios/;
+//     device opens to loose files under the extended-radios/ folder beside the .asi;
 //   - serves synthetic stream names for the custom provider/wave records;
 //   - writes compiled marker events for custom songs before the native marker
 //     parser runs;
@@ -296,7 +297,7 @@ bool read_file(const std::filesystem::path& path, std::vector<uint8_t>& out, std
 bool parse_index(const std::filesystem::path& data_dir, std::string& error)
 {
     std::vector<uint8_t> raw;
-    if (!read_file(data_dir / "native" / "index.bin", raw, error)) {
+    if (!read_file(data_dir / "index.bin", raw, error)) {
         return false;
     }
     auto u32 = [&](std::size_t at, uint32_t& value) -> bool {
@@ -310,7 +311,7 @@ bool parse_index(const std::filesystem::path& data_dir, std::string& error)
         return true;
     };
     if (raw.size() < 64u || std::memcmp(raw.data(), "ERIX", 4) != 0) {
-        error = "native/index.bin is not an ERIX index";
+        error = "index.bin is not an ERIX index";
         return false;
     }
     uint32_t version = 0, station_count = 0, song_count = 0;
@@ -459,7 +460,7 @@ std::filesystem::path resolve_base_dir(const std::filesystem::path& plugin_dir)
     return plugin_dir;
 }
 
-bool load_bundle(const std::filesystem::path& base_dir, uint64_t image_base, std::string& error)
+bool load_bundle(const std::filesystem::path& plugin_dir, uint64_t image_base, std::string& error)
 {
     if (g_rt.resources_loaded) {
         if (image_base != 0u) {
@@ -467,8 +468,8 @@ bool load_bundle(const std::filesystem::path& base_dir, uint64_t image_base, std
         }
         return true;
     }
-    g_rt.base_dir = base_dir;
-    g_rt.data_dir = base_dir / L"mods" / L"extended-radios";
+    g_rt.base_dir = resolve_base_dir(plugin_dir);
+    g_rt.data_dir = plugin_dir / L"extended-radios";
     if (image_base != 0u) {
         g_rt.image_base = image_base;
     }
@@ -479,8 +480,8 @@ bool load_bundle(const std::filesystem::path& base_dir, uint64_t image_base, std
     if (!parse_index(g_rt.data_dir, error)) {
         return false;
     }
-    if (!read_file(g_rt.data_dir / L"native" / L"family86.bin", g_rt.family86, error) ||
-        !read_file(g_rt.data_dir / L"native" / L"family166.bin", g_rt.family166, error)) {
+    if (!read_file(g_rt.data_dir / L"family86.bin", g_rt.family86, error) ||
+        !read_file(g_rt.data_dir / L"family166.bin", g_rt.family166, error)) {
         return false;
     }
     auto check_family = [](const std::vector<uint8_t>& bytes, uint32_t family) -> bool {
@@ -1280,10 +1281,9 @@ VISE_PLUGIN_START_EARLY(const vise_target_image_info_v1* image)
             return;
         }
         const std::filesystem::path plugin_dir = current_module_dir();
-        const std::filesystem::path base_dir = resolve_base_dir(plugin_dir);
         const uint64_t image_base = image != nullptr ? image->base_address : 0u;
         std::string error;
-        if (!load_bundle(base_dir, image_base, error)) {
+        if (!load_bundle(plugin_dir, image_base, error)) {
             g_rt.load_error = error;
             return;
         }
@@ -1336,9 +1336,9 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         g_rt.host = host;
 
         if (!g_rt.resources_loaded) {
-            const std::filesystem::path base_dir = resolve_base_dir(current_module_dir());
+            const std::filesystem::path plugin_dir = current_module_dir();
             std::string error;
-            if (!load_bundle(base_dir, g_rt.image_base, error)) {
+            if (!load_bundle(plugin_dir, g_rt.image_base, error)) {
                 log_line(VISE_LOG_ERROR, "[extended-radios] " + error);
                 return VISE_OK; // stay loaded; nothing was hooked
             }

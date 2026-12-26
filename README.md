@@ -22,7 +22,7 @@ small VISE plugin:
 - Custom songs are ordinary native records inside those resources (bank, slot,
   wrapper/flags, artist tags, provider and wave).
 - The plugin redirects only custom `Core.RadioStation...awc` opens to loose
-  `.awc` files under `mods/extended-radios/`.
+  `.awc` files under `plugins/extended-radios/`.
 - Song titles and artists use the game's native `TRACKID` -> `%dS`/`%dA`
   label path; the text itself is served by VISE's `text_set` API. No UI getter
   hooks are installed.
@@ -84,15 +84,16 @@ Use `--stock-dir stock` instead of `--game-dir` if decoded `family86.bin` and
 ### 3. Install into the VISE runner
 
 Copy the **contents** of the bundle into the VISE runner folder (the folder
-containing `plugins/` and `mods/` beside the runner `.exe`):
+containing `plugins/` and `mods/` beside the runner `.exe`). The data folder
+`extended-radios/` lives beside `extended-radios.asi`:
 
 ```text
 plugins/extended-radios.asi
-mods/extended-radios/native/family86.bin
-mods/extended-radios/native/family166.bin
-mods/extended-radios/native/index.bin
-mods/extended-radios/native/manifest.json
-mods/extended-radios/<station>/<leaf>.awc
+plugins/extended-radios/family86.bin
+plugins/extended-radios/family166.bin
+plugins/extended-radios/index.bin
+plugins/extended-radios/manifest.json
+plugins/extended-radios/<station>/<leaf>.awc
 ```
 
 Keep `enable_plugin_watch = false` in `vise.ini` (the default) so VISE calls
@@ -153,5 +154,5 @@ The early config hooks use the plugin's own small trampoline because
   and release workflow.
 
 Game data, personal audio, decoded resources and generated artifacts are never
-committed. The mod does not modify `audio.rpf`; to remove it, delete the plugin
-and `mods/extended-radios/`.
+committed. The mod does not modify `audio.rpf`; to remove it, delete
+`plugins/extended-radios.asi` and `plugins/extended-radios/`.

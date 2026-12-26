@@ -10,10 +10,10 @@
 # tools/build_bundle.py into the VISE runner layout:
 #
 #   plugins/extended-radios.asi
-#   mods/extended-radios/native/family86.bin
-#   mods/extended-radios/native/family166.bin
-#   mods/extended-radios/native/index.bin
-#   mods/extended-radios/<station>/<leaf>.awc
+#   plugins/extended-radios/family86.bin
+#   plugins/extended-radios/family166.bin
+#   plugins/extended-radios/index.bin
+#   plugins/extended-radios/<station>/<leaf>.awc
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

@@ -144,13 +144,11 @@ resource pair, an index and loose AWCs per station:
 library-work/dist/
   plugins/
     extended-radios.asi
-  mods/
     extended-radios/
-      native/
-        family86.bin
-        family166.bin
-        index.bin
-        manifest.json
+      family86.bin
+      family166.bin
+      index.bin
+      manifest.json
       flash_fm/
         1.awc
         ...

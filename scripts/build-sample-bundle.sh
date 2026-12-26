@@ -88,4 +88,4 @@ python3 "$root/tools/build_bundle.py" \
 echo
 echo "sample bundle: $out"
 ( cd "$out" && sha256sum plugins/extended-radios.asi \
-    mods/extended-radios/native/index.bin 2>/dev/null || true )
+    plugins/extended-radios/index.bin 2>/dev/null || true )

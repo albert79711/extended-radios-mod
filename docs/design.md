@@ -27,7 +27,7 @@ resources and append only new records/tables.
 ## 2. Runtime flow
 
 1. **Early startup (`vise_plugin_start_early`)** — before the game reads its
-   audio config, the plugin loads `mods/extended-radios/native/index.bin`,
+   audio config, the plugin loads `plugins/extended-radios/index.bin`,
    `family86.bin` and `family166.bin`, then installs two small inline hooks:
    - `0x01331670(entry, index) -> u64`: RPF member decoded-size accessor. Stock
      sizes `11,030,779` / `15,574,463` identify the two config members and
@@ -96,13 +96,17 @@ Builder invariants (validated before writing the bundle):
 
 ## 4. Bundle layout and ERIX index
 
+The `extended-radios/` data folder lives directly beside `extended-radios.asi`
+(under `plugins/` in a standard VISE runner). Its root holds the loose native
+files and index; station folders hold the AWCs:
+
 ```text
 plugins/extended-radios.asi
-mods/extended-radios/native/family86.bin
-mods/extended-radios/native/family166.bin
-mods/extended-radios/native/index.bin
-mods/extended-radios/native/manifest.json   # human-readable metadata
-mods/extended-radios/<station>/<leaf>.awc
+plugins/extended-radios/family86.bin
+plugins/extended-radios/family166.bin
+plugins/extended-radios/index.bin
+plugins/extended-radios/manifest.json   # human-readable metadata
+plugins/extended-radios/<station>/<leaf>.awc
 ```
 
 `index.bin` is little-endian `ERIX` version 1:

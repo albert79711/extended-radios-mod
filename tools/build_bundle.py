@@ -18,11 +18,11 @@ fallbacks. `tools/prepare_audio.py` produces this tree from a source tree.
 The output is a VISE runner overlay (copy the contents into the runner folder):
 
     plugins/extended-radios.asi
-    mods/extended-radios/native/family86.bin
-    mods/extended-radios/native/family166.bin
-    mods/extended-radios/native/index.bin
-    mods/extended-radios/native/manifest.json
-    mods/extended-radios/<station>/<leaf>.awc
+    plugins/extended-radios/family86.bin
+    plugins/extended-radios/family166.bin
+    plugins/extended-radios/index.bin
+    plugins/extended-radios/manifest.json
+    plugins/extended-radios/<station>/<leaf>.awc
 
 The complete family-86/166 resources are served at the RPF decoded read seam by
 the plugin; the title builds its own native config tables. No RPF is modified or
@@ -638,11 +638,11 @@ Copy the contents of this folder into the VISE runner folder (the folder that
 has `plugins/` and `mods/` beside the runner `.exe`):
 
   plugins/extended-radios.asi
-  mods/extended-radios/native/family86.bin
-  mods/extended-radios/native/family166.bin
-  mods/extended-radios/native/index.bin
-  mods/extended-radios/native/manifest.json
-  mods/extended-radios/<station>/<leaf>.awc
+  plugins/extended-radios/family86.bin
+  plugins/extended-radios/family166.bin
+  plugins/extended-radios/index.bin
+  plugins/extended-radios/manifest.json
+  plugins/extended-radios/<station>/<leaf>.awc
 
 Keep `enable_plugin_watch = false` in `vise.ini` so VISE calls the plugin's
 early startup export before the game reads its audio config.
@@ -1438,9 +1438,12 @@ def main() -> int:
     log(f"[1/6] scanning {len(stations)} station folders")
 
     build = args.out / "build"
-    bundle = args.out / "mods" / BUNDLE_DIR
+    bundle = args.out / "plugins" / BUNDLE_DIR
+    legacy_bundle = args.out / "mods" / BUNDLE_DIR
+    if legacy_bundle != bundle and legacy_bundle.is_dir():
+        shutil.rmtree(legacy_bundle)
     bundle.mkdir(parents=True, exist_ok=True)
-    # Generated layout is `mods/extended-radios/native/` for the combined
+    # Generated layout is `plugins/extended-radios/` for the combined
     # family-86/166 resources and one folder per station for loose AWCs. The
     # whole generated subtree is builder-owned, so clear stale stations.
     for child in bundle.iterdir():
@@ -1563,7 +1566,7 @@ def main() -> int:
             song["station_folder"] = folder
             all_manifest_songs.append(song)
 
-    native_out = bundle / "native"
+    native_out = bundle
     native_out.mkdir(parents=True, exist_ok=True)
     family86_out = native_out / "family86.bin"
     family166_out = native_out / "family166.bin"

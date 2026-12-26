@@ -600,7 +600,7 @@ def main(argv: list[str] | None = None) -> int:
     print("Next steps:")
     print("  1. Copy the contents of the bundle into the VISE runner folder (plugins/ + mods/).")
     print("  2. Launch through VISE and tune to each station you filled.")
-    print("  3. If something is missing, check [extended-radios] lines in vise.log.")
+    print("  3. If something is missing, check extended-radios.log beside the plugin.")
     print()
     print("Audio and prepared files stay outside git; only the library/music skeleton is tracked.")
     return 0

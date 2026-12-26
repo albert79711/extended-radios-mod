@@ -188,7 +188,7 @@ music files. No game archives are modified; stock songs stay in the rotation.
 
    Keep `enable_plugin_watch = false` in `vise.ini`. Start the game through
    VISE, load a save, and tune to a station you filled. Check `[extended-radios]`
-   lines in vise.log if a song is missing.
+   lines in `extended-radios.log` beside the plugin if a song is missing.
 
 Requirements
 - VISE v1.0.1 or newer, Windows game build 1.0.2.1.

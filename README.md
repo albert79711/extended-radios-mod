@@ -115,7 +115,9 @@ titles/artists untouched and changing the prefix does not require rebuilding.
 
 ### 4. Minimal playtest checklist
 
-1. Start the game through VISE and open `vise.log`.
+1. Start the game through VISE and open `extended-radios.log` beside the plugin
+   (`plugins/extended-radios.log`; the same lines are also mirrored to
+   `vise.log`).
 2. Confirm lines such as:
    - `plugin 'extended-radios.asi' started before the game`
    - `[early] installed early config overlay`
@@ -128,8 +130,11 @@ titles/artists untouched and changing the prefix does not require rebuilding.
    the old live-table hooks were removed, those paths are the main things to
    confirm live.
 
-If the log shows `config=late` or no `[config]` lines, `enable_plugin_watch`
-was probably on or VISE did not call the early startup export.
+The log also records `[verify]` patch integrity, `[config-size]` and
+`[config-read]` diagnostics, `[awc]`, `[name]`, `[markers]` and `[labels]`
+events. If the log shows `config=late` or no `[config]` lines, `enable_plugin_watch`
+was probably on, VISE did not call the early startup export, or another hook
+replaced the config seam.
 
 ## How the plugin works
 

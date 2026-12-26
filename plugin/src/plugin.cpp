@@ -38,6 +38,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -46,7 +47,7 @@
 #include <vector>
 
 #ifndef EXTENDED_RADIOS_VERSION
-#define EXTENDED_RADIOS_VERSION "0.17.0"
+#define EXTENDED_RADIOS_VERSION "0.17.1"
 #endif
 
 namespace {
@@ -76,7 +77,7 @@ constexpr uint32_t kMetadataBankStride  = 0x868u;
 constexpr uint32_t kTagTrackId          = 0xA6D93246u;
 
 constexpr uint64_t kStockFamily86Size   = 11030779ull;
-constexpr uint64_t kStockFamily166Size  = 15574663ull;
+constexpr uint64_t kStockFamily166Size  = 15574463ull;
 
 constexpr uint8_t kExpectedConfigSize[] = {
     0x56, 0x57, 0x48, 0x83, 0xEC, 0x28,
@@ -175,6 +176,11 @@ std::atomic<uint32_t> g_served_family166{0};
 std::atomic<uint32_t> g_marker_bank_writes{0};
 std::atomic<uint32_t> g_awc_redirect_logs{0};
 std::atomic<uint32_t> g_hook_errors{0};
+std::atomic<uint32_t> g_config_read_calls{0};
+std::atomic<uint32_t> g_config_size_calls{0};
+std::atomic<uint32_t> g_config_read_unmatched_logs{0};
+std::atomic<uint32_t> g_config_size_unmatched_logs{0};
+std::atomic<bool> g_patch_drift_reported{false};
 
 using ConfigSizeFn = uint64_t(uint64_t, uint32_t);
 using ConfigReadFn = int32_t(uint64_t, uint64_t, void*, uint32_t);
@@ -198,8 +204,62 @@ DeviceOpenFn* g_orig_device_open = nullptr;
 MarkerParseFn* g_orig_marker_parse = nullptr;
 BlockScheduleFn* g_orig_block_schedule = nullptr;
 
+std::filesystem::path current_module_dir();
+std::string path_utf8(const std::filesystem::path& path);
+
+std::mutex g_log_mutex;
+std::ofstream g_log_file;
+bool g_log_opened = false;
+std::string g_log_path;
+
+const char* log_level_name(vise_log_level_t level) noexcept
+{
+    switch (level) {
+    case VISE_LOG_ERROR: return "ERROR";
+    case VISE_LOG_WARN: return "WARN";
+    case VISE_LOG_DEBUG: return "DEBUG";
+    case VISE_LOG_TRACE: return "TRACE";
+    default: return "INFO";
+    }
+}
+
+void write_file_log(vise_log_level_t level, const std::string& message) noexcept
+{
+    try {
+        std::lock_guard<std::mutex> lock(g_log_mutex);
+        if (!g_log_opened) {
+            g_log_opened = true;
+            std::error_code ec;
+            const std::filesystem::path dir = current_module_dir();
+            const std::filesystem::path path = dir / L"extended-radios.log";
+            const std::filesystem::path previous = dir / L"extended-radios.previous.log";
+            std::filesystem::remove(previous, ec);
+            if (std::filesystem::exists(path, ec)) {
+                std::filesystem::rename(path, previous, ec);
+            }
+            g_log_file.open(path, std::ios::binary | std::ios::trunc);
+            g_log_path = path_utf8(path);
+        }
+        if (!g_log_file.is_open()) {
+            return;
+        }
+        SYSTEMTIME st{};
+        GetLocalTime(&st);
+        char stamp[48]{};
+        std::snprintf(stamp, sizeof(stamp), "%04u-%02u-%02u %02u:%02u:%02u.%03u",
+                      static_cast<unsigned>(st.wYear), static_cast<unsigned>(st.wMonth),
+                      static_cast<unsigned>(st.wDay), static_cast<unsigned>(st.wHour),
+                      static_cast<unsigned>(st.wMinute), static_cast<unsigned>(st.wSecond),
+                      static_cast<unsigned>(st.wMilliseconds));
+        g_log_file << stamp << "  " << log_level_name(level) << "  " << message << '\n';
+        g_log_file.flush();
+    } catch (...) {
+    }
+}
+
 void log_line(vise_log_level_t level, const std::string& message) noexcept
 {
+    write_file_log(level, message);
     if (g_rt.host != nullptr && g_rt.host->log != nullptr) {
         try {
             g_rt.host->log(g_rt.host->ctx, level, vise::view(message));
@@ -212,6 +272,13 @@ std::string hex32(uint32_t value)
 {
     char buffer[11];
     std::snprintf(buffer, sizeof(buffer), "0x%08x", value);
+    return buffer;
+}
+
+std::string hex64(uint64_t value)
+{
+    char buffer[19];
+    std::snprintf(buffer, sizeof(buffer), "0x%016llx", static_cast<unsigned long long>(value));
     return buffer;
 }
 
@@ -452,6 +519,12 @@ std::filesystem::path current_module_dir()
     return std::filesystem::path(buffer).parent_path();
 }
 
+std::string path_utf8(const std::filesystem::path& path)
+{
+    const std::u8string text = path.u8string();
+    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+}
+
 std::filesystem::path resolve_base_dir(const std::filesystem::path& plugin_dir)
 {
     const std::wstring leaf = plugin_dir.filename().wstring();
@@ -496,6 +569,7 @@ void load_config(const std::filesystem::path& plugin_dir)
     const std::filesystem::path path = plugin_dir / L"extended-radios.ini";
     std::ifstream in(path);
     if (!in) {
+        log_line(VISE_LOG_INFO, "[config] ini not found at " + path_utf8(path) + " (defaults)");
         return;
     }
     std::string prefix = "*";
@@ -532,6 +606,8 @@ void load_config(const std::filesystem::path& plugin_dir)
         }
     }
     g_rt.custom_song_prefix = marker_enabled ? prefix : std::string{};
+    log_line(VISE_LOG_INFO, "[config] loaded " + path_utf8(path) + " prefix=\"" +
+                                g_rt.custom_song_prefix + "\"");
 }
 
 bool load_bundle(const std::filesystem::path& plugin_dir, uint64_t image_base, std::string& error)
@@ -548,15 +624,21 @@ bool load_bundle(const std::filesystem::path& plugin_dir, uint64_t image_base, s
     if (image_base != 0u) {
         g_rt.image_base = image_base;
     }
+    log_line(VISE_LOG_INFO, "[load] plugin_dir=" + path_utf8(plugin_dir) +
+                                " data_dir=" + path_utf8(g_rt.data_dir) +
+                                " image_base=" + hex64(image_base));
     if (!std::filesystem::is_directory(g_rt.data_dir)) {
-        error = "missing data folder " + g_rt.data_dir.string();
+        error = "missing data folder " + path_utf8(g_rt.data_dir);
+        log_line(VISE_LOG_ERROR, "[load] " + error);
         return false;
     }
     if (!parse_index(g_rt.data_dir, error)) {
+        log_line(VISE_LOG_ERROR, "[load] " + error);
         return false;
     }
     if (!read_file(g_rt.data_dir / L"family86.bin", g_rt.family86, error) ||
         !read_file(g_rt.data_dir / L"family166.bin", g_rt.family166, error)) {
+        log_line(VISE_LOG_ERROR, "[load] " + error);
         return false;
     }
     auto check_family = [](const std::vector<uint8_t>& bytes, uint32_t family) -> bool {
@@ -572,6 +654,11 @@ bool load_bundle(const std::filesystem::path& plugin_dir, uint64_t image_base, s
         return false;
     }
     g_rt.resources_loaded = true;
+    log_line(VISE_LOG_INFO, "[load] loaded " + std::to_string(g_rt.stations.size()) +
+                                " stations, " + std::to_string(g_rt.songs.size()) +
+                                " songs; family86=" + std::to_string(g_rt.family86.size()) +
+                                " bytes; family166=" + std::to_string(g_rt.family166.size()) +
+                                " bytes");
     return true;
 }
 
@@ -581,8 +668,11 @@ bool load_bundle(const std::filesystem::path& plugin_dir, uint64_t image_base, s
 
 struct EarlyPatch {
     uint8_t* target = nullptr;
+    uint8_t* relay = nullptr;
+    void* detour = nullptr;
     uint32_t patch_len = 0;
-    uint8_t original[8]{};
+    uint8_t original[32]{};
+    const char* name = "hook";
 };
 
 uint8_t* alloc_near(uintptr_t near_address, std::size_t size) noexcept
@@ -674,6 +764,8 @@ bool install_early_patch(EarlyPatch& patch, uint64_t target_address, void* detou
     DWORD restored = 0;
     VirtualProtect(target, patch_len, old, &restored);
     patch.target = target;
+    patch.relay = relay;
+    patch.detour = detour;
     patch.patch_len = patch_len;
     if (original_slot != nullptr) {
         *original_slot = trampoline;
@@ -700,6 +792,43 @@ void revert_early_patch(EarlyPatch& patch) noexcept
 EarlyPatch g_early_size_patch{};
 EarlyPatch g_early_read_patch{};
 
+bool early_patch_intact(const EarlyPatch& patch) noexcept
+{
+    if (patch.target == nullptr || patch.relay == nullptr || patch.patch_len < 5u) {
+        return false;
+    }
+    if (patch.target[0] != 0xE9) {
+        return false;
+    }
+    int32_t rel = 0;
+    std::memcpy(&rel, patch.target + 1, sizeof(rel));
+    const uintptr_t destination = reinterpret_cast<uintptr_t>(patch.target) + 5u +
+                                  static_cast<intptr_t>(rel);
+    return destination == reinterpret_cast<uintptr_t>(patch.relay);
+}
+
+void log_patch_status(const EarlyPatch& patch, const char* label) noexcept
+{
+    if (patch.target == nullptr) {
+        log_line(VISE_LOG_WARN, std::string("[verify] ") + label + " not installed");
+        return;
+    }
+    uint8_t bytes[16]{};
+    std::memcpy(bytes, patch.target, std::min<uint32_t>(patch.patch_len, sizeof(bytes)));
+    std::string hex;
+    for (uint32_t i = 0; i < std::min<uint32_t>(patch.patch_len, 8u); ++i) {
+        char part[4]{};
+        std::snprintf(part, sizeof(part), "%02x", static_cast<unsigned>(bytes[i]));
+        hex += part;
+    }
+    const bool intact = early_patch_intact(patch);
+    log_line(intact ? VISE_LOG_INFO : VISE_LOG_WARN,
+             std::string("[verify] ") + label + (intact ? " intact" : " CHANGED") +
+                 " target=" + hex64(reinterpret_cast<uintptr_t>(patch.target)) +
+                 " relay=" + hex64(reinterpret_cast<uintptr_t>(patch.relay)) +
+                 " bytes=" + hex);
+}
+
 // ---------------------------------------------------------------------------
 // Config resource detours
 // ---------------------------------------------------------------------------
@@ -708,28 +837,60 @@ int32_t config_read_detour(uint64_t entry, uint64_t state, void* dest, uint32_t 
 {
     auto* original = g_orig_config_read;
     if (original == nullptr) {
+        static std::atomic<uint32_t> missing_logged{0};
+        if (missing_logged.fetch_add(1u) < 8u) {
+            log_line(VISE_LOG_ERROR, "[config-read] original pointer missing");
+        }
         return -1;
     }
     uint32_t member_index = 0;
     const bool have_index = read_u32(state + kStateMemberIndex, member_index);
     uint64_t stock_size = 0;
+    bool have_stock = false;
     if (g_orig_config_size != nullptr && have_index) {
         stock_size = g_orig_config_size(entry, member_index);
+        have_stock = true;
     }
+    const uint32_t call_no = g_config_read_calls.fetch_add(1u);
     const std::vector<uint8_t>* buffer = nullptr;
-    if (stock_size == kStockFamily86Size) {
+    if (have_stock && stock_size == kStockFamily86Size) {
         buffer = &g_rt.family86;
-    } else if (stock_size == kStockFamily166Size) {
+    } else if (have_stock && stock_size == kStockFamily166Size) {
         buffer = &g_rt.family166;
     }
     if (buffer == nullptr) {
+        const uint32_t unmatched = g_config_read_unmatched_logs.fetch_add(1u);
+        if (call_no < 24u || unmatched < 16u) {
+            uint64_t offset = 0;
+            const bool have_offset = read_u64(state + kStateCursor, offset);
+            log_line(VISE_LOG_INFO,
+                     "[config-read] passthrough call=" + std::to_string(call_no) +
+                         " entry=" + hex64(entry) + " state=" + hex64(state) +
+                         " idx=" + (have_index ? std::to_string(member_index) : std::string("?")) +
+                         " stock=" + (have_stock ? std::to_string(stock_size) : std::string("?")) +
+                         " offset=" + (have_offset ? std::to_string(offset) : std::string("?")) +
+                         " count=" + std::to_string(count) + " dest=" + hex64(reinterpret_cast<uintptr_t>(dest)));
+        }
         return original(entry, state, dest, count);
     }
+    const char* name = buffer == &g_rt.family86 ? "family-86" : "family-166";
     uint64_t offset = 0;
-    if (!read_u64(state + kStateCursor, offset) || offset >= buffer->size() || count == 0u) {
+    const bool have_offset = read_u64(state + kStateCursor, offset);
+    if (!have_offset || offset >= buffer->size() || count == 0u) {
+        static std::atomic<uint32_t> zero_logged{0};
+        if (zero_logged.fetch_add(1u) < 12u) {
+            log_line(VISE_LOG_WARN,
+                     std::string("[config-read] matched ") + name + " call=" + std::to_string(call_no) +
+                         " but have_offset=" + (have_offset ? "yes" : "no") +
+                         " offset=" + std::to_string(offset) +
+                         " size=" + std::to_string(buffer->size()) +
+                         " count=" + std::to_string(count) + " -> 0");
+        }
         return 0;
     }
     if (dest == nullptr) {
+        log_line(VISE_LOG_WARN, std::string("[config-read] matched ") + name +
+                                    " but dest is null -> -1");
         return -1;
     }
     const std::size_t take = std::min<std::size_t>(count, buffer->size() - static_cast<std::size_t>(offset));
@@ -740,16 +901,20 @@ int32_t config_read_detour(uint64_t entry, uint64_t state, void* dest, uint32_t 
     }
     auto& served = buffer == &g_rt.family86 ? g_served_family86 : g_served_family166;
     const uint32_t before = served.fetch_add(static_cast<uint32_t>(take));
-    if (before == 0u) {
+    static std::atomic<uint32_t> matched_logs_f86{0};
+    static std::atomic<uint32_t> matched_logs_f166{0};
+    auto& matched_log = buffer == &g_rt.family86 ? matched_logs_f86 : matched_logs_f166;
+    if (before == 0u || matched_log.fetch_add(1u) < 8u) {
         log_line(VISE_LOG_INFO,
-                 std::string("[config] serving ") +
-                     (buffer == &g_rt.family86 ? "family-86" : "family-166") +
-                     " (" + std::to_string(buffer->size()) + " bytes)");
+                 std::string("[config] serving ") + name + " call=" + std::to_string(call_no) +
+                     " entry=" + hex64(entry) + " state=" + hex64(state) +
+                     " offset=" + std::to_string(offset) + " count=" + std::to_string(count) +
+                     " take=" + std::to_string(take) +
+                     " size=" + std::to_string(buffer->size()));
     }
     if (next == buffer->size()) {
         log_line(VISE_LOG_INFO,
-                 std::string("[config] served ") +
-                     (buffer == &g_rt.family86 ? "family-86" : "family-166") + " complete");
+                 std::string("[config] served ") + name + " complete");
     }
     return static_cast<int32_t>(take);
 }
@@ -761,19 +926,30 @@ uint64_t config_size_detour(uint64_t entry, uint32_t index)
         return 0;
     }
     const uint64_t stock = original(entry, index);
+    const uint32_t call_no = g_config_size_calls.fetch_add(1u);
     if (stock == kStockFamily86Size && !g_rt.family86.empty()) {
-        if (g_rt.config_size_hits++ < 4u) {
-            log_line(VISE_LOG_INFO, "[config] family-86 size " + std::to_string(stock) +
-                                        " -> " + std::to_string(g_rt.family86.size()));
+        if (g_rt.config_size_hits++ < 8u) {
+            log_line(VISE_LOG_INFO, "[config] family-86 size call=" + std::to_string(call_no) +
+                                        " entry=" + hex64(entry) + " idx=" + hex32(index) +
+                                        " " + std::to_string(stock) + " -> " +
+                                        std::to_string(g_rt.family86.size()));
         }
         return g_rt.family86.size();
     }
     if (stock == kStockFamily166Size && !g_rt.family166.empty()) {
-        if (g_rt.config_size_hits++ < 4u) {
-            log_line(VISE_LOG_INFO, "[config] family-166 size " + std::to_string(stock) +
-                                        " -> " + std::to_string(g_rt.family166.size()));
+        if (g_rt.config_size_hits++ < 8u) {
+            log_line(VISE_LOG_INFO, "[config] family-166 size call=" + std::to_string(call_no) +
+                                        " entry=" + hex64(entry) + " idx=" + hex32(index) +
+                                        " " + std::to_string(stock) + " -> " +
+                                        std::to_string(g_rt.family166.size()));
         }
         return g_rt.family166.size();
+    }
+    const uint32_t unmatched = g_config_size_unmatched_logs.fetch_add(1u);
+    if (call_no < 24u || unmatched < 16u) {
+        log_line(VISE_LOG_INFO, "[config-size] passthrough call=" + std::to_string(call_no) +
+                                    " entry=" + hex64(entry) + " idx=" + hex32(index) +
+                                    " stock=" + std::to_string(stock));
     }
     return stock;
 }
@@ -1327,6 +1503,21 @@ void try_register_labels()
 void VISE_CALL on_tick(void*, double)
 {
     try {
+        static std::atomic<bool> checked_initial{false};
+        if (!checked_initial.exchange(true, std::memory_order_acq_rel)) {
+            if (g_rt.early_hooks_installed) {
+                log_patch_status(g_early_size_patch, "config-size");
+                log_patch_status(g_early_read_patch, "config-read");
+            }
+        }
+        if (g_rt.early_hooks_installed && !g_patch_drift_reported.load(std::memory_order_acquire)) {
+            if (!early_patch_intact(g_early_size_patch) || !early_patch_intact(g_early_read_patch)) {
+                g_patch_drift_reported.store(true, std::memory_order_release);
+                log_line(VISE_LOG_WARN, "[verify] early config hook bytes changed at runtime");
+                log_patch_status(g_early_size_patch, "config-size");
+                log_patch_status(g_early_read_patch, "config-read");
+            }
+        }
         try_register_labels();
     } catch (...) {
     }
@@ -1367,15 +1558,26 @@ VISE_PLUGIN_START_EARLY(const vise_target_image_info_v1* image)
         }
         const std::filesystem::path plugin_dir = current_module_dir();
         const uint64_t image_base = image != nullptr ? image->base_address : 0u;
+        log_line(VISE_LOG_INFO, "[early] start version=" EXTENDED_RADIOS_VERSION +
+                                    std::string(" plugin_dir=") + path_utf8(plugin_dir) +
+                                    " image_base=" + hex64(image_base) +
+                                    " build=" +
+                                    (image != nullptr && image->build.data != nullptr
+                                         ? std::string(image->build.data, image->build.len)
+                                         : std::string("?")));
         std::string error;
         if (!load_bundle(plugin_dir, image_base, error)) {
             g_rt.load_error = error;
+            log_line(VISE_LOG_ERROR, "[early] load failed: " + error);
             return;
         }
         if (image_base == 0u) {
             g_rt.early_note = "early image base missing";
+            log_line(VISE_LOG_WARN, "[early] " + g_rt.early_note);
             return;
         }
+        g_early_size_patch.name = "config-size";
+        g_early_read_patch.name = "config-read";
         std::string error_size;
         if (!install_early_patch(g_early_size_patch, image_base + kRvaConfigSize,
                                  reinterpret_cast<void*>(&config_size_detour),
@@ -1383,23 +1585,32 @@ VISE_PLUGIN_START_EARLY(const vise_target_image_info_v1* image)
                                  kExpectedConfigSize, sizeof(kExpectedConfigSize), 6u,
                                  error_size)) {
             g_rt.early_note = "config size hook failed: " + error_size;
+            log_line(VISE_LOG_ERROR, "[early] " + g_rt.early_note);
             return;
         }
+        log_line(VISE_LOG_INFO, "[early] installed config-size hook target=" +
+                                    hex64(image_base + kRvaConfigSize));
         std::string error_read;
         if (!install_early_patch(g_early_read_patch, image_base + kRvaConfigRead,
                                  reinterpret_cast<void*>(&config_read_detour),
                                  reinterpret_cast<void**>(&g_orig_config_read),
-                                 kExpectedConfigRead, sizeof(kExpectedConfigRead), 6u,
+                                 kExpectedConfigRead, sizeof(kExpectedConfigRead), 16u,
                                  error_read)) {
             revert_early_patch(g_early_size_patch);
             g_orig_config_size = nullptr;
             g_rt.early_note = "config read hook failed: " + error_read;
+            log_line(VISE_LOG_ERROR, "[early] " + g_rt.early_note);
             return;
         }
+        log_line(VISE_LOG_INFO, "[early] installed config-read hook target=" +
+                                    hex64(image_base + kRvaConfigRead));
         g_rt.early_hooks_installed = true;
         g_rt.early_note = "installed early config overlay";
+        log_patch_status(g_early_size_patch, "config-size");
+        log_patch_status(g_early_read_patch, "config-read");
     } catch (...) {
         g_rt.early_note = "early start threw an exception";
+        log_line(VISE_LOG_ERROR, "[early] " + g_rt.early_note);
     }
 }
 
@@ -1443,6 +1654,13 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
             return VISE_OK;
         }
 
+        log_line(VISE_LOG_INFO, "[init] version=" EXTENDED_RADIOS_VERSION +
+                                    std::string(" plugin_dir=") + path_utf8(current_module_dir()) +
+                                    " image_base=" + hex64(g_rt.image_base) +
+                                    " stations=" + std::to_string(g_rt.stations.size()) +
+                                    " songs=" + std::to_string(g_rt.songs.size()) +
+                                    " early=" + (g_rt.early_hooks_installed ? "yes" : "no") +
+                                    " ini_prefix=\"" + g_rt.custom_song_prefix + "\"");
         if (!g_rt.early_hooks_installed) {
             if (!g_rt.early_note.empty()) {
                 log_line(VISE_LOG_WARN, "[early] " + g_rt.early_note);
@@ -1453,6 +1671,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                                kExpectedConfigRead, sizeof(kExpectedConfigRead), "config read");
         } else {
             log_line(VISE_LOG_INFO, "[early] " + g_rt.early_note);
+            log_patch_status(g_early_size_patch, "config-size");
+            log_patch_status(g_early_read_patch, "config-read");
         }
 
         const bool name_ok = register_vise_hook(

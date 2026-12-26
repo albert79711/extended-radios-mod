@@ -53,6 +53,11 @@ resources and append only new records/tables.
    | `0x018718E0` | `0xBD` marker parser | Temporarily substitute the song's compiled marker child (TRACKID/mood/BEAT) for the parse call, then restore the original bytes immediately; if no write slot is available, inject TRACKID and beat timelines directly into the program vectors |
    | `0x043B23B0` | stream block schedule | For custom stream ids, replace a duration-end event time with `0.0` so a preload/fresh track does not select only the final AWC block |
 
+   Runtime diagnostics go to `extended-radios.log` beside the plugin (and are
+   mirrored to the VISE host log). The plugin also starts a minimal file log in
+   `vise_plugin_start_early`, before a host log exists, and logs `[verify]`
+   patch integrity plus sampled `[config-size]` / `[config-read]` calls.
+
 3. **Labels** — the plugin registers a VISE tick callback that resolves
    `vise_core_get_gameui_api` from `vise_core.dll` and calls `text_set` for
    `joaat("<text_id>S")` and `joaat("<text_id>A")`. The AWC `TRACKID` marker is

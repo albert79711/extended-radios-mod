@@ -71,6 +71,9 @@ This option adds read-only `[voice]` and `[diag]` logs for stream blocks,
 sound state, block schedule, and the sound voice queue. Keep it off for normal
 play. It adds work on the audio thread and writes many log lines.
 
+The stream control setup hook (`0x043B2580`) is always installed. It records
+custom stream banks for cleanup. `audio_diagnostics` does not control it.
+
 To use a game folder, the native RPF reader extracts family-86 and family-166
 from `audio.rpf`. It uses the matching title binary in that folder to decrypt
 the directory. Pass `--exe` if the binary is in a different folder:

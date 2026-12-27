@@ -70,6 +70,8 @@ constexpr uint64_t kRvaSoundState       = 0x04F99710ull;
 constexpr uint64_t kRvaDeviceOpen       = 0x02A89670ull;
 constexpr uint64_t kRvaMarkerParse      = 0x018718E0ull;
 constexpr uint64_t kRvaBlockSchedule    = 0x043B23B0ull;
+constexpr uint64_t kRvaStreamControlSetup = 0x043B2580ull;
+constexpr uint64_t kRvaStreamBankCleanup  = 0x00110400ull;
 
 constexpr uint64_t kRvaTrackHandleKey   = 0x04DD3330ull;
 constexpr uint64_t kRvaMetadataObject   = 0x00E10050ull;
@@ -77,6 +79,8 @@ constexpr uint64_t kRvaObjectByKey      = 0x08EC090ull;
 constexpr uint64_t kRvaMetadataParse    = 0x04ED7230ull;
 constexpr uint64_t kRvaMarkerRef        = 0x04FFFA90ull;
 constexpr uint64_t kRvaMetadataBankTable = 0x0A9246E8ull;
+constexpr uint64_t kRvaStreamBankCount  = 0x09AB806Cull;
+constexpr uint64_t kRvaStreamBankRefs   = 0x09AB8070ull;
 constexpr uint64_t kRvaMetadataChildRecords = 0x04F133F0ull;
 constexpr uint64_t kRvaMetadataChildSelect  = 0x04F13310ull;
 constexpr uint64_t kRvaVectorGrow8      = 0x01F745B0ull;
@@ -135,6 +139,10 @@ constexpr uint8_t kExpectedRadioGetter[] = {
 constexpr uint8_t kExpectedBlockSoundCreate[] = {
     0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48,
     0x83, 0xEC, 0x30,
+};
+constexpr uint8_t kExpectedStreamControlSetup[] = {
+    0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC,
+    0x38, 0xC5, 0xFB, 0x10, 0x81, 0x48, 0x08, 0x00, 0x00,
 };
 constexpr uint32_t kCustomBlockSamples = 2926080u;
 
@@ -262,6 +270,8 @@ using SoundStateFn = void(uint64_t);
 using DeviceOpenFn = uint64_t(uint64_t, const char*, uint64_t, uint64_t, uint64_t);
 using MarkerParseFn = void(uint64_t);
 using BlockScheduleFn = void(uint64_t, uint64_t);
+using StreamControlSetupFn = void(uint64_t, uint32_t);
+using StreamBankCleanupFn = void(uint64_t);
 using TrackHandleKeyFn = void(uint32_t, uint32_t*);
 using MetadataObjectFn = uint64_t(uint32_t);
 using ObjectByKeyFn = uint64_t(uint32_t);
@@ -286,6 +296,16 @@ SoundStateFn* g_orig_sound_state = nullptr;
 DeviceOpenFn* g_orig_device_open = nullptr;
 MarkerParseFn* g_orig_marker_parse = nullptr;
 BlockScheduleFn* g_orig_block_schedule = nullptr;
+StreamControlSetupFn* g_orig_stream_control_setup = nullptr;
+
+struct CustomBankState {
+    uint32_t target_id = 0;
+    uint32_t duration_ms = 0;
+    uint64_t setup_tick = 0;
+};
+
+std::mutex g_custom_banks_mutex;
+std::unordered_map<uint64_t, CustomBankState> g_custom_banks;
 
 std::filesystem::path current_module_dir();
 std::string path_utf8(const std::filesystem::path& path);
@@ -1739,6 +1759,134 @@ uint64_t block_sound_create_detour(uint64_t list, uint64_t id_block, uint32_t ba
 }
 
 // ---------------------------------------------------------------------------
+// Custom stream bank cleanup
+// ---------------------------------------------------------------------------
+
+uint64_t now_tick_ms() noexcept
+{
+    return static_cast<uint64_t>(GetTickCount64());
+}
+
+bool stream_bank_ref_slot(uint64_t bank, uint64_t& slot) noexcept
+{
+    constexpr uint64_t kMaxUserAddress = 0x00007FFFFFFFFFFFull;
+    slot = 0;
+    if (g_rt.image_base < 0x10000u || bank < 0x10000u ||
+        bank > kMaxUserAddress - 0x1000ull) {
+        return false;
+    }
+    uint16_t bank_id = 0;
+    uint32_t count = 0;
+    uint64_t table = 0;
+    if (!read_u16(bank + 0xB4u, bank_id) ||
+        !read_u32(g_rt.image_base + kRvaStreamBankCount, count) ||
+        count == 0u || count > 4096u || bank_id >= count ||
+        !read_u64(g_rt.image_base + kRvaStreamBankRefs, table) ||
+        table < 0x10000u || table > kMaxUserAddress - static_cast<uint64_t>(count) * 4u) {
+        return false;
+    }
+    slot = table + static_cast<uint64_t>(bank_id) * 4u;
+    return true;
+}
+
+bool bank_control_holder_matches(uint64_t bank, uint32_t target_id) noexcept
+{
+    constexpr uint64_t kMaxUserAddress = 0x00007FFFFFFFFFFFull;
+    uint64_t entry = 0;
+    if (!read_u64(bank + 0xC0u, entry) || entry < 0x10000u ||
+        entry > kMaxUserAddress - 0x100ull) {
+        return false;
+    }
+    uint32_t id = 0;
+    return read_u32(entry + 4u, id) && id == target_id;
+}
+
+void cleanup_custom_bank(uint64_t bank)
+{
+    if (g_rt.image_base < 0x10000u) {
+        return;
+    }
+    const auto cleanup =
+        reinterpret_cast<StreamBankCleanupFn*>(g_rt.image_base + kRvaStreamBankCleanup);
+    if (cleanup != nullptr) {
+        cleanup(bank);
+    }
+    // Stream update checks +0x861 before it uses the cleared descriptor.
+    const uint8_t inactive = 0;
+    write_bytes(bank + 0x861u, &inactive, sizeof(inactive));
+    // The title skips bank reuse while the gate entry is non-zero.
+    uint64_t slot = 0;
+    if (stream_bank_ref_slot(bank, slot)) {
+        write_u32(slot, 0u);
+    }
+}
+
+void stream_control_setup_detour(uint64_t bank, uint32_t target_id)
+{
+    if (g_orig_stream_control_setup != nullptr) {
+        g_orig_stream_control_setup(bank, target_id);
+    }
+    if (bank < 0x10000u) {
+        return;
+    }
+    const auto found =
+        target_id >= 0x40000000u ? g_rt.by_name_id.find(target_id) : g_rt.by_name_id.end();
+    std::lock_guard<std::mutex> lock(g_custom_banks_mutex);
+    if (found == g_rt.by_name_id.end()) {
+        g_custom_banks.erase(bank);
+        return;
+    }
+    if (g_custom_banks.size() >= 128u) {
+        g_custom_banks.clear();
+    }
+    CustomBankState& state = g_custom_banks[bank];
+    state.target_id = target_id;
+    state.duration_ms = found->second->duration_ms;
+    state.setup_tick = now_tick_ms();
+}
+
+void cleanup_finished_custom_banks()
+{
+    if (g_rt.image_base < 0x10000u) {
+        return;
+    }
+    static uint64_t last_sweep = 0;
+    const uint64_t now = now_tick_ms();
+    if (last_sweep != 0u && now >= last_sweep && now - last_sweep < 1000ull) {
+        return;
+    }
+    last_sweep = now;
+    struct FinishedBank {
+        uint64_t bank = 0;
+        uint32_t target_id = 0;
+    };
+    std::vector<FinishedBank> finished;
+    {
+        std::lock_guard<std::mutex> lock(g_custom_banks_mutex);
+        for (const auto& [bank, state] : g_custom_banks) {
+            const uint64_t due = static_cast<uint64_t>(state.duration_ms) + 5000ull;
+            if (now >= state.setup_tick && now - state.setup_tick >= due) {
+                finished.push_back({bank, state.target_id});
+            }
+        }
+    }
+    for (const FinishedBank& item : finished) {
+        {
+            std::lock_guard<std::mutex> lock(g_custom_banks_mutex);
+            const auto it = g_custom_banks.find(item.bank);
+            if (it == g_custom_banks.end() || it->second.target_id != item.target_id) {
+                continue;
+            }
+            g_custom_banks.erase(it);
+        }
+        if (!bank_control_holder_matches(item.bank, item.target_id)) {
+            continue;
+        }
+        cleanup_custom_bank(item.bank);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Stream build / sound state diagnostics
 // ---------------------------------------------------------------------------
 
@@ -2574,6 +2722,7 @@ void VISE_CALL on_tick(void*, double)
                              " tail=" + std::to_string(tail));
             }
         }
+        cleanup_finished_custom_banks();
         try_register_labels();
     } catch (...) {
     }
@@ -2858,6 +3007,10 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         const bool marker_ok = register_vise_hook(
             api, kRvaMarkerParse, &marker_parse_detour, &g_orig_marker_parse,
             kExpectedMarkerParse, sizeof(kExpectedMarkerParse), "marker parser");
+        const bool bank_ok = register_vise_hook(
+            api, kRvaStreamControlSetup, &stream_control_setup_detour,
+            &g_orig_stream_control_setup, kExpectedStreamControlSetup,
+            sizeof(kExpectedStreamControlSetup), "stream control setup");
         bool block_ok = false, build_ok = false, state_ok = false, block_create_ok = false;
         if (g_rt.audio_diagnostics) {
             block_ok = register_vise_hook(
@@ -2904,6 +3057,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                      " getters=" + ((song_ok && artist_ok) ? "on" : "off") +
                      " name=" + (name_ok ? "on" : "off") + " awc=" + (awc_ok ? "on" : "off") +
                      " marker=" + (marker_ok ? "on" : "off") +
+                     " bank=" + (bank_ok ? "on" : "off") +
                      " diagnostics=" + (g_rt.audio_diagnostics ? "on" : "off") +
                      ((g_rt.audio_diagnostics && (!block_ok || !build_ok || !state_ok || !block_create_ok))
                           ? " diagnostic_hooks=partial"

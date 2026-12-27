@@ -45,6 +45,7 @@ and append only new records and tables. Stock songs therefore remain.
    | `0x00048D80` | stream `name_by_id(id)` | Maps synthetic id `0x40000000 + n` to `Core.RadioStation.<station>\<leaf>` |
    | `0x02A89670` | device open | Redirects custom `Core.RadioStation...\leaf.awc` opens to loose files and sets the verbatim-host flag (`r9b=0`) |
    | `0x018718E0` | `0xBD` marker parser | Substitutes the song's compiled marker child (TRACKID, mood, and BEAT) for the parse call. Restores the original bytes after the call. If no write slot is available, it injects the TRACKID and beat vectors instead. |
+   | `0x043B2580` | stream control setup | Records the stream bank, song duration, and setup time for each custom song. The bank cleanup uses this record. |
    | `0x02462C30` | radio text-id getter | Maps the active program current track slot (`program+0x2F8 -> track+8`) to the custom song `text_id`. Records the resolved song for the native getter hooks. |
    | `0x04C0BBD0` / `0x04C0BD00` | native radio song and artist getters | Call the original getter, then return the custom song title and artist label hash |
    | `0x043B23B0` | stream block schedule (optional) | Read-only diagnostics for event time, block count, table state, predicted block, and appended sounds. Installed only with `audio_diagnostics = on`. |
@@ -59,14 +60,37 @@ and append only new records and tables. Stock songs therefore remain.
    `register_hook` API. The generic text hooks also answer `0x037580D0` callers
    as a secondary path.
 
-   The storage hooks are always installed. The scheduler diagnostics
-   (`0x043B23B0`, `0x011CA840`, `0x000FC1B0`, and `0x04F99710`) are read-only
-   and optional. The plugin installs them only when
+   The storage hooks and the stream control setup hook are always installed.
+   The scheduler diagnostics (`0x043B23B0`, `0x011CA840`, `0x000FC1B0`, and
+   `0x04F99710`) are read-only and optional. The plugin installs them only when
    `[debug] audio_diagnostics = on` is set in `extended-radios.ini`. The default
    configuration keeps them off so the audio thread has a minimal hook set.
 
    Runtime diagnostics go to `extended-radios.log` beside the plugin. VISE
    also writes the same lines to the host log.
+
+### Stream bank cleanup
+
+The title reuses a small set of radio stream banks. A custom song can leave
+its stream bank occupied after the song ends. The title then has no free stream
+bank for later songs, and all stations become silent.
+
+When a custom song starts, the plugin records its stream bank, duration, and
+setup time. When the duration plus 5 seconds elapses, the plugin calls the
+title's stream bank cleanup (`0x00110400`). The plugin then clears two bank
+fields:
+
+- `bank+0x861`: the active-stream byte. The stream update function checks this
+  byte before it uses the bank descriptor. If this byte stays set after
+  cleanup, the title crashes on the next update.
+- The bank gate entry at
+  `*(u32*)(*(u64*)(image_base+0x09AB8070) + *(u16*)(bank+0xB4)*4)`. The title
+  skips bank reuse while this entry is non-zero. Custom stream banks keep a
+  value of 1 after playback.
+
+The plugin runs the cleanup check on the VISE tick. The check runs no more than
+once per second. The timer uses system uptime, not game time. A pause near the
+end of a song can let cleanup run during the pause.
 
 3. **Labels.** The AWC `TRACKID` marker carries the numeric song `text_id`.
    The native marker parser appends `{position_ms, text_id}` to the program

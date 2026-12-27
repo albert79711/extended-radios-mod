@@ -23,6 +23,7 @@ tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
 ureq = { version = "2.12", default-features = false, features = ["native-tls"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security"] }
 
 [target.'cfg(not(windows))'.dependencies]
 ureq = { version = "2.12", default-features = false, features = ["tls"] }

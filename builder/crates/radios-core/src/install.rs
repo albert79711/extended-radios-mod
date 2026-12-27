@@ -276,70 +276,50 @@ pub fn runner_hints_from_config(config: &BuilderConfig) -> RunnerHints {
 }
 
 // ---------------------------------------------------------------------------
-// Running process check (best effort; skips on non-Windows)
+// Target file-in-use probe (Windows only; skips on other platforms)
 // ---------------------------------------------------------------------------
 
 #[cfg(windows)]
-fn process_names() -> Vec<String> {
-    let mut command = std::process::Command::new("tasklist");
-    command.args(["/fo", "csv", "/nh"]);
-    crate::media::hide_console_window(&mut command);
-    let Ok(output) = command.output() else {
-        return Vec::new();
+fn probe_file_in_use(path: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION, GENERIC_READ,
+        INVALID_HANDLE_VALUE,
     };
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut names = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if !line.starts_with('"') {
-            continue;
-        }
-        if let Some(end) = line[1..].find('"') {
-            names.push(line[1..1 + end].to_lowercase());
-        }
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_NONE, OPEN_EXISTING,
+    };
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            GENERIC_READ,
+            FILE_SHARE_NONE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        let error = unsafe { GetLastError() };
+        return error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION;
     }
-    names
+    unsafe {
+        CloseHandle(handle);
+    }
+    false
 }
 
 #[cfg(not(windows))]
-fn process_names() -> Vec<String> {
-    // Linux process checks are intentionally skipped.
-    Vec::new()
-}
-
-fn conflicting_processes(runner_root: &Path, processes: &[String]) -> Vec<String> {
-    let mut runner_exes = BTreeSet::new();
-    if let Ok(entries) = fs::read_dir(runner_root) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file()
-                && path
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-            {
-                if let Some(name) = path.file_name() {
-                    runner_exes.insert(name.to_string_lossy().to_lowercase());
-                }
-            }
-        }
-    }
-    let mut conflicts = Vec::new();
-    for process in processes {
-        let lower = process.to_lowercase();
-        let generic = lower.starts_with("vise")
-            || lower.starts_with("larp")
-            || lower.starts_with("vodka")
-            || lower.starts_with("victory")
-            || lower.starts_with("darner")
-            || lower.contains("vise_loader");
-        if generic || runner_exes.contains(&lower) {
-            if !conflicts.contains(&lower) {
-                conflicts.push(lower);
-            }
-        }
-    }
-    conflicts
+fn probe_file_in_use(_path: &Path) -> bool {
+    // File probes are Windows-only; installs on other platforms are best effort.
+    false
 }
 
 // ---------------------------------------------------------------------------
@@ -712,9 +692,9 @@ fn set_vise_plugin_watch_false(text: &str) -> String {
 
 #[derive(Debug, Clone, Default)]
 pub struct InstallOptions {
-    /// If false, refuse to install when a runner/game process seems running.
-    pub allow_running: bool,
-    /// Explicit consent to set `enable_plugin_watch = false` in vise.ini.
+    /// If false, refuse to install when target files are in use by another process.
+    pub allow_in_use: bool,
+    /// Explicit consent to set `enable_plugin_watch = false` in vise.ini when it is true.
     pub fix_vise_ini: bool,
     /// Explicit title prefix override. `Some("")` disables the prefix.
     /// `None` preserves the existing runner INI's prefix.
@@ -759,7 +739,7 @@ pub struct InstallPlan {
     pub custom_song_prefix_preserved: bool,
     pub prefix_override: bool,
     pub vise_ini: ViseIniPlan,
-    pub running_processes: Vec<String>,
+    pub locked_files: Vec<String>,
     pub backup_dir: Option<String>,
     pub existing_install: bool,
 }
@@ -825,7 +805,7 @@ pub struct InstallReport {
     pub prefix: Option<String>,
     pub prefix_preserved: bool,
     pub vise_ini: ViseIniPlan,
-    pub running_processes: Vec<String>,
+    pub locked_files: Vec<String>,
     pub warnings: Vec<String>,
 }
 
@@ -947,7 +927,7 @@ struct PreparedInstall {
     vise_new_text: Option<String>,
     diffs: Vec<InstallFileDiff>,
     remove_files: Vec<String>,
-    running_processes: Vec<String>,
+    locked_files: Vec<String>,
     existing_install: bool,
 }
 
@@ -967,10 +947,8 @@ fn plan_vise_ini(
             present: false,
             enable_plugin_watch: None,
             will_modify: false,
-            status: "missing".to_string(),
-            warning: Some(
-                "vise.ini not found; ensure enable_plugin_watch = false manually".to_string(),
-            ),
+            status: "ok".to_string(),
+            warning: None,
         };
         return Ok((plan, None));
     }
@@ -978,12 +956,7 @@ fn plan_vise_ini(
         .with_context(|| format!("cannot read {}", path.display()))?;
     let value = parse_vise_flag(&raw);
     let (will_modify, status, warning, new_text) = match value {
-        Some(false) => (
-            false,
-            "ok",
-            None,
-            None,
-        ),
+        Some(false) => (false, "ok", None, None),
         Some(true) if fix_vise_ini => (
             true,
             "fixed",
@@ -994,26 +967,12 @@ fn plan_vise_ini(
             false,
             "enabled_requires_consent",
             Some(
-                "vise.ini has enable_plugin_watch = true; pass fix_vise_ini/--fix-vise-ini to set it to false"
+                "vise.ini has enable_plugin_watch = true; this can defer early plugin startup. Enable the fix option to set it to false."
                     .to_string(),
             ),
             None,
         ),
-        None if fix_vise_ini => (
-            true,
-            "inserted",
-            None,
-            Some(set_vise_plugin_watch_false(&raw)),
-        ),
-        None => (
-            false,
-            "missing_key",
-            Some(
-                "vise.ini does not set enable_plugin_watch = false; set it manually or pass fix_vise_ini"
-                    .to_string(),
-            ),
-            None,
-        ),
+        None => (false, "ok", None, None),
     };
     let plan = ViseIniPlan {
         path: Some(path.to_string_lossy().into_owned()),
@@ -1083,8 +1042,6 @@ fn prepare_install(
     }
 
     let (vise_plan, vise_new_text) = plan_vise_ini(&runner_root, options.fix_vise_ini)?;
-    let processes = process_names();
-    let running_processes = conflicting_processes(&runner_root, &processes);
 
     let mut diffs = Vec::new();
     let bundle_rels: BTreeSet<&str> = effective_files.iter().map(|file| file.rel.as_str()).collect();
@@ -1136,6 +1093,28 @@ fn prepare_install(
     remove_files.sort();
     diffs.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
 
+    // Probe only files this install will replace/remove (plus vise.ini when it
+    // will be edited). Unrelated launcher processes are deliberately ignored.
+    let mut locked_files: Vec<String> = Vec::new();
+    for diff in &diffs {
+        if diff.action != "replace" && diff.action != "remove" {
+            continue;
+        }
+        let Ok(target) = safe_target(&runner_root, &diff.relative_path) else {
+            continue;
+        };
+        if target.is_file() && probe_file_in_use(&target) && !locked_files.contains(&diff.relative_path) {
+            locked_files.push(diff.relative_path.clone());
+        }
+    }
+    if vise_plan.will_modify {
+        if let Ok(target) = safe_target(&runner_root, "vise.ini") {
+            if target.is_file() && probe_file_in_use(&target) {
+                locked_files.push("vise.ini".to_string());
+            }
+        }
+    }
+
     Ok(PreparedInstall {
         bundle,
         runner,
@@ -1149,7 +1128,7 @@ fn prepare_install(
         vise_new_text,
         diffs,
         remove_files,
-        running_processes,
+        locked_files,
         existing_install,
     })
 }
@@ -1170,7 +1149,7 @@ impl PreparedInstall {
             custom_song_prefix_preserved: self.prefix_preserved,
             prefix_override: self.options.custom_song_prefix.is_some(),
             vise_ini: self.vise_plan.clone(),
-            running_processes: self.running_processes.clone(),
+            locked_files: self.locked_files.clone(),
             backup_dir: None,
             existing_install: self.existing_install,
         }
@@ -1252,13 +1231,13 @@ pub fn install_bundle(
 ) -> Result<InstallReport> {
     let prepared = prepare_install(bundle_dir, runner_dir, data_dir, options)?;
     let mut warnings = Vec::new();
-    if !prepared.running_processes.is_empty() {
-        let names = prepared.running_processes.join(", ");
-        if !options.allow_running {
-            bail!("game/runner process appears to be running ({names}); close it first");
+    if !prepared.locked_files.is_empty() {
+        let names = prepared.locked_files.join(", ");
+        if !options.allow_in_use {
+            bail!("target files are in use ({names}); close the game or runner using them first");
         }
         warnings.push(format!(
-            "installed while process appears to be running ({names}); some files may be in use"
+            "installed while target files were in use ({names}); some files may be locked"
         ));
     }
     if let Some(warning) = &prepared.vise_plan.warning {
@@ -1455,7 +1434,7 @@ pub fn install_bundle(
         prefix: prepared.prefix.clone(),
         prefix_preserved: prepared.prefix_preserved,
         vise_ini: prepared.vise_plan.clone(),
-        running_processes: prepared.running_processes.clone(),
+        locked_files: prepared.locked_files.clone(),
         warnings,
     })
 }

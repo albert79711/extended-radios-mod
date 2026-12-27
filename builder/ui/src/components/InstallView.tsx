@@ -49,42 +49,32 @@ function viseLabel(plan: ViseIniPlan | null | undefined): { label: string; cls: 
   if (!plan) return { label: 'Unknown', cls: 'badge slate', detail: '' };
   switch (plan.status) {
     case 'ok':
+      if (plan.enablePluginWatch === false) {
+        return {
+          label: 'enable_plugin_watch = false',
+          cls: 'badge green',
+          detail: 'Plugin watching is disabled. No change needed.',
+        };
+      }
       return {
-        label: 'enable_plugin_watch = false',
+        label: 'default (false)',
         cls: 'badge green',
-        detail: 'vise.ini already has plugin watching disabled. Nothing to modify.',
+        detail: plan.present
+          ? 'vise.ini does not set enable_plugin_watch; VISE defaults to false. No change needed.'
+          : 'vise.ini is not present; VISE defaults enable_plugin_watch to false. No change needed.',
       };
     case 'fixed':
       return {
         label: 'Will set enable_plugin_watch = false',
         cls: 'badge green',
-        detail: 'Consent given: the builder will update vise.ini during install.',
+        detail: 'The builder will set enable_plugin_watch = false in vise.ini during install.',
       };
     case 'enabled_requires_consent':
       return {
         label: 'enable_plugin_watch = true',
         cls: 'badge amber',
         detail:
-          'vise.ini enables plugin watching. Consent is required before the builder changes it; install can still proceed, but the plugin may not reload reliably.',
-      };
-    case 'missing_key':
-      return {
-        label: 'enable_plugin_watch not set',
-        cls: 'badge amber',
-        detail:
-          'vise.ini does not disable plugin watching. Check the consent box to insert enable_plugin_watch = false.',
-      };
-    case 'inserted':
-      return {
-        label: 'Will insert enable_plugin_watch = false',
-        cls: 'badge green',
-        detail: 'Consent given: the builder will insert the setting into vise.ini.',
-      };
-    case 'missing':
-      return {
-        label: 'vise.ini not found',
-        cls: 'badge amber',
-        detail: 'vise.ini was not found in the runner folder. Set enable_plugin_watch = false manually.',
+          'vise.ini explicitly enables plugin watching. VISE may defer the early plugin startup hook needed by radio hooks; enable the option below to set it to false.',
       };
     default:
       return { label: plan.status, cls: 'badge slate', detail: plan.warning ?? '' };
@@ -104,7 +94,7 @@ export function InstallView({
   const [candidates, setCandidates] = useState<RunnerCandidate[]>([]);
   const [detecting, setDetecting] = useState(false);
 
-  const [allowRunning, setAllowRunning] = useState(false);
+  const [allowInUse, setAllowInUse] = useState(false);
   const [fixViseIni, setFixViseIni] = useState(false);
   const [overridePrefix, setOverridePrefix] = useState(false);
   const [prefixValue, setPrefixValue] = useState('');
@@ -200,7 +190,7 @@ export function InstallView({
       api
         .previewInstall({
           runnerDir: trimmed,
-          allowRunning,
+          allowInUse,
           fixViseIni,
           prefixOverride: overridePrefix ? prefixValue : null,
         })
@@ -226,7 +216,7 @@ export function InstallView({
   }, [
     runnerDir,
     runnerInfo,
-    allowRunning,
+    allowInUse,
     fixViseIni,
     overridePrefix,
     prefixValue,
@@ -262,7 +252,7 @@ export function InstallView({
     try {
       const report = await api.installBundle({
         runnerDir: runnerDir.trim(),
-        allowRunning,
+        allowInUse,
         fixViseIni,
         prefixOverride: overridePrefix ? prefixValue : null,
       });
@@ -348,8 +338,8 @@ export function InstallView({
     }
   };
 
-  const runningBlocked = Boolean(plan && plan.runningProcesses.length > 0 && !allowRunning);
-  const canInstall = Boolean(plan) && !planLoading && !installing && !runningBlocked;
+  const lockedBlocked = Boolean(plan && plan.lockedFiles.length > 0 && !allowInUse);
+  const canInstall = Boolean(plan) && !planLoading && !installing && !lockedBlocked;
   const vite = viseLabel(plan?.viseIni);
   const state = boot.installState;
   const noBundle = Boolean(
@@ -467,31 +457,33 @@ export function InstallView({
             <label className="checkbox-row">
               <input
                 type="checkbox"
-                checked={allowRunning}
-                onChange={(event) => setAllowRunning(event.target.checked)}
+                checked={allowInUse}
+                onChange={(event) => setAllowInUse(event.target.checked)}
               />
               <span>
-                <strong>Allow install while the game or runner appears to be running</strong>
+                <strong>Allow install while target files are in use</strong>
                 <span className="small muted block">
-                  Off by default. Only enable after closing the game when possible; running files may
-                  be locked or partially updated.
+                  Only files that will be replaced or removed are checked for locks. Unrelated
+                  launcher windows are ignored; close the game/runner if a target file is locked.
                 </span>
               </span>
             </label>
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={fixViseIni}
-                onChange={(event) => setFixViseIni(event.target.checked)}
-              />
-              <span>
-                <strong>Consent to fix vise.ini: set enable_plugin_watch = false</strong>
-                <span className="small muted block">
-                  Only changes vise.ini when you check this box. Without consent, the builder reports
-                  a warning and leaves the runner configuration untouched.
+            {plan?.viseIni.enablePluginWatch === true ? (
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={fixViseIni}
+                  onChange={(event) => setFixViseIni(event.target.checked)}
+                />
+                <span>
+                  <strong>Set enable_plugin_watch = false in vise.ini</strong>
+                  <span className="small muted block">
+                    VISE defaults this to false. It is only needed when vise.ini explicitly enables
+                    plugin watching, which can defer the early audio-config hook.
+                  </span>
                 </span>
-              </span>
-            </label>
+              </label>
+            ) : null}
             <label className="checkbox-row">
               <input
                 type="checkbox"
@@ -524,8 +516,8 @@ export function InstallView({
                 onClick={() => void install()}
                 disabled={!canInstall}
                 title={
-                  runningBlocked
-                    ? 'A running process was detected; enable the running-process option or close it first.'
+                  lockedBlocked
+                    ? 'A target file is in use; close the game/runner or enable the in-use option.'
                     : undefined
                 }
               >
@@ -533,10 +525,10 @@ export function InstallView({
               </button>
               {planLoading ? <Spinner label="Refreshing preview…" /> : null}
             </div>
-            {runningBlocked ? (
+            {lockedBlocked ? (
               <p className="small warn-text">
-                A running game/runner process was detected ({plan?.runningProcesses.join(', ')}).
-                Enable the running-process option or close the process before installing.
+                Target files are in use ({plan?.lockedFiles.join(', ')}). Close the game/runner
+                using them or enable the in-use option before installing.
               </p>
             ) : null}
           </section>
@@ -783,12 +775,13 @@ export function InstallView({
                   <div className="mono tiny muted break">{plan.viseIni.path ?? 'vise.ini path unknown'}</div>
                 </div>
 
-                {plan.runningProcesses.length > 0 ? (
-                  <Banner tone={allowRunning ? 'warning' : 'error'} title="Running process detected">
-                    {plan.runningProcesses.join(', ')} appears to be running.
-                    {allowRunning
-                      ? ' Installation is allowed because you enabled the running-process option; files may be in use.'
-                      : ' Close it first or enable the running-process option above.'}
+                {plan.lockedFiles.length > 0 ? (
+                  <Banner tone={allowInUse ? 'warning' : 'error'} title="Target files in use">
+                    {plan.lockedFiles.join(', ')} {plan.lockedFiles.length === 1 ? 'is' : 'are'} in
+                    use by another process.
+                    {allowInUse
+                      ? ' Installation is allowed because you enabled the in-use option; files may be partially updated.'
+                      : ' Close the game/runner using them or enable the in-use option above.'}
                   </Banner>
                 ) : null}
 

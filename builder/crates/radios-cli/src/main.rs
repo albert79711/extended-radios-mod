@@ -165,8 +165,8 @@ install OPTIONS:
     --runner <DIR>            VISE runner folder (plugins/ / vise.ini)
     --data-dir <DIR>          Builder data root for backups/state
     --prefix <TEXT>           Explicit custom title prefix override
-    --fix-vise-ini            Consent to set enable_plugin_watch = false
-    --allow-running           Allow install while a runner process is detected
+    --fix-vise-ini            Set enable_plugin_watch = false if it is true
+    --allow-in-use            Allow install while target files are in use
     --preview                 Print the install diff without changing files
     --json                    Print JSON output
 ";
@@ -1280,7 +1280,7 @@ fn cmd_install(args: &[String]) -> Result<()> {
     let mut data_dir: Option<PathBuf> = None;
     let mut prefix: Option<String> = None;
     let mut fix_vise_ini = false;
-    let mut allow_running = false;
+    let mut allow_in_use = false;
     let mut preview = false;
     let mut json = false;
     let mut index = 0usize;
@@ -1296,7 +1296,7 @@ fn cmd_install(args: &[String]) -> Result<()> {
             "--data-dir" => data_dir = Some(PathBuf::from(next_value(args, &mut index, flag)?)),
             "--prefix" => prefix = Some(next_value(args, &mut index, flag)?),
             "--fix-vise-ini" => fix_vise_ini = true,
-            "--allow-running" => allow_running = true,
+            "--allow-in-use" | "--allow-running" => allow_in_use = true,
             "--preview" => preview = true,
             "--json" => json = true,
             other => bail!("unknown install option {other:?}; try --help"),
@@ -1307,7 +1307,7 @@ fn cmd_install(args: &[String]) -> Result<()> {
     let runner = runner.ok_or_else(|| anyhow!("install needs --runner <DIR>"))?;
     let paths = resolve_data_paths(&data_dir)?;
     let options = InstallOptions {
-        allow_running,
+        allow_in_use,
         fix_vise_ini,
         custom_song_prefix: prefix,
     };
@@ -1331,8 +1331,8 @@ fn cmd_install(args: &[String]) -> Result<()> {
                 );
             }
             println!("vise.ini: {} {}", plan.vise_ini.status, plan.vise_ini.warning.clone().unwrap_or_default());
-            if !plan.running_processes.is_empty() {
-                println!("running processes: {}", plan.running_processes.join(", "));
+            if !plan.locked_files.is_empty() {
+                println!("files in use: {}", plan.locked_files.join(", "));
             }
         }
         return Ok(());

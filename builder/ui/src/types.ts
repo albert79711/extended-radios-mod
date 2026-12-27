@@ -538,7 +538,7 @@ export interface InstallPlan {
   customSongPrefixPreserved: boolean;
   prefixOverride: boolean;
   viseIni: ViseIniPlan;
-  runningProcesses: string[];
+  lockedFiles: string[];
   backupDir: string | null;
   existingInstall: boolean;
 }
@@ -558,7 +558,7 @@ export interface InstallReport {
   prefix: string | null;
   prefixPreserved: boolean;
   viseIni: ViseIniPlan;
-  runningProcesses: string[];
+  lockedFiles: string[];
   warnings: string[];
 }
 
@@ -653,7 +653,7 @@ export interface ImportAudioArgs {
 
 export interface InstallUiOptions {
   runnerDir: string | null;
-  allowRunning: boolean;
+  allowInUse: boolean;
   fixViseIni: boolean;
   prefixOverride: string | null;
 }

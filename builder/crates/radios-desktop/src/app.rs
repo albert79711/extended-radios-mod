@@ -996,7 +996,7 @@ fn get_build_state(state: State<'_, AppState>) -> CmdResult<BuildStateView> {
 #[serde(rename_all = "camelCase", default)]
 struct InstallUiOptions {
     runner_dir: Option<String>,
-    allow_running: bool,
+    allow_in_use: bool,
     fix_vise_ini: bool,
     prefix_override: Option<String>,
 }
@@ -1018,7 +1018,7 @@ fn resolve_runner_dir(ui: &UiConfig, args: &InstallUiOptions) -> Result<PathBuf>
 
 fn install_options_from_args(args: &InstallUiOptions) -> InstallOptions {
     InstallOptions {
-        allow_running: args.allow_running,
+        allow_in_use: args.allow_in_use,
         fix_vise_ini: args.fix_vise_ini,
         custom_song_prefix: args.prefix_override.clone(),
     }

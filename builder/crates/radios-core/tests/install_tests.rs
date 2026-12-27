@@ -203,7 +203,7 @@ fn install_prefix_override_vise_consent_remove_stale_and_second_rollback() {
     fs::write(runner.join("vise.ini"), "[vise]\nenable_plugin_watch = true\n").unwrap();
 
     let options = InstallOptions {
-        allow_running: false,
+        allow_in_use: false,
         fix_vise_ini: true,
         custom_song_prefix: Some(">>".to_string()),
     };

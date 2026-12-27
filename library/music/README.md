@@ -34,9 +34,9 @@ for the station `.gitkeep` files and this README.
 
    Use the Components screen to download or locate ffmpeg/ffprobe. Pick the
    game folder (or a decoded stock folder), analyze/prepare your songs, build
-   the bundle, and optionally install it into a detected VISE runner. See
+   the bundle, and install it into a detected VISE runner. See
    [`builder/README.md`](../../builder/README.md) and
-   [`docs/builder-plan.md`](../../docs/builder-plan.md).
+   [`docs/development.md`](../../docs/development.md).
 
 4. Copy the **contents** of the bundle into the VISE runner folder if you
    install manually. This is the folder with `plugins/` and `mods/`. Keep

@@ -1,180 +1,86 @@
-# Extended Radios Mod
+# Extended Radios
 
-**Your own songs, on the game's real radio stations.**
+## About
 
-Extended Radios adds local music to the title's existing radio stations. It
-uses **VISE** and native audio-config resources. The builder compiles each song
-into native station records. The game's radio then selects, schedules, and
-plays the song with the stock songs. Stock songs stay. The mod does not stream
-audio or change a game archive.
+Extended Radios adds your local music to the radio stations in the title. The
+mod uses VISE. The builder converts each song into native station records. The
+game then schedules and plays custom songs with the stock songs.
 
-Target: the title (supported build 1.0.2.1) with
-[VISE upstream](https://github.com/letilav0/VISE) (plugin hook ABI 1.10+).
+Custom songs use the same stations, pools, and rotation as stock songs. The
+mod does not create a separate station. It does not stream audio. It does not
+change game archives. Stock songs stay.
 
-## Features
+Supported title build: 1.0.2.1.
 
-- **Add songs to real stations.** Add tracks to Flash FM, Emotion 98.3, and
-  the other existing stations. The tracks join the station rotation beside the
-  stock songs. They do not use a separate station on the radio wheel.
-- **Use native playback.** The builder writes stations, pools, slots, banks,
-  providers, and waves in the stock audio-config model. The game decodes the
-  AWC/Opus files and controls the decoder, block scheduler, mixer, vehicle
-  effects, distance attenuation, and radio volume.
-- **Keep native metadata and timing.** Titles and artists use the native radio
-  label path. Durations, track boundaries, and next-track scheduling are
-  native. Each song has sparse native `BEAT` and mood/`INTRO`/`OUTRO` marker
-  timelines. The game beat and mood consumers receive real song data.
-- **Use native world radios.** Custom songs are entries in existing station
-  pools. The game station selection for vehicles, NPC drivers, speakers, and
-  hidden venues therefore finds them through the same native data. The mod
-  does not need a separate world-radio hook.
-- **Build offline from local files.** Put `.mp3`, `.flac`, `.wav`, `.ogg`,
-  `.opus`, `.m4a`, or `.aac` files in station folders and run the builder. The
-  builder normalizes loudness, converts to 48 kHz stereo, analyzes beat and
-  mood markers, writes stock-layout AWCs, and validates the native resources.
-- **Install without archive changes.** The mod does not patch, repack, or copy
-  an archive. The plugin serves patched decoded audio-config resources at the
-  game read seam. It redirects only custom song opens to loose files. Delete
-  the plugin and its data folder to return to stock.
+## Requirements
 
-## Why this mod
+- [VISE](https://github.com/letilav0/VISE) with plugin hook ABI 1.10 or later.
 
-Most custom-radio mods use one of two methods. Some add a separate custom
-station and send decoded or captured audio to the game mixer or audio deck.
-Others route a desktop player (Spotify, YouTube Music, SoundCloud, or a similar
-service) into the game. Both methods can sound like a car radio. However, the
-game sees a mod-owned station or one continuous synthetic stream. The mod must
-supply or emulate world radio sharing, station identity, progress bars, and
-artwork. The audio stream also has no native per-song beat or mood markers.
+## Install
 
-| | Separate custom station or PCM stream | Extended Radios |
-|---|---|---|
-| What is added | A mod-owned station or endless track | Native song records in existing stations |
-| Audio path | The mod decodes or captures PCM and sends it to the mixer or deck | The game decodes the native AWC streams |
-| Track scheduling | A mod-side playlist timeline | The native station schedule and track durations |
-| Song identity | A synthetic stream with emulated labels and markers | A native slot, provider, bank, tags, and marker timeline |
-| World, NPC, and venue radios | Work only where the mod hooks station choice | Existing game station assignments use the same pools |
-| External runtime needs | Optional desktop apps, accounts, network, or capture drivers | None; local files only |
-| Install footprint | A mod loader and, for streaming, a player or capture stack | A VISE plugin and generated resource and data files |
+1. Install VISE for title build 1.0.2.1.
+2. Extract the release zip to any folder.
+3. Run `extended-radios-builder.exe`.
+4. Follow the steps in the app. Select your music folder, add songs to
+   stations, build the bundle, and install it into the VISE runner.
 
-These properties follow from the native data model:
+The app needs no Python runtime. It can download FFmpeg and FFprobe for you.
 
-- **Custom songs use the same pools as stock songs.** Any game system that
-  selects the station can select a custom song. The station keeps its wheel
-  tile, logo, identity, and stock rotation. You do not manage an extra
-  "Custom" station.
-- **The game can read song markers.** Native `BEAT` sections and mood markers
-  are part of each custom track. Beat and dance reactions and mood consumers
-  get a real timeline. The automatic analysis is best-effort. Edit the sidecar
-  when a track needs an exact beat map.
-- **The game uses one audio path.** The mod does not decode audio, replace PCM,
-  take over a deck, capture desktop audio, or route audio. The game opens and
-  mixes the song as a stock track. It also uses its own buffer and radio volume
-  behavior.
-- **You can remove the mod.** The mod extends the stock configuration in
-  memory at startup. Stock archives and stock text do not change. An optional
-  `*` prefix marks custom titles on the radio wheel.
+The app writes its data to a `data` folder beside the exe. If the exe folder
+is read-only, the app uses the per-user data folder. The app can find a VISE
+runner folder, back up installed files, and roll back an install.
 
-Use a custom-station mod if you want streaming services, a dedicated station
-with its own logo and album art, an in-game playlist manager, or commercial
-breaks. Extended Radios makes your local library part of the game's own
-stations with minimal runtime code.
+Keep `enable_plugin_watch = false` in `vise.ini`. This is the VISE default. The
+mod uses `vise_plugin_start_early` before the title reads its audio config.
+
+To remove the mod manually, delete these items from the VISE runner folder:
+
+- `plugins/extended-radios.asi`
+- `plugins/extended-radios.ini`
+- `plugins/extended-radios/`
+
+## What the mod does
+
+- **Uses native stations.** Custom songs join the rotation of existing
+  stations. The station keeps its name, logo, wheel entry, and stock songs.
+- **Uses native playback.** The game decodes and mixes each AWC file. The mod
+  does not control the mixer, vehicle effects, or radio volume.
+- **Uses native timing.** Song duration, track boundaries, and next-track
+  scheduling use the native data model.
+- **Uses native labels.** Titles and artists use the native radio label path.
+  Stock text does not change.
+- **Uses native markers.** Each song has sparse `BEAT` sections and mood,
+  intro, and outro markers. The game beat and mood consumers read them.
+- **Uses native world radios.** Vehicles, NPC drivers, speakers, and hidden
+  venues use the same station pools.
+- **Does not patch archives.** The plugin serves patched decoded audio-config
+  resources in memory. It redirects only custom song opens to loose files.
 
 ## How it works
 
-The audio archive is too large to copy or repack for each library build. The
-mod does not patch archives. It ships only the decoded audio-config resources
-(about 27 MiB total), the encoded songs, and a small VISE plugin:
+The builder writes two patched audio-config resources, `family86.bin` and
+`family166.bin`. It also writes an index and one `.awc` file for each custom
+song. The resources start with the complete stock resources. The builder
+appends custom stations, slots, banks, tags, providers, and waves.
 
-- The plugin serves complete patched `family86` and `family166` resources at
-  the title's decoded RPF read seam. This occurs before the title parses its
-  audio config. The title builds its native tables, station pools, wrappers,
-  providers, durations, and hidden-venue maps.
-- The builder writes custom songs as native records in those resources. Each
-  song has a bank, slot, wrapper/flags, artist tags, provider, and wave.
-- The plugin redirects only custom `Core.RadioStation...awc` opens to loose
-  `.awc` files under `plugins/extended-radios/`.
-- Titles and artists use the native radio label path. The plugin hooks the
-  radio text-id getter, the song/artist label getters, and the text dictionary
-  lookup. Stock text does not change.
-- The plugin sends precompiled sparse marker records from the index to the
-  native marker parser. `BEAT` markers use the native beat-section format:
-  section start and beat count. They do not use a uniform BPM grid.
+The plugin loads these files from `plugins/extended-radios/`. At early
+startup, it hooks the title's decoded RPF read seam. It serves the patched
+resources before the title parses its audio config. The title then builds its
+own tables, pools, durations, and marker data.
 
-See [`docs/design.md`](docs/design.md) for RVAs, hook details, and the index
-format.
+The plugin redirects only custom `Core.RadioStation...awc` opens to the loose
+files. It hooks the radio text-id getter, song and artist label getters, and
+text dictionary lookup. It sends compiled marker records to the native marker
+parser.
 
-## Layout
+Stock archives, stock resources, and stock text do not change.
 
-```text
-plugin/                 VISE C++20 plugin (extended-radios.asi)
-builder/                Rust core, CLI, Tauri + React desktop app, portable exe
-catalog/                station folders and catalog metadata
-library/music/          your source music tree (audio ignored by git)
-docs/                   design, development, and reference docs
-scripts/                build, check, sample-smoke, and release helpers
-devtools/               developer-only research and sample tools
-.github/workflows/      CI and release workflows (not yet updated for builder)
-```
+For hook addresses and data formats, see [`docs/design.md`](docs/design.md).
 
-## How to use
+## Bundle layout
 
-### 1. Build the plugin
-
-```sh
-./build.sh
-```
-
-This writes `dist/extended-radios.asi`. The build needs a Windows x64 compiler
-(`x86_64-w64-mingw32-g++` or `CXX=...`). A CMake build is also available in
-`plugin/CMakeLists.txt`.
-
-### 2. Add songs and build a bundle
-
-Put audio files in station folders:
-
-```text
-library/music/flash_fm/Midnight Drive.mp3
-library/music/emotion/Another Song.flac
-```
-
-Then run the portable builder app:
-
-```text
-builder/portable/radios-builder.exe
-```
-
-On first run it creates `data/` beside the exe. Use the Components screen to
-download or locate ffmpeg/ffprobe (no Python required), pick your music folder
-and optional game/VISE folders, and build/install from the UI. See
-[`builder/README.md`](builder/README.md) for building the exe from source.
-
-For automation, use the shared Rust CLI:
-
-```sh
-cargo run --manifest-path builder/Cargo.toml -p radios-cli -- build library/music \
-  --data-dir library-work/builder-data \
-  --out library-work/dist \
-  --game-dir /path/to/game
-```
-
-Use `--stock-dir <dir>` instead of `--game-dir` when decoded `family86.bin` and
-`family166.bin` files are available. Supported input formats are `.mp3`,
-`.flac`, `.wav`, `.ogg`, `.opus`, `.m4a`, and `.aac`.
-
-The builder normalizes loudness and writes sidecars with sparse
-`markers.beat_sections` from the Rust beat analyzer. Silence trimming and
-fade-out are **off by default**. Use `--trim` and `--fade-out <seconds>` only
-when needed. Use `--reanalyze` to refresh existing sidecars without audio
-encoding. The automatic beat map is best-effort. A global-tempo tracker can
-need manual correction for silent or half-time sections and for tempo octave
-choices. See [`docs/song-meta.md`](docs/song-meta.md).
-
-### 3. Install into the VISE runner
-
-Copy the **contents** of the bundle into the VISE runner folder. This is the
-folder that contains `plugins/` and `mods/`. The `extended-radios/` data folder
-must be beside `extended-radios.asi`:
+The app installs the bundle into the VISE runner folder. The runner folder
+contains `plugins/` and `mods/`.
 
 ```text
 plugins/extended-radios.asi
@@ -186,11 +92,9 @@ plugins/extended-radios/manifest.json
 plugins/extended-radios/<station>/<leaf>.awc
 ```
 
-Keep `enable_plugin_watch = false` in `vise.ini` (the default). Then VISE calls
-`vise_plugin_start_early` before the title reads its startup audio config.
+## Runtime options
 
-`plugins/extended-radios.ini` is an optional runtime config. It has these
-options:
+The file `plugins/extended-radios.ini` controls optional runtime behavior.
 
 ```ini
 [ui]
@@ -200,67 +104,68 @@ custom_song_prefix = *
 audio_diagnostics = off
 ```
 
-The plugin applies the prefix only to custom song titles. The default is `*`,
-which displays as `* Title`. Set it empty or `off` to disable. The builder
-does not change canonical titles or artists. A prefix change does not need a
-new build.
+`custom_song_prefix` adds a prefix only to custom song titles. The stock songs
+do not change. The default is `*`. Set it to an empty value or `off` to disable
+the prefix. A prefix change does not need a new build.
 
-Keep `audio_diagnostics = off` for normal play. When set to `on`, the plugin
-adds read-only hooks on hot audio scheduler functions. It writes extra
-`[voice]` and `[diag]` lines for playback diagnosis. This mode can add audio
-thread work and log volume, so use it only for a short test run.
+Keep `audio_diagnostics = off` for normal play. Set it to `on` only to capture a
+playback problem. This option adds read-only hooks on audio scheduler functions
+and writes more log lines. It can add work on the audio thread.
 
-### 4. Verify a build
+## Add and prepare songs
 
-1. Start the title through VISE. Open `extended-radios.log` beside the plugin.
-   The host log also contains the same lines.
-2. Find these lines:
-   - `plugin 'extended-radios.asi' started before the game`
-   - `[early] start version=...`
-   - `[config] served family-166 complete` and
-     `[config] served family-86 complete`
-   - `[extended-radios] <version> ready: ... config=late ... diagnostics=off ...`
-   - `[ui] text store hook=on`, `[ui] dict lookup hook=on`,
-     `[ui] track text hook=on`, and
-     `[ui] radio getter hooks song=on artist=on`
-   - `[verify] runtime hooks ... text_store=ok dict_lookup=ok track_text=ok
-     getters=ok`
-   - `[markers] native parser ran for ... trackids=1 beats=...`
-3. Tune to a station that has custom songs. The custom tracks must appear in
-   the native rotation with their own title, artist, duration, and marker data.
-4. Check stock stations, other radio stations, save and reload, and vehicle
-   exit.
+The app manages a music folder with one subfolder for each station. Supported
+formats are `.mp3`, `.flac`, `.wav`, `.ogg`, `.opus`, `.m4a`, and `.aac`.
+The app copies songs into station folders. It does not overwrite existing
+files or change your originals.
 
-The log also has `[verify]` patch integrity, `[config-size]`, `[config-read]`,
-`[awc]`, `[name]`, `[markers]`, and `[labels]` diagnostics. If the log shows
-`config=late` or no `[config]` lines, check these conditions:
+The builder does these steps for each changed song:
 
-- `enable_plugin_watch` is on.
-- VISE did not call the early startup export.
-- Another hook replaced the config seam.
+1. It converts the audio to 48 kHz stereo.
+2. It normalizes loudness to the native reference level.
+3. It writes a native AWC file with 120 kbps CBR Opus audio.
+4. It analyzes beat, mood, intro, outro, and DJ markers.
+5. It writes metadata beside the source song as
+   `<filename>.meta.json`.
 
-## Requirements
+Silence trimming and fade-out are off by default. The automatic beat analysis
+is best effort. A global tempo tracker can select a half-time or double-time
+tempo. It can also approximate silent sections and tempo changes. You can edit
+`markers.beat_sections` in the sidecar when a song needs an exact beat map.
+See [`docs/song-meta.md`](docs/song-meta.md) for the sidecar format.
 
-- [VISE upstream](https://github.com/letilav0/VISE) with plugin hook ABI 1.10+
-  on Windows x64.
-- The title, supported build 1.0.2.1.
-- Builder: portable `radios-builder.exe` (no Python runtime required),
-  with ffmpeg/ffprobe downloaded on demand or located on disk.
-- Stock audio config: `audio.rpf` and a matching title binary, or decoded
-  `family86.bin` and `family166.bin`.
+## Limits
+
+- The runtime parses at most 4096 songs per station. The builder warns above
+  1000 songs per station.
+- The mod supports only title build 1.0.2.1. Hook checks reject other builds.
+- The automatic beat analysis is best effort.
+
+## Development
+
+The repository contains the plugin, the Rust core and CLI, and the Tauri +
+React builder app.
+
+```text
+plugin/       VISE C++20 plugin (extended-radios.asi)
+builder/      Rust core, CLI, Tauri + React app, and portable exe
+catalog/      station folder map and stock catalog data
+library/music/ source song folder skeleton
+scripts/      build, check, sample, and release scripts
+devtools/     developer research and sample tools
+docs/         design, development, and metadata reference
+```
+
+See [`builder/README.md`](builder/README.md) for the builder app and CLI.
+See [`docs/development.md`](docs/development.md) for build, test, and release
+steps.
 
 ## Docs
 
 - [`docs/README.md`](docs/README.md) - documentation index.
-- [`docs/design.md`](docs/design.md) - architecture, hook seams, native data
-  model, and index format.
+- [`docs/design.md`](docs/design.md) - hook seams, native data model, and index
+  format.
 - [`docs/song-meta.md`](docs/song-meta.md) - sidecar metadata and marker
   mapping.
-- [`docs/development.md`](docs/development.md) - repository map, builds, tests,
-  checks, and release workflow.
-- [`docs/builder-plan.md`](docs/builder-plan.md) - builder app plan.
-- [`builder/README.md`](builder/README.md) - portable builder build and usage.
-
-Do not commit game data, personal audio, decoded resources, or generated
-artifacts. The mod does not change `audio.rpf`. To remove it, delete
-`plugins/extended-radios.asi` and `plugins/extended-radios/`.
+- [`docs/development.md`](docs/development.md) - repository layout, builds,
+  tests, checks, and release packaging.

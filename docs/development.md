@@ -13,7 +13,7 @@ builder/
 catalog/                station map and catalog data (embedded at build time)
 library/music/          user song skeleton
 docs/                   active docs
-scripts/                plugin, check, sample, and legacy release helpers
+scripts/                plugin, builder, check, sample, and release helpers
 devtools/               developer-only research and sample tools
 .github/workflows/      existing CI and release workflows
 ```
@@ -66,7 +66,7 @@ Use `--game-dir /path/to/game` instead of `--stock-dir` to extract the stock
 config from `audio.rpf` with the title executable. Other commands:
 `prepare`, `analyze`, `build-prepared`, `verify-stock`, `components`,
 `library`, `install`, `uninstall`, `rollback`, `export-zip`. See
-`builder/README.md` and `docs/builder-plan.md`.
+[`../builder/README.md`](../builder/README.md).
 
 ## Audio diagnostics
 

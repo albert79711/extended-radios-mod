@@ -6,8 +6,6 @@
   native marker mapping.
 - [`development.md`](development.md) - repository layout, builds, tests, checks,
   and release packaging.
-- [`builder-plan.md`](builder-plan.md) - concise plan for the portable Rust +
-  Tauri builder app.
 
-The root user instructions and the verification checklist are in
+The user overview and install instructions are in
 [`../README.md`](../README.md).

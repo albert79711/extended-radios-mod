@@ -83,13 +83,17 @@ def write_text(path: Path, text: str, *, crlf: bool = False) -> None:
 def release_memo(version: str) -> str:
     return f"""Extended Radios {version}
 
-1. Install VISE for the supported title build 1.0.2.1:
-   https://github.com/letilav0/VISE
-2. Extract the zip contents anywhere.
-3. Run extended-radios-builder.exe. The app walks you through mod and
-   library installation.
+Requirements:
+- VISE with plugin hook ABI 1.10 or later:
+  https://github.com/letilav0/VISE
 
-Keep enable_plugin_watch = false in vise.ini.
+Install:
+1. Install VISE for title build 1.0.2.1.
+2. Extract the zip to any folder.
+3. Run extended-radios-builder.exe.
+4. Follow the steps in the app to add songs, build the bundle, and install it.
+
+Keep enable_plugin_watch = false in vise.ini. This is the VISE default.
 """
 
 

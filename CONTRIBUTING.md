@@ -8,8 +8,8 @@ change.
 
 - `plugin/` - C++20 source for the VISE plugin `extended-radios.asi`.
 - `builder/` - Rust core (`radios-core`), headless CLI (`radios-cli`), Tauri +
-  React desktop app (`radios-desktop`), and docs.
-- `scripts/` - plugin, check, sample, and legacy release scripts.
+  React desktop app (`radios-desktop`), and builder docs.
+- `scripts/` - plugin, builder, check, sample, and release scripts.
 - `devtools/` - developer and research scripts. These are not part of the
   release package.
 - `docs/` - active documentation and technical reference. `docs/development.md`
@@ -17,8 +17,7 @@ change.
 - `library/music/` - user song folder skeleton. Git ignores audio files.
 - `catalog/` - station and stock catalog metadata embedded by the builder.
 - `dist/` and `release/` - generated output. Git ignores these folders.
-- `.github/workflows/` - GitHub Actions CI and release workflows (currently
-  still oriented to the former Python builder; updating them is deferred).
+- `.github/workflows/` - GitHub Actions CI and release workflows.
 
 ## Before you open a pull request
 

@@ -22,8 +22,8 @@ Example:
         --out-dir out/song1
 
 The tool writes `family86_custom.bin`, `family166_custom.bin` and
-`manifest.json`. Runtime installation of the patched buffers is the next step;
-this tool proves the records themselves are valid.
+`manifest.json`. `tools/build_custom_library.py` uses the same builders to
+add multiple songs and stations to one resource pair.
 """
 from __future__ import annotations
 

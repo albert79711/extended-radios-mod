@@ -1,30 +1,35 @@
 # Contributing
 
-Thanks for helping improve Extended Radios. Keep changes focused, keep title
-data out of the repository, and verify the build path you touch.
+Thank you for helping improve Extended Radios. Keep each change small and
+focused. Keep title data out of the repository. Verify the build path that you
+change.
 
 ## Repository layout
 
-- `plugin/` — C++20 source for the VISE plugin `extended-radios.asi`.
-- `scripts/` — build, sample-bundle and release scripts.
-- `tools/` — supported end-user builder tools shipped in `radios-builder`.
-- `devtools/` — developer and research scripts (catalog generation, binary
-  verification, sample generation, log joining). These are not shipped.
-- `docs/` — active documentation and technical reference.
-  `docs/development.md` describes the workflows.
-- `library/music/` — user song skeleton; audio files are ignored.
-- `dist/` and `release/` — generated outputs, ignored by git and published via
-  CI/Forgejo.
+- `plugin/` - C++20 source for the VISE plugin `extended-radios.asi`.
+- `scripts/` - build, check, sample-bundle, and release scripts.
+- `tools/` - end-user builder tools. The release package `radios-builder`
+  includes these tools.
+- `devtools/` - developer and research scripts. These scripts are not part of
+  the release package.
+- `tests/` - unit tests for the offline tools and release helpers.
+- `docs/` - active documentation and technical reference. `docs/development.md`
+  gives the full workflows.
+- `library/music/` - user song folder skeleton. Git ignores audio files.
+- `dist/` and `release/` - generated output. Git ignores these folders. GitHub
+  Actions publishes release assets.
+- `.github/workflows/` - GitHub Actions CI and release workflows.
 
-## Before opening a pull request
+## Before you open a pull request
 
 Run the fast checks:
 
 ```sh
 python3 scripts/check-repo.py
+python3 -m unittest discover -s tests -v
 ```
 
-Build the Windows plugin when changing C++ or build scripts:
+Build the Windows plugin when you change C++ code or build scripts:
 
 ```sh
 ./build.sh
@@ -36,22 +41,27 @@ For sample-bundle changes, run the developer smoke bundle:
 ./scripts/build-sample-bundle.sh --dist
 ```
 
+The CI workflow runs `scripts/check-repo.py`, the unit tests, the plugin build,
+an export check, and a release packaging smoke test.
+
 ## Guidelines
 
-- Keep plugin behavior and data overrides documented in `docs/`.
-- Add new research/one-off scripts to `devtools/`, not `tools/`. Only update
-  `tools/` for something users need to build their library.
-- Never commit title binaries, decoded stock config, audio packages, personal
-  audio, `dist/` or `release/` artifacts.
-- Distinguish compiled, offline-validated and live-verified behavior in docs
+- Document plugin behavior and data overrides in `docs/`.
+- Put new research and one-off scripts in `devtools/`, not `tools/`. Change
+  `tools/` only for functions that users need to build a library.
+- Do not commit title binaries, decoded stock config, audio packages, personal
+  audio, `dist/`, or `release/` artifacts.
+- Distinguish compiled, offline-validated, and live-verified behavior in docs
   and pull requests.
-- Release publishing (`scripts/build-release.py --publish`) reads its Forgejo
-  token from `FORGEJO_TOKEN` or a mode-600
-  `~/.config/extended-radios/release-token` file. Never commit or log tokens.
-- Describe the title build and test conditions for plugin behavior changes.
+- `scripts/build-release.py --publish` uses the GitHub Releases API. It reads
+  `GITHUB_TOKEN`, `GH_TOKEN`, or `EXTENDED_RADIOS_RELEASE_TOKEN` from the
+  environment. It can also read a mode-600
+  `~/.config/extended-radios/release-token` file. Do not commit or log tokens.
+- State the title build and the test conditions for each plugin behavior
+  change.
 
 ## Pull request scope
 
-Small, mechanical renames should stay separate from behavior changes. For
-plugin hook changes, include the log lines that show the path you verified and
-whether it was tested in title or only compiled.
+Keep small mechanical renames separate from behavior changes. For a plugin
+hook change, include the log lines that show the verified path. State whether
+you tested the change in the title or only compiled it.

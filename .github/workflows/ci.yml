@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Repository checks
+        run: python3 scripts/check-repo.py
+
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -v
+
+  build-plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install MinGW-w64
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+
+      - name: Build Windows plugin
+        run: ./build.sh
+
+      - name: Verify exports
+        run: x86_64-w64-mingw32-objdump -p dist/extended-radios.asi | grep -q vise_plugin_start_early
+
+      - name: Test release packaging
+        run: python3 scripts/build-release.py --out-dir "$RUNNER_TEMP/release-smoke"

@@ -29,6 +29,9 @@ REQUIRED = [
     "scripts/build-plugin.sh",
     "scripts/build-sample-bundle.sh",
     "scripts/build-release.py",
+    "tests/test_tools.py",
+    ".github/workflows/ci.yml",
+    ".github/workflows/release.yml",
     "tools/radio_builder.py",
     "tools/build_bundle.py",
     "library/music/README.md",
@@ -78,7 +81,7 @@ def check_versions() -> None:
 
 
 def check_python_syntax() -> None:
-    for folder in [ROOT / "tools", ROOT / "devtools", ROOT / "scripts"]:
+    for folder in [ROOT / "tools", ROOT / "devtools", ROOT / "scripts", ROOT / "tests"]:
         for path in sorted(folder.glob("*.py")):
             try:
                 compile(path.read_text(), str(path), "exec")

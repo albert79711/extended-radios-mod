@@ -11,7 +11,7 @@ The round-trip mode reads a stock AWC only to prove the writer: it extracts the
 already-encoded packets and marker chunk, rebuilds the container, and prints the
 new size. Nothing game-derived is written into the repo.
 
-Format notes (see docs/modding-reference.md):
+Format notes (see docs/design.md):
   * `ADAT`, u32 flags `0xFF250001`, u32 streams, u32 header size.
   * u16 index (cumulative tag counts), (streams+1) u32 extra table,
     per-stream u32 `(tag_count << 29 | stream_id)`, then 8-byte tags

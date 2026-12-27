@@ -544,7 +544,7 @@ def main() -> int:
             "order or identity. `pool entries` and `observed plays` come from the live title; "
             "when a played slot is in the native table, its kind-12 bank name and verified "
             "`*.awc` member are shown. For mod work see "
-            "[`modding-reference.md`](modding-reference.md).\n\n"
+            "[`design.md`](design.md).\n\n"
         )
         handle.write("## Summary\n\n")
         handle.write("| Station | Kind | Hash | Meta bytes | Pool entries | Public credits |\n")

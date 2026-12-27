@@ -7,37 +7,39 @@ plugin/
   src/plugin.cpp          VISE C++20 plugin
   vendor/vise/            VISE ABI headers copied from VISE upstream (MIT)
   CMakeLists.txt          optional CMake/MSVC build
-tools/                    end-user converter + native resource builder
-  prepare_audio.py        normalize + optional trim/fade + analyze/reanalyze sidecars
+tools/                    end-user converter and native resource builder
+  prepare_audio.py        normalize, optional trim/fade, analyze/reanalyze sidecars
   analyze_audio.py        tempo, tracked-beat beat_sections, energy/transitions
-  radio_meta.py           sidecar schema + beat-section helper
-  awc_mux.py              ADAT/Opus AWC container + marker writer
-  make_awc_from_audio.py  ffmpeg + Opus encoder port
-  build_bundle.py         builds the complete VISE bundle
+  radio_meta.py           sidecar schema and beat-section helper
+  awc_mux.py              ADAT/Opus AWC container and marker writer
+  make_awc_from_audio.py  ffmpeg and Opus encoder port
+  build_bundle.py         complete VISE bundle builder
   build_custom_library.py combined family-86/166 builder
   build_custom_resource.py one-song native record builder
   family86_clone.py       family-86 parser helpers
   rpf_audio.py            native RPF9 stock-resource extractor
   radio_builder.py        interactive wrapper
-catalog/                  station map/catalog data
+catalog/                  station map and catalog data
 library/music/            user song skeleton
 docs/                     active docs
-scripts/                  build/check/sample/release helpers
-devtools/                 developer-only research/sample tools
+scripts/                  build, check, sample, and release helpers
+devtools/                 developer-only research and sample tools
+tests/                    unit tests for the offline tools
+.github/workflows/        GitHub Actions CI and release workflows
 ```
 
 ## Build the plugin
 
 ```sh
-./build.sh                 # build + stage dist/extended-radios.asi
-./build.sh --no-build      # stage existing plugin/build/extended-radios.asi
+./build.sh                 # build and stage dist/extended-radios.asi
+./build.sh --no-build      # stage the existing plugin/build/extended-radios.asi
 ```
 
 `scripts/build-plugin.sh` uses `x86_64-w64-mingw32-g++` (or `CXX=...`). It
-validates the output is an x86_64 PE DLL, checks the exported names, and stages
-`dist/extended-radios.asi`.
+checks that the output is an x86_64 PE DLL. It checks the exported names and
+stages `dist/extended-radios.asi`.
 
-MSVC users can instead configure `plugin/CMakeLists.txt`.
+MSVC users can configure `plugin/CMakeLists.txt` instead.
 
 ## Build a bundle
 
@@ -50,14 +52,14 @@ python3 tools/build_bundle.py \
   --stock-dir stock
 ```
 
-`prepare_audio.py` leaves source timing intact by default: loudness normalization
-and 48 kHz stereo conversion are applied, but silence trimming (`--trim`) and
+`prepare_audio.py` leaves source timing intact by default. It applies loudness
+normalization and 48 kHz stereo conversion. Silence trimming (`--trim`) and
 fade-out (`--fade-out <seconds>`) are opt-in. Use trimming only for tracks with
-unreasonably long near-silence.
+long near-silence.
 
-Example with a game folder (extracts family-86/166 from `audio.rpf` using
-`rpf_audio.py`; uses the title binary in that folder for encrypted directory
-decryption, or pass `--exe` explicitly):
+To use a game folder, the native RPF reader extracts family-86 and family-166
+from `audio.rpf`. It uses the matching title binary in that folder to decrypt
+the directory. Pass `--exe` if the binary is in a different folder:
 
 ```sh
 python3 tools/build_bundle.py \
@@ -66,29 +68,30 @@ python3 tools/build_bundle.py \
   --game-dir /path/to/game
 ```
 
-Output layout is the VISE overlay described in the root README. The builder
-validates native resources, key ordering, alignment, station counts,
-`stream_name_id`, provider durations and index serialization before reporting
-success.
+The output layout is the VISE overlay described in the root README. Before it
+reports success, the builder validates these items: native resources, key
+order, alignment, station counts, `stream_name_id`, provider durations, and
+index serialization.
 
 Custom AWC tag payloads must use the stock layout order: `0xA3` block table,
 `0x48` descriptor, `0xBD` markers, then `0x55` audio data. The title reads the
-leading metadata region before audio data, so data placed before the block
+leading metadata region before the audio data. Audio data before the block
 table leaves the runtime block table zeroed and selects only the final block.
-`tools/awc_mux.py` enforces this ordering when building AWCs.
+`tools/awc_mux.py` enforces this order.
 
 ### Beat metadata pipeline
 
-`tools/analyze_audio.py` emits `markers.beat_sections` (sparse native sections:
-start seconds + beats until the next section) from the tracked beat grid.
-`prepare_audio.py` requests only the sparse sections, not the dense
+`tools/analyze_audio.py` emits `markers.beat_sections` as sparse native
+sections. Each section gives the start time in seconds and the beat count until
+the next section. The analyzer derives these sections from the tracked beat
+grid. `prepare_audio.py` requests only the sparse sections, not the dense
 `markers.beats` array:
 
 ```sh
 python3 tools/prepare_audio.py library/music library-work/prepared --reanalyze
 ```
 
-Useful analyzer controls when inspecting a track:
+Use these controls to inspect a track:
 
 ```sh
 python3 tools/analyze_audio.py song.mp3 --no-beats -o song.meta.json
@@ -96,39 +99,57 @@ python3 tools/analyze_audio.py song.mp3 --no-beat-sections -o song.meta.json
 python3 tools/analyze_audio.py song.mp3 --section-beats 32 --section-tolerance 0.08
 ```
 
-`--no-beats` suppresses only the dense expanded beat grid; `--no-beat-sections`
-suppresses the sparse sections. `--section-beats` is the maximum beats per
-section and `--section-tolerance` is the maximum deviation (seconds) from
-linear beat spacing before a section is split. Re-running `prepare_audio.py`
-with `--reanalyze` rewrites sidecars but leaves existing prepared audio alone;
-`--overwrite` is only needed to re-encode audio.
+`--no-beats` suppresses only the dense expanded beat grid.
+`--no-beat-sections` suppresses the sparse sections. `--section-beats` sets
+the maximum beats per section. `--section-tolerance` sets the maximum deviation
+in seconds from linear beat spacing before the analyzer splits a section.
+`prepare_audio.py --reanalyze` rewrites sidecars but keeps the prepared audio.
+Use `--overwrite` only to encode the audio again.
 
-The analyzer is best-effort: its tempo estimate can choose a half/double-time
-octave on ambiguous songs, and it tracks one global tempo rather than native
-editorial half-time/silence changes. Regenerated sidecars are suitable starting
-data; tracks used for exact dance reactions should be reviewed and their
-`markers.beat_sections` edited by hand when needed (see `docs/song-meta.md`).
+The analyzer is best-effort. On ambiguous songs, the tempo estimate can select
+a half-time or double-time octave. It tracks one global tempo and does not
+model native editorial half-time or silence changes. Regenerated sidecars are
+suitable starting data. For tracks that need exact dance reactions, review the
+`markers.beat_sections` values and edit them by hand. See
+[`song-meta.md`](song-meta.md).
 
 ## Developer sample smoke test
 
 ```sh
-./scripts/build-sample-bundle.sh          # rebuilds plugin then sample bundle
+./scripts/build-sample-bundle.sh          # rebuild plugin and sample bundle
 ./scripts/build-sample-bundle.sh --dist   # reuse dist/extended-radios.asi
 ```
 
-Synthetic samples are generated locally with `devtools/make_samples.py`; output
-goes under ignored `library-work/sample-bundle/`.
+`devtools/make_samples.py` generates synthetic samples. Output goes to the
+ignored `library-work/sample-bundle/` folder.
 
-## Checks
+## Checks and tests
+
+Run the local checks:
 
 ```sh
 python3 scripts/check-repo.py
+python3 -m unittest discover -s tests -v
 ```
 
-Checks required files, shipping tools, Python syntax, plugin version marker,
-that generated `dist/` / `release/` files are not tracked, and that tracked
-text files contain no platform or external-path references. CI installs MinGW
-and runs `./build.sh`, then verifies `vise_plugin_start_early` is exported.
+`scripts/check-repo.py` checks these items:
+
+- Required files exist.
+- Shipping tools exist.
+- Python syntax is valid.
+- The plugin version marker exists.
+- Generated `dist/` and `release/` files are not tracked.
+- Tracked text files contain no platform references or external local paths.
+
+The unit tests cover sidecar parsing, beat-section generation, AWC mux and
+round-trip ordering, marker compilation, the family-166 builder, bundle
+helpers, and GitHub release target parsing.
+
+The GitHub Actions CI workflow `.github/workflows/ci.yml` runs these jobs:
+
+- `check`: repository checks and unit tests.
+- `build-plugin`: installs MinGW-w64, runs `./build.sh`, checks the
+  `vise_plugin_start_early` export, and runs a release packaging smoke test.
 
 ## Release packaging
 
@@ -136,16 +157,33 @@ and runs `./build.sh`, then verifies `vise_plugin_start_early` is exported.
 python3 scripts/build-release.py --build-dll
 ```
 
-Builds `release/radios-builder/` (tools + `dist/extended-radios.asi` + station
-skeleton) and zips. `--publish` uploads to Forgejo using
-`FORGEJO_TOKEN` / `EXTENDED_RADIOS_RELEASE_TOKEN` or
-`~/.config/extended-radios/release-token`.
+This command builds `release/radios-builder/` and its zip files. The builder
+folder contains the tools, `dist/extended-radios.asi`, the INI file, station
+folders, and the license.
+
+To publish a release, use `--publish`:
+
+```sh
+python3 scripts/build-release.py --build-dll --publish
+```
+
+`--publish` uses the GitHub Releases API. It reads `GITHUB_TOKEN`, `GH_TOKEN`,
+or `EXTENDED_RADIOS_RELEASE_TOKEN` from the environment. It can also read a
+mode-600 `~/.config/extended-radios/release-token` file. Set
+`GITHUB_REPOSITORY` to `owner/repo` or let the script derive it from the origin
+remote. Set `GITHUB_API_URL` and `GITHUB_UPLOAD_URL` only for a GitHub
+Enterprise host.
+
+The GitHub Actions release workflow `.github/workflows/release.yml` runs on
+`v*` tags and on manual dispatch. It runs the checks and tests, builds the
+plugin, runs `scripts/build-release.py --build-dll --publish`, and uploads
+both zip files as release assets.
 
 ## Guidelines
 
-- Keep stock resources, title binaries and audio out of git.
+- Keep stock resources, title binaries, and audio out of git.
 - Bump `EXTENDED_RADIOS_VERSION` in `plugin/src/plugin.cpp`.
-- Re-verify RVAs and prologue bytes after title updates.
-- Keep the default path safe: no live audio-config table mutation.
-- Record verification results in commit/doc notes; distinguish compiled,
-  offline-validated and live-verified behavior.
+- Verify RVAs and prologue bytes again after a title update.
+- Keep the default path safe. Do not change live audio-config tables.
+- Record verification results in commit and doc notes. Distinguish compiled,
+  offline-validated, and live-verified behavior.

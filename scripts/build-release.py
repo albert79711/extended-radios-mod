@@ -8,11 +8,12 @@ Run after building the VISE plugin (``./build.sh``):
     python3 scripts/build-release.py --out-dir release
     python3 scripts/build-release.py --publish --build-dll
 
-Publishing uses the Forgejo API. Authentication comes from FORGEJO_TOKEN (or
-EXTENDED_RADIOS_RELEASE_TOKEN) in the environment, or from a chmod 600 file at
-~/.config/extended-radios/release-token. The API base and repository can be
-overridden with FORGEJO_URL and FORGEJO_REPO; otherwise they are derived from
-the origin git remote.
+Publishing uses the GitHub Releases API. Authentication comes from GITHUB_TOKEN,
+GH_TOKEN, or EXTENDED_RADIOS_RELEASE_TOKEN in the environment, or from a chmod
+600 file at ~/.config/extended-radios/release-token. The API base and repository
+can be overridden with GITHUB_API_URL and GITHUB_REPOSITORY. Without overrides,
+the script uses https://api.github.com and derives the repository from the origin
+git remote.
 
 Output:
 
@@ -57,8 +58,10 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TOKEN_ENV_VARS = ("FORGEJO_TOKEN", "EXTENDED_RADIOS_RELEASE_TOKEN")
+TOKEN_ENV_VARS = ("GITHUB_TOKEN", "GH_TOKEN", "EXTENDED_RADIOS_RELEASE_TOKEN")
 TOKEN_FILE = Path.home() / ".config" / "extended-radios" / "release-token"
+DEFAULT_API_URL = "https://api.github.com"
+DEFAULT_UPLOAD_URL = "https://uploads.github.com"
 USER_AGENT = "extended-radios-release/1.0"
 
 # Only the tools needed by the end-user prepare/build path. Developer/research
@@ -211,8 +214,8 @@ command-line flags override both.
 The clean VISE plugin and INI live in dist/. The builder copies them into the
 generated bundle.
 
-This is an early mod build; known issues and updates are tracked in the project
-repository. License: GPL-3.0-or-later (see LICENSE).
+For the supported title build 1.0.2.1. See the project repository README for
+requirements and updates. License: GPL-3.0-or-later (see LICENSE).
 """
 
 
@@ -315,50 +318,47 @@ def git_output(*args: str) -> str:
     return result.stdout.strip()
 
 
-def forgejo_coordinates() -> tuple[str, str]:
-    """Return (base_url, owner/repo), with environment overrides."""
-    base_url = (
-        os.environ.get("FORGEJO_URL")
-        or os.environ.get("EXTENDED_RADIOS_FORGEJO_URL")
-        or ""
-    ).strip()
-    repo = (os.environ.get("FORGEJO_REPO") or "").strip().removesuffix(".git")
-    if not base_url or not repo:
+def github_coordinates() -> tuple[str, str]:
+    """Return (api_base_url, owner/repo), with environment overrides."""
+    api_base = (os.environ.get("GITHUB_API_URL") or DEFAULT_API_URL).strip().rstrip("/")
+    repo = (os.environ.get("GITHUB_REPOSITORY") or "").strip().removesuffix(".git")
+    if not repo:
         try:
             remote = git_output("remote", "get-url", "origin")
         except (OSError, subprocess.CalledProcessError) as exc:
             raise SystemExit(
-                "--publish cannot derive the Forgejo repository from git; "
-                "set FORGEJO_URL and FORGEJO_REPO"
+                "--publish cannot derive the GitHub repository from git; "
+                "set GITHUB_REPOSITORY"
             ) from exc
-        host = ""
-        path = ""
         if "://" in remote:
             parsed = urllib.parse.urlparse(remote)
-            host = parsed.hostname or ""
             path = parsed.path.lstrip("/")
-        elif ":" in remote and "@" in remote:
-            host_part, path = remote.split(":", 1)
-            host = host_part.rsplit("@", 1)[-1]
+        elif ":" in remote:
+            _host_part, path = remote.split(":", 1)
         else:
             raise SystemExit(
                 f"--publish cannot parse origin remote {remote!r}; "
-                "set FORGEJO_URL and FORGEJO_REPO"
+                "set GITHUB_REPOSITORY"
             )
-        path = path.strip("/").removesuffix(".git")
-        if host.startswith("ssh."):
-            host = "git." + host[4:]
-        if not base_url:
-            base_url = f"https://{host}"
-        if not repo:
-            repo = path
-    base_url = base_url.rstrip("/")
-    if not base_url or repo.count("/") != 1 or not all(repo.split("/")):
+        repo = path.strip("/").removesuffix(".git")
+    if not api_base.startswith(("https://", "http://")):
         raise SystemExit(
-            f"invalid Forgejo target: url={base_url!r} repo={repo!r}; "
-            "set FORGEJO_URL and FORGEJO_REPO"
+            f"invalid GitHub API base: {api_base!r}; set GITHUB_API_URL"
         )
-    return base_url, repo
+    if repo.count("/") != 1 or not all(repo.split("/")):
+        raise SystemExit(
+            f"invalid GitHub repository: {repo!r}; set GITHUB_REPOSITORY"
+        )
+    return api_base, repo
+
+
+def github_upload_base(api_base: str) -> str:
+    override = (os.environ.get("GITHUB_UPLOAD_URL") or "").strip().rstrip("/")
+    if override:
+        return override
+    if api_base == DEFAULT_API_URL:
+        return DEFAULT_UPLOAD_URL
+    return api_base
 
 
 def release_token() -> str:
@@ -380,8 +380,9 @@ def release_token() -> str:
             return value
         raise SystemExit(f"token file is empty: {TOKEN_FILE}")
     raise SystemExit(
-        "--publish requires FORGEJO_TOKEN (or EXTENDED_RADIOS_RELEASE_TOKEN) "
-        f"in the environment, or a chmod 600 token file at {TOKEN_FILE}"
+        "--publish requires GITHUB_TOKEN, GH_TOKEN, or "
+        "EXTENDED_RADIOS_RELEASE_TOKEN in the environment, or a chmod 600 "
+        f"token file at {TOKEN_FILE}"
     )
 
 
@@ -395,9 +396,10 @@ def api_request(
     allow_not_found: bool = False,
 ) -> bytes | None:
     request_headers = {
-        "Authorization": f"token {token}",
+        "Authorization": f"Bearer {token}",
         "User-Agent": USER_AGENT,
-        "Accept": "application/json",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
     }
     if headers:
         request_headers.update(headers)
@@ -410,10 +412,10 @@ def api_request(
             return None
         detail = exc.read(4000).decode("utf-8", "replace").strip()
         raise SystemExit(
-            f"Forgejo API {method} {url} failed: HTTP {exc.code}: {detail}"
+            f"GitHub API {method} {url} failed: HTTP {exc.code}: {detail}"
         ) from exc
     except urllib.error.URLError as exc:
-        raise SystemExit(f"Forgejo API {method} {url} failed: {exc.reason}") from exc
+        raise SystemExit(f"GitHub API {method} {url} failed: {exc.reason}") from exc
 
 
 def api_json(
@@ -443,22 +445,15 @@ def api_json(
 
 
 def upload_asset(url: str, token: str, path: Path) -> dict:
-    boundary = "----extended-radios-" + hashlib.sha256(os.urandom(32)).hexdigest()[:24]
-    filename = path.name.replace('"', "_")
-    header = (
-        f"--{boundary}\r\n"
-        f'Content-Disposition: form-data; name="attachment"; filename="{filename}"\r\n'
-        "Content-Type: application/zip\r\n\r\n"
-    ).encode("utf-8")
-    footer = f"\r\n--{boundary}--\r\n".encode("utf-8")
-    data = header + path.read_bytes() + footer
     raw = api_request(
         "POST",
         url,
         token,
-        data=data,
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        data=path.read_bytes(),
+        headers={"Content-Type": "application/zip"},
     )
+    if not raw:
+        raise SystemExit("GitHub asset upload returned no response")
     return json.loads(raw.decode("utf-8"))
 
 
@@ -480,7 +475,7 @@ For the supported title build 1.0.2.1. See the repository README for requirement
 
 
 def publish_release(
-    base_url: str,
+    api_base: str,
     repo: str,
     token: str,
     version: str,
@@ -488,8 +483,10 @@ def publish_release(
     assets: list[Path],
     notes_file: Path | None,
 ) -> None:
-    api_base = f"{base_url}/api/v1/repos/{repo}"
-    tag_url = f"{api_base}/releases/tags/{urllib.parse.quote(tag, safe='')}"
+    api_base = api_base.rstrip("/")
+    repo_api = f"{api_base}/repos/{repo}"
+    upload_base = github_upload_base(api_base)
+    tag_url = f"{repo_api}/releases/tags/{urllib.parse.quote(tag, safe='')}"
     release = api_json("GET", tag_url, token, allow_not_found=True)
     if release is None:
         if notes_file is not None:
@@ -509,17 +506,17 @@ def publish_release(
         }
         if target:
             payload["target_commitish"] = target
-        release = api_json("POST", f"{api_base}/releases", token, payload)
+        release = api_json("POST", f"{repo_api}/releases", token, payload)
         if not isinstance(release, dict):
-            raise SystemExit("Forgejo release creation returned no release object")
+            raise SystemExit("GitHub release creation returned no release object")
         log(f"  release:     created {release.get('html_url') or tag}")
     else:
         if not isinstance(release, dict):
-            raise SystemExit("Forgejo release lookup returned an unexpected response")
+            raise SystemExit("GitHub release lookup returned an unexpected response")
         log(f"  release:     using existing {release.get('html_url') or tag}")
     release_id = release.get("id")
     if not isinstance(release_id, int):
-        raise SystemExit("Forgejo release response has no numeric id")
+        raise SystemExit("GitHub release response has no numeric id")
     existing = {
         asset.get("name"): asset.get("id")
         for asset in release.get("assets", [])
@@ -529,9 +526,13 @@ def publish_release(
         existing_id = existing.get(asset.name)
         if existing_id is not None:
             log(f"  asset:       replacing {asset.name}")
-            api_request("DELETE", f"{api_base}/releases/{release_id}/assets/{existing_id}", token)
+            api_request("DELETE", f"{repo_api}/releases/assets/{existing_id}", token)
         query = urllib.parse.urlencode({"name": asset.name})
-        result = upload_asset(f"{api_base}/releases/{release_id}/assets?{query}", token, asset)
+        result = upload_asset(
+            f"{upload_base}/repos/{repo}/releases/{release_id}/assets?{query}",
+            token,
+            asset,
+        )
         log(
             f"  asset:       uploaded {asset.name} -> "
             f"{result.get('browser_download_url') or '(no url)'}"
@@ -545,7 +546,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--publish",
         action="store_true",
-        help="create/update the Forgejo release and upload the built zips",
+        help="create/update the GitHub release and upload the built zips",
     )
     ap.add_argument("--tag", help="release tag when publishing (default: v<version>)")
     ap.add_argument("--notes-file", help="markdown file to use as the release body")
@@ -554,7 +555,7 @@ def main(argv: list[str] | None = None) -> int:
     publish_target = None
     if args.publish:
         token = release_token()
-        base_url, repo = forgejo_coordinates()
+        base_url, repo = github_coordinates()
         publish_target = (base_url, repo, token)
 
     if args.build_dll:

@@ -1,9 +1,9 @@
 # Local samples
 
-This folder is for local-only test audio. The audio and sidecars are ignored by
-git; only this README is tracked.
+This folder contains local-only test audio. Git ignores the audio and the
+sidecars. Git tracks only this README.
 
-The default set is 199 numbered copies of one royalty-free track:
+The default set has 199 numbered copies of one royalty-free track:
 
 ```text
 samples/flash_fm/1.mp3     samples/flash_fm/1.meta
@@ -11,7 +11,7 @@ samples/flash_fm/1.mp3     samples/flash_fm/1.meta
 samples/flash_fm/199.mp3   samples/flash_fm/199.meta
 ```
 
-Regenerate it with:
+To make the set again, run:
 
 ```sh
 python3 devtools/make_samples.py \
@@ -20,47 +20,50 @@ python3 devtools/make_samples.py \
   --out samples/flash_fm
 ```
 
-Each sidecar gives the copy a unique title, artist `ArctSound`, a generic
-120 BPM profile, a LOW/MEDIUM/HIGH energy curve, and intro/outro/DJ markers.
-The generic profile is deliberate: it is the simplest way to tell whether the
-per-track mood and beat timelines reach the animation path. Rewrite existing
-sidecars without touching the audio with:
+Each sidecar gives the copy a unique title, the artist `ArctSound`, a generic
+120 BPM profile, a `LOW`/`MEDIUM`/`HIGH` energy curve, and intro, outro, and DJ
+markers. The generic profile is intentional. It is the simplest way to test
+whether the per-track mood and beat timelines reach the animation path. To
+rewrite existing sidecars without audio changes, run:
 
 ```sh
 python3 devtools/update_sample_meta.py samples/flash_fm \
   --bpm 120 --intro 0.5 --outro 56.5 --energy 0,19,38 --dj 10,30
 ```
 
-Use a real analyzer later for musical BPM/beat sections. To build a prepared
-clone from a multi-station source tree (trim, fade, native loudness match, and
-missing sidecars), run:
+Use a real analyzer later for musical BPM and beat sections. To make a
+prepared copy from a multi-station source tree (with trim, fade, native
+loudness match, and missing sidecars), run:
 
 ```sh
 python3 tools/prepare_audio.py samples library-work/prepared-samples \
   --only flash_fm
 ```
 
-`samples/native_ref/*.wav` is the loudness reference used by default. Provide
-at least three reference WAVs so the auto target uses their median; with fewer
-than three the prepare tool uses its built-in -11.5 LUFS / -1.0 dBTP default.
+`samples/native_ref/*.wav` is the default loudness reference. Supply at least
+three reference WAV files. The auto target then uses their median. With fewer
+than three files, the prepare tool uses its built-in -11.5 LUFS / -1.0 dBTP
+default.
 
-Build the deployable bundle with:
+To build the deployable bundle, run:
 
 ```sh
 ./scripts/build-sample-bundle.sh
 ```
 
-The generated sample bundle is `library-work/sample-bundle/`; it is ignored and never committed. The clean plugin build is `dist/` (`./build.sh`), also ignored and generated on demand.
+The generated sample bundle is `library-work/sample-bundle/`. Git ignores it
+and it is never committed. The clean plugin build is in `dist/`. `./build.sh`
+generates it. Git also ignores it.
 
 ## Native reference
 
 `samples/native_ref/<leaf>/` holds local analysis copies of real native songs.
-They are never shipped. A reference contains the extracted `.awc`, a decoded
-`.wav`, an `.mp3`, the sidecar `.meta` (with `markers.beat_sections` and the
-expanded `markers.beats`), a raw `.native.json`, and a family-86/166
-`.config.json`.
+The release package does not include them. A reference has the extracted
+`.awc`, a decoded `.wav`, an `.mp3`, the `.meta` sidecar (with
+`markers.beat_sections` and the expanded `markers.beats`), a raw
+`.native.json`, and a family-86/166 `.config.json`.
 
-Regenerate one with:
+To make one reference again, run:
 
 ```sh
 python3 devtools/extract_native_reference.py \
@@ -74,5 +77,6 @@ python3 devtools/dump_native_config.py \
   --out samples/native_ref/go_easy/go_easy.config.json
 ```
 
-The native `BEAT` record value is a section beat count, not a per-beat pulse.
-See `docs/song-meta.md` for the measured construction and the consumer math.
+The native `BEAT` record value is a section beat count. It is not a per-beat
+pulse. See `docs/song-meta.md` for the measured construction and the consumer
+math.

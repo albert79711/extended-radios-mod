@@ -10,9 +10,10 @@ album and source, but gets:
     markers.outro     end marker before the file tail
     markers.dj        a couple of DJ markers
 
-This is the sidecar shape the normal builder consumes; the runtime bank
-overlay copies the resulting non-BEAT AWC events into the native child and
-generates the BEAT sections from the BPM.
+This is the sidecar shape that the builder consumes. The builder writes the
+marker records into the AWC `0xBD` stream and compiles them for the plugin
+index. If `beat_sections` is absent, the builder derives sparse sections from
+the BPM.
 
 Example:
 

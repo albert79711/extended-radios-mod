@@ -312,7 +312,7 @@ export function LibraryView({
     return () => {
       cancelled = true;
     };
-  }, [selectedFolder, boot.config.sourceDir, reloadTick]);
+  }, [selectedFolder, boot.config.sourceDir, reloadTick, boot.stock.generatedAt, boot.stock.verified]);
 
   useEffect(() => {
     let cancelled = false;

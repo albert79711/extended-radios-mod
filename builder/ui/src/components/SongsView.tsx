@@ -575,7 +575,7 @@ export function SongsView({
           className={mode === 'stock' ? 'active' : ''}
           onClick={() => setMode('stock')}
         >
-          Stock sharing
+          Stock songs
         </button>
       </div>
 

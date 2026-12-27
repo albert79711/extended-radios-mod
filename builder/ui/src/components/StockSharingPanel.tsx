@@ -58,7 +58,7 @@ export function StockSharingPanel({
     return () => {
       cancelled = true;
     };
-  }, [tick]);
+  }, [tick, boot.stock.generatedAt, boot.stock.verified]);
 
   const verifyStock = async () => {
     if (!boot.config.gameDir) {
@@ -166,20 +166,20 @@ export function StockSharingPanel({
         <div className="library-title-row">
           <div>
             <div className="title-row">
-              <h1>Stock sharing</h1>
+              <h1>Stock songs</h1>
               {sharing?.verified ? (
                 <>
-                  <span className="badge teal">{sharing.namedCount} named shared</span>
+                  <span className="badge teal">{sharing.namedCount} named</span>
                   {sharing.unnamedCount > 0 ? (
                     <span className="badge slate">{sharing.unnamedCount} unnamed</span>
                   ) : null}
-                  <span className="badge slate">cached native scan</span>
+                  <span className="badge slate">cached scan</span>
                 </>
               ) : null}
             </div>
             <div className="muted small">
-              Read from the cached native stock verification report. Shows stock slots that appear
-              in more than one station pool.
+              Stock songs shared by more than one station, including hidden venues. The list comes
+              from the cached stock scan; Verify stock refreshes it from your game folder.
               {sharing?.generatedAt ? ` · ${new Date(sharing.generatedAt).toLocaleString()}` : ''}
             </div>
           </div>
@@ -193,7 +193,7 @@ export function StockSharingPanel({
               {verifyBusy
                 ? <Spinner label="Verifying…" />
                 : sharing?.verified
-                  ? 'Refresh native scan'
+                  ? 'Refresh stock scan'
                   : 'Verify stock'}
             </button>
           </div>
@@ -202,7 +202,7 @@ export function StockSharingPanel({
 
       {error ? (
         <div className="songs-banner-wrap">
-          <Banner tone="error" title="Stock sharing could not be loaded">
+          <Banner tone="error" title="Stock songs could not be loaded">
             {error}
           </Banner>
         </div>
@@ -262,8 +262,8 @@ export function StockSharingPanel({
               </button>
             }
           >
-            Run stock verification once. The Songs page then reads the cached report and lists
-            which stock songs are shared by more than one station.
+            Run Verify stock to scan your game folder once. Shared stock songs and the stations
+            that play them will appear here.
           </EmptyState>
         </div>
       ) : sharing ? (
@@ -292,7 +292,7 @@ export function StockSharingPanel({
               }
             >
               {sharing.songs.length === 0
-                ? 'The cached report has no shared stock recordings.'
+                ? 'The cached scan found no stock songs shared by multiple stations.'
                 : 'Try another search or enable hidden stations / unnamed segments.'}
             </EmptyState>
           ) : (

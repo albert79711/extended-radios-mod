@@ -78,6 +78,7 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastIdRef = useRef(0);
   const toastTimers = useRef<number[]>([]);
+  const autoStockVerifyAttempted = useRef(false);
 
   const [build, setBuild] = useState<BuildLive>(EMPTY_BUILD);
   const [componentJobs, setComponentJobs] = useState<Record<string, ComponentProgressEvent>>({});
@@ -150,6 +151,37 @@ export default function App() {
   useEffect(() => {
     void loadInitial();
   }, [loadInitial]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    if (!boot || !boot.config.onboardingComplete) return;
+    if (!boot.config.gameDir?.trim()) return;
+    if (boot.stock.verified) return;
+    if (autoStockVerifyAttempted.current) return;
+    autoStockVerifyAttempted.current = true;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const status = await api.verifyStock({ refresh: false });
+        if (cancelled) return;
+        const summary = status.summary;
+        pushToast(
+          'success',
+          summary
+            ? `Stock verified: ${summary.nativeSlotVerifiedCount} verified slots, ${summary.nativeMemberCount} native members.`
+            : 'Stock verification complete.',
+        );
+        await refreshBootstrap(true);
+      } catch (err) {
+        if (!cancelled) {
+          pushToast('error', `Stock verification failed: ${errorMessage(err)}`);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [boot, pushToast, refreshBootstrap]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;

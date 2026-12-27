@@ -56,8 +56,10 @@ cargo run --manifest-path builder/Cargo.toml -p radios-cli -- build <library> \
 # library, install, uninstall, rollback, export-zip
 ```
 
-`radios-cli prepare` normalizes audio and writes missing/refreshed `.meta`
-sidecars. Source audio is never modified. Defaults match the previous tools:
+`radios-cli prepare` normalizes audio and writes missing/refreshed
+`<filename>.meta.json` sidecars (legacy `.meta` files are still read; build
+analysis also writes sidecars beside library songs). Source audio is never
+modified. Defaults match the previous tools:
 no trim/fade, loudness target `auto` (native reference median when at least
 three reference WAVs are available), and 120 kbps CBR Opus.
 

@@ -15,6 +15,7 @@ pub mod meta;
 pub mod native;
 pub mod plan;
 pub mod prepare;
+pub mod sidecar;
 pub mod stock;
 
 pub use media::CancelToken;

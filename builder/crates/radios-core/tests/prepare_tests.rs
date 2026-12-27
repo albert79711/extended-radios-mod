@@ -62,7 +62,7 @@ fn prepare_generated_tree_writes_outputs_sidecars_and_report() {
         assert!(result.error.is_none());
         let target_path = result.target.as_ref().unwrap();
         assert!(std::path::Path::new(target_path).is_file());
-        let meta_path = std::path::Path::new(target_path).with_extension("meta");
+        let meta_path = radios_core::sidecar::canonical(std::path::Path::new(target_path));
         assert!(meta_path.is_file());
         let meta: Value = serde_json::from_str(&fs::read_to_string(&meta_path).unwrap()).unwrap();
         assert!(meta["markers"]["bpm"].is_number());

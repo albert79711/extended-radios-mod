@@ -75,6 +75,66 @@ function songDuration(song: LibrarySong): number | null {
   return durationSecondsFromMs(song.durationMs ?? song.sidecar?.durationMs ?? null);
 }
 
+function jsonNumber(value: JsonValue | undefined): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function jsonText(value: JsonValue | undefined): string | null {
+  if (typeof value === 'string' && value.trim() !== '') return value;
+  if (Array.isArray(value)) {
+    const joined = value.filter((item): item is string => typeof item === 'string').join(', ');
+    return joined || null;
+  }
+  return null;
+}
+
+interface SidecarSummary {
+  title: string | null;
+  artist: string | null;
+  album: string | null;
+  durationMs: number | null;
+  bpm: number | null;
+  beatSections: number | null;
+  beats: number | null;
+  energy: number | null;
+  intro: number | null;
+  outro: number | null;
+  djCount: number | null;
+  source: string | null;
+}
+
+function sidecarSummary(value: JsonValue | null | undefined): SidecarSummary | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const obj = value as Record<string, JsonValue>;
+  const markersValue = obj.markers;
+  const markers =
+    markersValue && typeof markersValue === 'object' && !Array.isArray(markersValue)
+      ? (markersValue as Record<string, JsonValue>)
+      : null;
+  const durationS = jsonNumber(obj.duration_s);
+  const durationMs = jsonNumber(obj.duration_ms) ?? (durationS != null ? durationS * 1000 : null);
+  return {
+    title: jsonText(obj.title),
+    artist: jsonText(obj.artist ?? obj.artists),
+    album: jsonText(obj.album),
+    durationMs,
+    bpm: jsonNumber(obj.bpm) ?? (markers ? jsonNumber(markers.bpm) : null),
+    beatSections:
+      markers && Array.isArray(markers.beat_sections) ? markers.beat_sections.length : null,
+    beats: markers && Array.isArray(markers.beats) ? markers.beats.length : null,
+    energy: markers && Array.isArray(markers.energy) ? markers.energy.length : null,
+    intro: markers ? jsonNumber(markers.intro) : null,
+    outro: markers ? jsonNumber(markers.outro) : null,
+    djCount: markers && Array.isArray(markers.dj) ? markers.dj.length : null,
+    source: jsonText(obj.source),
+  };
+}
+
 export function LibraryView({
   boot,
   onNavigate,
@@ -266,6 +326,8 @@ export function LibraryView({
     () => view?.customRows.find((song) => song.relativePath === selectedPath) ?? null,
     [view, selectedPath],
   );
+
+  const sidecarMeta = useMemo(() => sidecarSummary(sidecarView?.value), [sidecarView]);
 
   const stockRowsFiltered = useMemo(() => {
     if (filter === 'custom') return [];
@@ -1064,6 +1126,66 @@ export function LibraryView({
                       )}
                       <span className="mono tiny muted break">{sidecarView?.sidecarPath ?? ''}</span>
                     </div>
+
+                    {sidecarView?.exists && sidecarMeta ? (
+                      <section className="drawer-section">
+                        <h3>Sidecar metadata</h3>
+                        <div className="song-facts sidecar-facts">
+                          <div>
+                            <span className="meta-label">Title</span>
+                            <span>{sidecarMeta.title ?? '—'}</span>
+                          </div>
+                          <div>
+                            <span className="meta-label">Artist</span>
+                            <span>{sidecarMeta.artist ?? '—'}</span>
+                          </div>
+                          <div>
+                            <span className="meta-label">Album</span>
+                            <span>{sidecarMeta.album || '—'}</span>
+                          </div>
+                          <div>
+                            <span className="meta-label">Duration</span>
+                            <span>
+                              {formatDuration(
+                                sidecarMeta.durationMs != null
+                                  ? durationSecondsFromMs(sidecarMeta.durationMs)
+                                  : null,
+                              )}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="meta-label">BPM</span>
+                            <span>{sidecarMeta.bpm != null ? sidecarMeta.bpm.toFixed(1) : '—'}</span>
+                          </div>
+                          <div>
+                            <span className="meta-label">Beat sections</span>
+                            <span>{sidecarMeta.beatSections ?? '—'}</span>
+                          </div>
+                          <div>
+                            <span className="meta-label">Energy events</span>
+                            <span>{sidecarMeta.energy ?? '—'}</span>
+                          </div>
+                          <div>
+                            <span className="meta-label">Intro / Outro</span>
+                            <span>
+                              {sidecarMeta.intro != null ? `${sidecarMeta.intro.toFixed(2)}s` : '—'}
+                              {' / '}
+                              {sidecarMeta.outro != null ? `${sidecarMeta.outro.toFixed(2)}s` : '—'}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="meta-label">DJ markers</span>
+                            <span>{sidecarMeta.djCount ?? '—'}</span>
+                          </div>
+                          {sidecarMeta.source ? (
+                            <div className="span-2">
+                              <span className="meta-label">Source tag</span>
+                              <span className="mono small break">{sidecarMeta.source}</span>
+                            </div>
+                          ) : null}
+                        </div>
+                      </section>
+                    ) : null}
 
                     <section className="drawer-section">
                       <h3>Metadata</h3>

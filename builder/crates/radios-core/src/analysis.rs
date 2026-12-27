@@ -2374,7 +2374,7 @@ pub fn minimal_meta_value(
     })
 }
 
-/// Analyze `prepared` and write a `<prepared stem>.meta` sidecar beside it,
+/// Analyze `prepared` and write its `<filename>.meta.json` sidecar beside it,
 /// optionally honoring a cancellation token.
 pub fn write_analyzed_meta_with_cancel(
     tools: &MediaTools,
@@ -2386,7 +2386,7 @@ pub fn write_analyzed_meta_with_cancel(
     let result = analyze_file_with_media(prepared, &options, tools, cancel)?;
     let tags = tools.probe_tags_lossy(source);
     let value = analyzed_meta_value(source, &result, &tags);
-    let target = prepared.with_extension("meta");
+    let target = crate::sidecar::canonical(prepared);
     write_json_file(&target, &value, 2)?;
     Ok(target)
 }
@@ -2412,7 +2412,7 @@ pub fn write_minimal_meta_with_cancel(
     let tags = tools.probe_tags_lossy(source);
     let duration = tools.probe_duration(prepared)?;
     let value = minimal_meta_value(source, duration, &tags, note);
-    let target = prepared.with_extension("meta");
+    let target = crate::sidecar::canonical(prepared);
     write_json_file(&target, &value, 2)?;
     Ok(target)
 }

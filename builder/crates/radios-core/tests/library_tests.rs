@@ -206,7 +206,7 @@ fn import_copies_without_overwrite_and_preserves_sidecar() {
     assert_eq!(fs::read(&first.destination).unwrap(), b"new-copy");
     assert_eq!(fs::read(&source).unwrap(), b"new-copy");
     assert_eq!(fs::read(station.join("Song.wav")).unwrap(), b"original");
-    let copied_meta = station.join("Song (2).meta");
+    let copied_meta = station.join("Song (2).wav.meta.json");
     assert_eq!(fs::read_to_string(&copied_meta).unwrap(), sidecar_text);
     assert_eq!(
         fs::read_to_string(source_dir.join("Song.meta")).unwrap(),
@@ -219,7 +219,7 @@ fn import_copies_without_overwrite_and_preserves_sidecar() {
         .find(|item| item.source.ends_with("Other.mp3"))
         .unwrap();
     assert!(station.join("Other.mp3").is_file());
-    assert!(station.join("Other.meta").is_file());
+    assert!(station.join("Other.mp3.meta.json").is_file());
     assert_eq!(result.imported.iter().filter(|item| item.source.ends_with("Other.mp3")).count(), 1);
     assert!(other.relative_path.ends_with("Other.mp3"));
 
@@ -287,9 +287,10 @@ fn sidecar_edit_validates_preserves_unknown_fields_and_creates() {
     .unwrap();
     assert!(edit.created);
     assert_eq!(edit.meta.title, "First");
-    let sidecar_path = audio.with_extension("meta");
+    let sidecar_path = radios_core::sidecar::canonical(&audio);
     assert!(sidecar_path.is_file());
     assert_eq!(edit.path, sidecar_path.to_string_lossy());
+    assert!(!audio.with_extension("meta").exists());
 
     let edit2 = edit_song_meta(
         &audio,

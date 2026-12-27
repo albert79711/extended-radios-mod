@@ -668,21 +668,14 @@ pub fn render_final(
 
 /// Candidate source sidecar locations for an audio file.
 pub fn meta_candidates(source: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::with_capacity(2);
-    out.push(source.with_extension("meta"));
-    if let Some(name) = source.file_name() {
-        let mut extended = name.to_os_string();
-        extended.push(".meta");
-        out.push(source.with_file_name(extended));
-    }
-    out
+    crate::sidecar::candidates(source)
 }
 
 /// Copy an existing source sidecar beside the prepared audio if absent.
 pub fn copy_meta(source: &Path, destination: &Path) -> Result<Option<PathBuf>> {
     for candidate in meta_candidates(source) {
         if candidate.is_file() {
-            let target = destination.with_extension("meta");
+            let target = crate::sidecar::canonical(destination);
             if !target.exists() {
                 if let Some(parent) = target.parent() {
                     fs::create_dir_all(parent)
@@ -867,7 +860,7 @@ pub fn process_one(
         result.status = "written".to_string();
     }
 
-    let meta_target = destination.with_extension("meta");
+    let meta_target = crate::sidecar::canonical(&destination);
     if options.analyze && options.reanalyze {
         match write_analyzed_meta_with_cancel(tools, source, &destination, cancel) {
             Ok(_) => {

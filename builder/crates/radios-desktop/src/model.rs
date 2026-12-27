@@ -607,7 +607,12 @@ pub fn initialize_library(path: &Path) -> Result<LibraryInitResult> {
     let mut created = 0usize;
     let mut existing = 0usize;
     for station in catalog_station_summaries() {
-        if station.folder.trim().is_empty() {
+        // Catalog-only groups such as bonus collections/sub-channels have no
+        // native station hash/namespace and cannot receive custom songs.
+        if station.folder.trim().is_empty()
+            || station.hash.is_none()
+            || station.namespace.is_none()
+        {
             continue;
         }
         let dir = root.join(&station.folder);
@@ -953,12 +958,18 @@ mod tests {
     fn initialize_library_creates_station_folders() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("new-library");
+        let supported: Vec<_> = catalog_station_summaries()
+            .into_iter()
+            .filter(|station| station.hash.is_some() && station.namespace.is_some())
+            .collect();
+        assert!(!supported.is_empty());
+        assert!(supported.len() < catalog_station_summaries().len());
         let result = initialize_library(&root).unwrap();
-        assert_eq!(result.created_stations, catalog_station_summaries().len());
+        assert_eq!(result.created_stations, supported.len());
         assert_eq!(result.existing_stations, 0);
         assert!(root.is_dir());
-        for summary in catalog_station_summaries() {
-            assert!(root.join(summary.folder).is_dir());
+        for summary in &supported {
+            assert!(root.join(&summary.folder).is_dir());
         }
         let again = initialize_library(&root).unwrap();
         assert_eq!(again.created_stations, 0);

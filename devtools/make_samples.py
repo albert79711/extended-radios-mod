@@ -8,9 +8,9 @@ song per file and the UI/log lines are easy to read.
     python3 devtools/make_samples.py --source source.mp3 \
         --count 199 --out samples/flash_fm
 
-Each `<n>.meta` sets a unique title and a HIGH energy marker at 0 s. That is a
-deliberate stress test for the per-track mood/beat path; change the sidecar if
-you want a more natural energy curve.
+Each `<n>.meta.json` sets a unique title and a HIGH energy marker at 0 s. That
+is a deliberate stress test for the per-track mood/beat path; change the
+sidecar if you want a more natural energy curve.
 """
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ def main() -> int:
             },
             "source": source.name,
         }
-        (out / f"{number}.meta").write_text(json.dumps(meta, indent=2) + "\n")
+        (out / f"{number}.meta.json").write_text(json.dumps(meta, indent=2) + "\n")
 
     print(f"wrote {args.count} samples ({out / (str(args.start) + suffix)} .. {out / (str(args.start + args.count - 1) + suffix)})")
     return 0

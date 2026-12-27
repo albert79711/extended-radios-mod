@@ -6,10 +6,12 @@ sidecars. Git tracks only this README.
 The default set has 199 numbered copies of one royalty-free track:
 
 ```text
-samples/flash_fm/1.mp3     samples/flash_fm/1.meta
+samples/flash_fm/1.mp3     samples/flash_fm/1.meta.json
 ...
-samples/flash_fm/199.mp3   samples/flash_fm/199.meta
+samples/flash_fm/199.mp3   samples/flash_fm/199.meta.json
 ```
+
+Legacy `.meta` names are also accepted by the builder.
 
 To make the set again, run:
 
@@ -59,7 +61,7 @@ generates it. Git also ignores it.
 
 `samples/native_ref/<leaf>/` holds local analysis copies of real native songs.
 The release package does not include them. A reference has the extracted
-`.awc`, a decoded `.wav`, an `.mp3`, the `.meta` sidecar (with
+`.awc`, a decoded `.wav`, an `.mp3`, the metadata sidecar (with
 `markers.beat_sections` and the expanded `markers.beats`), a raw
 `.native.json`, and a family-86/166 `.config.json`.
 

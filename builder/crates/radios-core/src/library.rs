@@ -1,7 +1,8 @@
 //! User music library scanning, import, sidecar editing and safe removal.
 //!
 //! The layout is `<library_root>/<station_folder>/<audio>` with per-song
-//! `<stem>.meta` sidecars. Supported suffixes match the prepare/build tools:
+//! `<filename>.meta.json` sidecars (legacy `.meta` names still read). Supported
+//! suffixes match the prepare/build tools:
 //! `.mp3`, `.flac`, `.wav`, `.ogg`, `.opus`, `.m4a`, `.aac`.
 
 use std::collections::{BTreeMap, HashSet};
@@ -19,7 +20,8 @@ use crate::meta::SongMeta;
 use crate::native::bundle::{
     BuildOptions, StationDesc, load_station_map, resolve_station, sanitize_leaf, station_slug,
 };
-use crate::prepare::{AUDIO_SUFFIXES, meta_candidates};
+use crate::prepare::AUDIO_SUFFIXES;
+use crate::sidecar;
 use crate::stock::cache::stock_cache_dir;
 use crate::stock::verify::{
     NativeStockReport, ProvenanceStatus, StationVerification, VerificationRow,
@@ -354,7 +356,7 @@ fn parse_sidecar(path: &Path, audio: &Path) -> SidecarMeta {
 }
 
 fn find_sidecar(audio: &Path) -> Option<PathBuf> {
-    meta_candidates(audio).into_iter().find(|path| path.is_file())
+    sidecar::find(audio)
 }
 
 #[derive(Debug, Default)]
@@ -1065,18 +1067,7 @@ fn collect_folder_audio(dir: &Path, out: &mut Vec<PathBuf>, skipped: &mut Vec<Im
 
 fn unique_destination(dir: &Path, filename: &str) -> (PathBuf, bool) {
     let candidate = dir.join(filename);
-    let occupied = |path: &Path| {
-        if path.exists() || path.with_extension("meta").exists() {
-            return true;
-        }
-        match (
-            path.parent(),
-            path.file_name().map(|name| name.to_string_lossy().into_owned()),
-        ) {
-            (Some(parent), Some(name)) => parent.join(format!("{name}.meta")).exists(),
-            _ => false,
-        }
-    };
+    let occupied = |path: &Path| path.exists() || sidecar::find(path).is_some();
     if !occupied(&candidate) {
         return (candidate, false);
     }
@@ -1216,11 +1207,8 @@ pub fn import_audio(
             continue;
         }
         let mut sidecar_dest: Option<PathBuf> = None;
-        if let Some(source_sidecar) = meta_candidates(&source)
-            .into_iter()
-            .find(|path| path.is_file())
-        {
-            let target_meta = destination.with_extension("meta");
+        if let Some(source_sidecar) = sidecar::find(&source) {
+            let target_meta = sidecar::canonical(&destination);
             if !target_meta.exists() {
                 match fs::copy(&source_sidecar, &target_meta) {
                     Ok(_) => sidecar_dest = Some(target_meta),
@@ -1282,9 +1270,9 @@ fn validate_single_sidecar(audio: &Path, value: &Value) -> Result<SongMeta> {
 }
 
 /// Canonical sidecar path for an audio file: existing candidate first, else
-/// `<stem>.meta`.
+/// `<filename>.meta.json`.
 pub fn sidecar_path_for_audio(audio: &Path) -> PathBuf {
-    find_sidecar(audio).unwrap_or_else(|| audio.with_extension("meta"))
+    sidecar::existing_or_canonical(audio)
 }
 
 pub fn read_song_sidecar(audio: &Path) -> Result<Option<(PathBuf, Value)>> {
@@ -1311,20 +1299,61 @@ fn write_sidecar_atomic(path: &Path, value: &Value) -> Result<()> {
 }
 
 /// Validate a single-song sidecar object through [`crate::meta`] and write it
-/// to the existing sidecar path (or `<stem>.meta` if absent). Unknown fields
-/// and key ordering are preserved because validation does not rewrite the
-/// caller's JSON object.
+/// to the canonical `<filename>.meta.json` path. Legacy sidecars are
+/// migrated by removing the old file after the new one is written. Unknown
+/// fields and key ordering are preserved because validation does not rewrite
+/// the caller's JSON object.
 pub fn write_song_sidecar(audio: &Path, value: &Value) -> Result<SidecarEdit> {
     let meta = validate_single_sidecar(audio, value)?;
-    let path = sidecar_path_for_audio(audio);
-    let created = !path.exists();
+    let existing = sidecar::find(audio);
+    let path = sidecar::canonical(audio);
+    let created = existing.is_none();
     write_sidecar_atomic(&path, value)?;
+    if let Some(old) = existing {
+        if old != path {
+            let _ = fs::remove_file(old);
+        }
+    }
     Ok(SidecarEdit {
         path: path.to_string_lossy().into_owned(),
         created,
         meta,
         value: value.clone(),
     })
+}
+
+/// Merge fresh analyzer output into any existing source sidecar (preserving
+/// existing title/artist/album and unknown fields), then write it to the
+/// canonical sidecar path beside the source audio.
+pub fn write_analyzed_sidecar(audio: &Path, fresh: &Value) -> Result<SidecarEdit> {
+    let existing = read_song_sidecar(audio).ok().flatten().map(|(_, value)| value);
+    let mut merged = match existing {
+        Some(Value::Object(map)) => map,
+        _ => Map::new(),
+    };
+    if let Some(fresh_obj) = fresh.as_object() {
+        for key in ["title", "artist", "album"] {
+            let keep_existing = merged.get(key).is_some_and(|value| match value {
+                Value::String(text) => !text.trim().is_empty(),
+                Value::Array(items) => !items.is_empty(),
+                _ => false,
+            });
+            if !keep_existing {
+                if let Some(value) = fresh_obj.get(key) {
+                    merged.insert(key.to_string(), value.clone());
+                }
+            }
+        }
+        for key in ["markers", "analysis", "duration_ms", "source"] {
+            if let Some(value) = fresh_obj.get(key) {
+                merged.insert(key.to_string(), value.clone());
+            }
+        }
+        if fresh_obj.get("generator").is_none() {
+            merged.remove("generator");
+        }
+    }
+    write_song_sidecar(audio, &Value::Object(merged))
 }
 
 /// Merge a patch object into a song sidecar (creating it when absent),
@@ -1334,7 +1363,7 @@ pub fn edit_song_meta(audio: &Path, patch: &Value) -> Result<SidecarEdit> {
     let Some(patch_obj) = patch.as_object() else {
         bail!("metadata patch must be a JSON object");
     };
-    let canonical = sidecar_path_for_audio(audio);
+    let canonical = sidecar::canonical(audio);
     let existing_path = find_sidecar(audio);
     let created = existing_path.is_none();
     let mut combined: Map<String, Value> = if let Some(path) = &existing_path {
@@ -1358,10 +1387,14 @@ pub fn edit_song_meta(audio: &Path, patch: &Value) -> Result<SidecarEdit> {
     }
     let value = Value::Object(combined);
     let meta = validate_single_sidecar(audio, &value)?;
-    let path = existing_path.unwrap_or(canonical);
-    write_sidecar_atomic(&path, &value)?;
+    write_sidecar_atomic(&canonical, &value)?;
+    if let Some(old) = existing_path {
+        if old != canonical {
+            let _ = fs::remove_file(old);
+        }
+    }
     Ok(SidecarEdit {
-        path: path.to_string_lossy().into_owned(),
+        path: canonical.to_string_lossy().into_owned(),
         created,
         meta,
         value,
@@ -1484,7 +1517,7 @@ pub fn remove_song(
         bail!("song must be inside a station folder: {}", canonical.display());
     }
     let mut files = vec![canonical.clone()];
-    for candidate in meta_candidates(&canonical) {
+    for candidate in sidecar::candidates(&canonical) {
         if candidate.is_file() && !files.contains(&candidate) {
             files.push(candidate);
         }

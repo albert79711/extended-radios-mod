@@ -1,9 +1,12 @@
 # Song metadata
 
-Per-song sidecars are `<stem>.meta` JSON files in the source or prepared tree.
-The builder app and `radios-cli prepare` generate them with the Rust analyzer
-(`radios-cli analyze`). `radios-cli build-prepared` also accepts batch metadata
-when it builds the combined native resources.
+Per-song sidecars are JSON files named `<audio filename>.meta.json` beside the
+song (for example `Track.mp3.meta.json`). Legacy `<stem>.meta` and
+`<filename>.meta` sidecars are still read and are renamed to the canonical
+name when saved, analyzed, or included in a build. The builder app and
+`radios-cli prepare` generate them with the Rust analyzer (`radios-cli
+analyze`). `radios-cli build-prepared` also accepts batch metadata when it
+builds the combined native resources.
 
 ## Sidecar fields
 

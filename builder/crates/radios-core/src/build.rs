@@ -33,6 +33,7 @@ use crate::plan::{
 use crate::prepare::{
     self, DEFAULT_TARGET_LUFS, DEFAULT_TARGET_TP, PrepareOptions, TargetValue, is_minimal_meta,
 };
+use crate::sidecar;
 use crate::stock::{self, EnsureStockOptions};
 
 pub const LAST_BUILD_FORMAT: &str = "extended-radios.last-build/1";
@@ -384,13 +385,10 @@ fn prune_prepared_tree(prepared_root: &Path, planned: &[PlanSong]) -> Result<()>
         let audio_rel = format!("{}/{}", song.station_folder, song.filename);
         allowed.insert(audio_rel);
         let audio_path = prepared_root.join(&song.station_folder).join(&song.filename);
-        let meta_name = audio_path
-            .with_extension("meta")
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        if !meta_name.is_empty() {
-            allowed.insert(format!("{}/{}", song.station_folder, meta_name));
+        for candidate in sidecar::candidates(&audio_path) {
+            if let Some(name) = candidate.file_name() {
+                allowed.insert(format!("{}/{}", song.station_folder, name.to_string_lossy()));
+            }
         }
     }
     if !prepared_root.is_dir() {
@@ -569,9 +567,10 @@ fn prepare_stage(
                                 format!("cannot create directory {}", parent.display())
                             })?;
                         }
-                        let meta_path = destination.with_extension("meta");
-                        if meta_path.exists() {
-                            let _ = fs::remove_file(&meta_path);
+                        for candidate in sidecar::candidates(&destination) {
+                            if candidate.is_file() {
+                                let _ = fs::remove_file(&candidate);
+                            }
                         }
                         prepare::process_one(
                             &source,
@@ -773,6 +772,34 @@ struct AnalyzeTaskOutcome {
     last_song: Option<LastBuildSong>,
 }
 
+/// Write the analyzed metadata back beside the source library song (merging
+/// existing title/artist edits) and keep the prepared copy in sync for the
+/// bundle builder.
+fn mirror_sidecar_to_source(
+    source_audio: &Path,
+    prepared_audio: &Path,
+    prepared_sidecar: &Path,
+) -> Result<()> {
+    let raw = fs::read_to_string(prepared_sidecar)
+        .with_context(|| format!("cannot read {}", prepared_sidecar.display()))?;
+    let fresh: Value = serde_json::from_str(&raw)
+        .map_err(|err| anyhow!("cannot parse {}: {err}", prepared_sidecar.display()))?;
+    let edit = crate::library::write_analyzed_sidecar(source_audio, &fresh)?;
+    let source_sidecar = PathBuf::from(&edit.path);
+    let prepared_target = sidecar::canonical(prepared_audio);
+    if source_sidecar != prepared_target {
+        let bytes = fs::read(&source_sidecar)
+            .with_context(|| format!("cannot read {}", source_sidecar.display()))?;
+        if let Some(parent) = prepared_target.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        fs::write(&prepared_target, bytes)
+            .with_context(|| format!("cannot write {}", prepared_target.display()))?;
+    }
+    sidecar::remove_legacy_sidecars(prepared_audio);
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn analyze_song_task(
     index: usize,
@@ -840,7 +867,11 @@ fn analyze_song_task(
     let destination = prepared_root
         .join(&song.station_folder)
         .join(&song.filename);
-    let meta_path = destination.with_extension("meta");
+    // Move legacy `.meta` files to the canonical `<filename>.meta.json` name
+    // when encountered during a build.
+    let _ = sidecar::migrate_legacy_to_canonical(&source);
+    let _ = sidecar::migrate_legacy_to_canonical(&destination);
+    let meta_path = sidecar::canonical(&destination);
     let mut meta_state: Option<String> = None;
     let mut analyzed = false;
     let mut status = "reused".to_string();
@@ -896,7 +927,25 @@ fn analyze_song_task(
                 || !source_has_sidecar);
         if want_analyze {
             match write_analyzed_meta_with_cancel(tools, &source, &destination, cancel) {
-                Ok(_) => {
+                Ok(prepared_sidecar) => {
+                    if let Err(err) =
+                        mirror_sidecar_to_source(&source, &destination, &prepared_sidecar)
+                    {
+                        let warning = format!(
+                            "{}/{}: could not write library sidecar: {err:#}",
+                            song.station_folder, song.filename
+                        );
+                        out.warnings.push(warning.clone());
+                        emit(
+                            sink,
+                            log,
+                            BuildEvent::warning(
+                                BuildStage::Analyze,
+                                warning,
+                                Some(song.relative_path.clone()),
+                            ),
+                        );
+                    }
                     analyzed = true;
                     out.analyzed += 1;
                     out.sidecars_refreshed += 1;
@@ -935,7 +984,27 @@ fn analyze_song_task(
                             &note,
                             cancel,
                         ) {
-                            Ok(_) => {
+                            Ok(prepared_sidecar) => {
+                                if let Err(err) = mirror_sidecar_to_source(
+                                    &source,
+                                    &destination,
+                                    &prepared_sidecar,
+                                ) {
+                                    let warning = format!(
+                                        "{}/{}: could not write library sidecar: {err:#}",
+                                        song.station_folder, song.filename
+                                    );
+                                    out.warnings.push(warning.clone());
+                                    emit(
+                                        sink,
+                                        log,
+                                        BuildEvent::warning(
+                                            BuildStage::Analyze,
+                                            warning,
+                                            Some(song.relative_path.clone()),
+                                        ),
+                                    );
+                                }
                                 out.sidecars_refreshed += 1;
                                 meta_state = Some("minimal".to_string());
                             }
@@ -1016,6 +1085,11 @@ fn analyze_song_task(
 
     let prepared_audio_exists = destination.is_file();
     if let Some(source_hash) = &song.source_sha256 {
+        // Analysis may have just written or migrated the source sidecar; store
+        // its new hash so the next plan reuses it instead of refreshing again.
+        let sidecar_sha256 = source_sidecar_path(&source)
+            .and_then(|path| crate::plan::sha256_file(&path).ok())
+            .or_else(|| song.sidecar_sha256.clone());
         let entry = PrepareCacheEntry {
             relative_path: song.relative_path.clone(),
             station_folder: song.station_folder.clone(),
@@ -1024,7 +1098,7 @@ fn analyze_song_task(
             source_sha256: source_hash.clone(),
             source_size: song.source_size,
             source_modified_ns: song.source_modified_ns,
-            sidecar_sha256: song.sidecar_sha256.clone(),
+            sidecar_sha256,
             prepared_audio_exists,
             meta_state: meta_state.clone(),
         };

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Rewrite the generated sample sidecars with a richer marker profile.
 
-The audio files are left untouched. Each `<n>.meta` keeps its title, artist,
-album and source, but gets:
+The audio files are left untouched. Each `<n>.meta.json` (or legacy
+`<n>.meta`) keeps its title, artist, album and source, but gets:
 
     markers.bpm       explicit tempo for the beat-section generator
     markers.energy    LOW/MEDIUM/HIGH timeline
@@ -44,7 +44,7 @@ def parse_numbers(text: str) -> list[float]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("folder", help="folder containing *.meta sidecars")
+    ap.add_argument("folder", help="folder containing *.meta.json or legacy *.meta sidecars")
     ap.add_argument(
         "--analysis",
         help="JSON fragment from the builder analyzer; use its markers instead of the generic profile",
@@ -78,7 +78,8 @@ def main() -> int:
             raise SystemExit(f"{args.analysis} has no markers object")
 
     count = 0
-    for path in sorted(folder.glob("*.meta")):
+    sidecars = sorted(set(folder.glob("*.meta.json")) | set(folder.glob("*.meta")))
+    for path in sidecars:
         try:
             meta = json.loads(path.read_text())
         except Exception as exc:

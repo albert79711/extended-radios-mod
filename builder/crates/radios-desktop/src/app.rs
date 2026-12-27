@@ -15,7 +15,7 @@ use radios_core::library::{self, ImportResult, LibrarySnapshot, StationView};
 use radios_core::stock;
 use radios_core::{BuildEvent, BuildResult, CancelToken};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::model::{self, UiConfig};
@@ -611,35 +611,7 @@ async fn analyze_song(state: State<'_, AppState>, path: String) -> CmdResult<Ana
             analysis::analyze_file_with_media(&audio, &AnalysisOptions::sidecar(), &tools, None)?;
         let tags = tools.probe_tags_lossy(&audio);
         let fresh = analysis::analyzed_meta_value(&audio, &analyzed, &tags);
-        let fresh_obj = fresh.as_object().cloned().unwrap_or_default();
-        let existing = match library::read_song_sidecar(&audio) {
-            Ok(Some((_, value))) => value,
-            _ => Value::Null,
-        };
-        let mut merged = match existing {
-            Value::Object(map) => map,
-            _ => Map::new(),
-        };
-        for key in ["title", "artist", "album"] {
-            let keep_existing = merged.get(key).is_some_and(|value| match value {
-                Value::String(text) => !text.trim().is_empty(),
-                Value::Array(items) => !items.is_empty(),
-                _ => false,
-            });
-            if !keep_existing {
-                if let Some(value) = fresh_obj.get(key) {
-                    merged.insert(key.to_string(), value.clone());
-                }
-            }
-        }
-        for key in ["markers", "analysis", "duration_ms", "source"] {
-            if let Some(value) = fresh_obj.get(key) {
-                merged.insert(key.to_string(), value.clone());
-            }
-        }
-        merged.remove("generator");
-        let value = Value::Object(merged);
-        let edit = library::write_song_sidecar(&audio, &value)?;
+        let edit = library::write_analyzed_sidecar(&audio, &fresh)?;
         let notes = analyzed
             .analysis
             .get("notes")

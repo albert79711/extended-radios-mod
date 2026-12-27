@@ -691,16 +691,9 @@ pub fn collect_songs(
         taken.insert(leaf.clone());
         used.insert(leaf.clone());
 
-        let mut meta_path = path.with_extension("meta");
-        if !meta_path.is_file() {
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            meta_path = path.with_file_name(format!("{name}.meta"));
-        }
-        let meta_obj = if meta_path.is_file() {
-            let raw = fs::read_to_string(&meta_path)
+        let meta_path = crate::sidecar::find(&path);
+        let meta_obj = if let Some(meta_path) = &meta_path {
+            let raw = fs::read_to_string(meta_path)
                 .map_err(|err| anyhow!("bad metadata {}: {err}", meta_path.display()))?;
             let data: Value = serde_json::from_str(&raw)
                 .map_err(|err| anyhow!("bad metadata {}: {err}", meta_path.display()))?;
@@ -766,11 +759,7 @@ pub fn collect_songs(
         songs.push(SongInput {
             leaf,
             audio: path,
-            meta_path: if meta_path.is_file() {
-                Some(meta_path)
-            } else {
-                None
-            },
+            meta_path,
             entry,
             source_duration_s: duration_s,
             text_id: None,
@@ -924,7 +913,7 @@ fn encode_song(song: &EncodeTask, options: &BuildOptions) -> Result<(f64, usize,
     let mut warnings = Vec::new();
     if song.meta_missing {
         warnings.push(format!(
-            "{}: no .meta sidecar; filename/Unknown fallback used",
+            "{}: no metadata sidecar; filename/Unknown fallback used",
             song.leaf
         ));
     }

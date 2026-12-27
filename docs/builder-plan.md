@@ -23,7 +23,8 @@ CI integration required in this pass.
   extract and parse the stock audio-config resources from the user's game folder
   to verify/join local records, cached under `data/cache/stock/`. Browsing
   works without a game folder.
-- **Custom songs:** keep today's `<library>/<station>/<audio>` + `.meta` layout.
+- **Custom songs:** keep today's `<library>/<station>/<audio>` layout with
+  `<filename>.meta.json` sidecars (legacy `.meta` still read).
   Drag/drop and "Add music" copy files into the chosen station folder (never
   overwrite); originals are untouched.
 - **Build/install:** Build always writes a bundle folder. Provide one-click

@@ -78,10 +78,12 @@ steps:
   median of `samples/native_ref/**/*.wav` when at least three references
   exist. Otherwise it uses the built-in -11.5 LUFS / -1.0 dBTP default.
 - It writes a 48 kHz stereo copy in the same container format.
-- It copies an existing `<stem>.meta` sidecar. It refreshes only a stored
-  duration.
-- It generates a missing `.meta` file with the Rust analyzer. The file has
-  sparse `beat_sections` and mood and DJ markers.
+- It reads existing metadata sidecars (new `<filename>.meta.json` or legacy
+  `.meta` names) and refreshes only a stored duration.
+- It generates a missing metadata sidecar with the Rust analyzer. The file has
+  sparse `beat_sections` and mood and DJ markers. Build analysis also writes
+  the analyzed sidecar beside the source song so the Library view shows its
+  parsed title, artist, duration, and markers.
 
 Use `--no-analyze` to keep missing sidecars absent. Use `--reanalyze` to
 refresh sidecars without audio encoding. Use `--overwrite` to prepare existing
@@ -90,8 +92,9 @@ audio again.
 ## Sidecars
 
 A sidecar is optional. Without one, the builder uses the filename and an
-unknown artist. For good mood, beat, and dance behavior, add a `<stem>.meta`
-file or let the analyzer write one. A sidecar is a JSON object with optional
+unknown artist. For good mood, beat, and dance behavior, add a
+`<filename>.meta.json` file or let the analyzer write one. Legacy `.meta` files
+are still accepted. A sidecar is a JSON object with optional
 `title`, `artist`, `album`, and a `markers` block (`bpm`, `beats`,
 `beat_sections`, `energy`, `intro`, `outro`, `dj`). See
 [`docs/song-meta.md`](../../docs/song-meta.md) for the full schema and marker

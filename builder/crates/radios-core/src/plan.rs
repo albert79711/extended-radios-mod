@@ -221,29 +221,29 @@ pub fn plan_changes(
     let mut error_count = 0usize;
 
     for station in &snapshot.stations {
+        let has_songs = !station.songs.is_empty();
         if !station.recognized {
-            warnings.push(format!(
-                "{}: unrecognized station folder skipped ({})",
-                station.folder,
-                station
-                    .warnings
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| "no station map".to_string())
-            ));
+            if has_songs {
+                warnings.push(format!(
+                    "{}: unrecognized station folder skipped; move songs to a recognized station folder or add a station.json mapping",
+                    station.folder
+                ));
+            }
             continue;
         }
         if options.flat_station.is_none() && !effective_station_filter(options, &station.folder) {
             continue;
         }
         if station.kind == "talk" && !allow_talk {
-            warnings.push(format!(
-                "{}: talk station skipped; its music group is not 0xB2",
-                station.folder
-            ));
+            if has_songs {
+                warnings.push(format!(
+                    "{}: talk station skipped; its music group is not 0xB2",
+                    station.folder
+                ));
+            }
             continue;
         }
-        if station.kind == "premixed" {
+        if station.kind == "premixed" && has_songs {
             warnings.push(format!(
                 "{}: premixed station; an extra music wrapper is experimental",
                 station.folder
@@ -255,7 +255,8 @@ pub fn plan_changes(
                 .join(&station.folder)
                 .join(&song.filename);
             let prepared_audio_exists = prepared_audio.is_file();
-            let prepared_meta = prepared_audio.with_extension("meta");
+            let prepared_meta = crate::sidecar::find(&prepared_audio)
+                .unwrap_or_else(|| crate::sidecar::canonical(&prepared_audio));
             let prepared_meta_exists = prepared_meta.is_file();
             let entry = cache_valid
                 .then(|| cache.entries.get(&song.relative_path))

@@ -62,7 +62,7 @@ prepare OPTIONS:
     --target-tp <DBTP|auto>   True-peak limit (default: auto)
     --target-lra <LU>         Loudness range target (default: 11)
     --reference-dir <DIR>     Native reference folder for auto targets
-    --analyze / --no-analyze  Generate missing .meta sidecars (default: analyze)
+    --analyze / --no-analyze  Generate missing metadata sidecars (default: analyze)
     --reanalyze               Replace existing sidecars with fresh analysis
     --jobs <N>                Parallel files; 0 = auto (default: 0)
     --dry-run                 List files without writing output
@@ -86,7 +86,7 @@ analyze OPTIONS:
     --components-dir <DIR>    Managed components folder containing ffmpeg/
 
 build-prepared OPTIONS:
-    --target <DIR>            Prepared tree with <station>/<audio> + .meta sidecars
+    --target <DIR>            Prepared tree with <station>/<audio> + .meta.json sidecars
     --out <DIR>               Output bundle folder (must be outside --target)
     --stock-dir <DIR>         Folder with decoded family86.bin and family166.bin
     --family86 <FILE>         Decoded family-86 resource (overrides --stock-dir)
@@ -145,7 +145,7 @@ build OPTIONS:
     --target-tp <DBTP|auto>   True peak limit
     --target-lra <LU>         Loudness range target
     --reference-dir <DIR>     Native reference folder
-    --analyze / --no-analyze  Generate missing .meta sidecars (default analyze)
+    --analyze / --no-analyze  Generate missing metadata sidecars (default analyze)
     --reanalyze               Reanalyze prepared sidecars
     --jobs <N>                Parallel jobs (0 = auto)
     --ffmpeg <FILE>           Explicit ffmpeg executable

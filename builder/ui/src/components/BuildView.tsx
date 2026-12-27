@@ -496,7 +496,7 @@ export function BuildView({
                 </div>
               </div>
             ) : null}
-            {planView.warnings.length > 0 ? (
+            {!result && planView.warnings.length > 0 ? (
               <div className="warning-box">
                 {planView.warnings.map((warning) => (
                   <div key={warning} className="small warn-text">

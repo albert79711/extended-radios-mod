@@ -94,9 +94,34 @@ fn build_library_end_to_end_prepares_analyzes_builds_and_reuses() {
     assert_eq!(manifest["songs"].as_array().unwrap().len(), 1);
     assert_eq!(manifest["songs"][0]["name"], "tiny");
 
-    // Prepared tree and cache exist outside the source library.
+    // Prepared tree and cache exist outside the source library. Analysis also
+    // writes metadata back beside the source song using the canonical name.
     assert!(data.join("work/prepared/flash_fm/tiny.wav").is_file());
-    assert!(data.join("work/prepared/flash_fm/tiny.meta").is_file());
+    assert!(
+        data.join("work/prepared/flash_fm/tiny.wav.meta.json")
+            .is_file()
+    );
+    assert!(station.join("tiny.wav.meta.json").is_file());
+    let source_meta: Value = serde_json::from_str(
+        &fs::read_to_string(station.join("tiny.wav.meta.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(source_meta["title"].is_string());
+    assert!(source_meta["artist"].is_string());
+    assert!(source_meta["markers"].is_object());
+    let scanned = radios_core::library::scan_library(&library).unwrap();
+    let scanned_song = &scanned.stations[0].songs[0];
+    assert_eq!(scanned_song.title.as_deref(), source_meta["title"].as_str());
+    assert_eq!(scanned_song.artist.as_deref(), source_meta["artist"].as_str());
+    let reuse_plan = radios_core::plan::plan_changes(
+        &library,
+        &data.join("work"),
+        &request.prepare,
+        false,
+    )
+    .unwrap();
+    assert_eq!(reuse_plan.reuse_count, 1);
+    assert_eq!(reuse_plan.refresh_meta_count, 0);
     assert!(data.join("work/prepared-cache.json").is_file());
     assert!(data.join("work/awc/flash_fm/tiny.awc").is_file());
     assert!(data.join("work/last_build.json").is_file());
@@ -146,8 +171,10 @@ fn build_library_end_to_end_prepares_analyzes_builds_and_reuses() {
         }
     )));
 
-    // Second run: unchanged audio is reused, a changed source sidecar triggers
-    // a metadata refresh (audio still reused) and the new title reaches bundle.
+    // Second run: unchanged audio is reused, a changed legacy source sidecar
+    // triggers a metadata refresh (audio still reused), migrates to the
+    // canonical name, and the new title reaches bundle.
+    fs::remove_file(station.join("tiny.wav.meta.json")).unwrap();
     fs::write(
         station.join("tiny.meta"),
         serde_json::to_string_pretty(&serde_json::json!({
@@ -174,6 +201,8 @@ fn build_library_end_to_end_prepares_analyzes_builds_and_reuses() {
     let manifest2: Value =
         serde_json::from_str(&fs::read_to_string(out_dir.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest2["songs"][0]["title"], "Changed Title");
+    assert!(station.join("tiny.wav.meta.json").is_file());
+    assert!(!station.join("tiny.meta").exists());
 
     // Third run with no source changes reuses everything.
     let third = build_library(&request, None, None);

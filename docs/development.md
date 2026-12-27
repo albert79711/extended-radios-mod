@@ -160,17 +160,21 @@ python3 scripts/build-release.py
 
 The output is under `release/`:
 
-- `extended-radios-mod-<version>.zip`
-- `extended-radios-builder-<version>.zip`
-- `radios-builder/` folder
+- `extended-radios-<version>.zip`
+- `extended-radios-<version>/` folder
 
-Do not add `--publish` for a local check. The release workflow runs the same
-steps with `--build-dll --build-builder --publish`.
+The zip has one top-level folder with these files:
 
-The builder zip contains the portable Windows executable, `README.txt`, and
-`LICENSE`. The mod zip contains `plugins/extended-radios.asi` and
-`plugins/extended-radios.ini`. `scripts/build-builder.sh` needs npm and Rust.
-On Linux or macOS, it also needs `cargo-xwin`.
+- `extended-radios.asi`
+- `extended-radios.ini`
+- `extended-radios-builder.exe`
+- `README.txt`
+- `LICENSE`
+
+The release snippet and `README.txt` contain the same instructions. Do not add
+`--publish` for a local check. The release workflow runs the same steps with
+`--build-dll --build-builder --publish`. `scripts/build-builder.sh` needs npm
+and Rust. On Linux or macOS, it also needs `cargo-xwin`.
 
 ## Guidelines
 

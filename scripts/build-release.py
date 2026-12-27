@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the release builder folder/zips locally or publish them.
+"""Build the release zip locally or publish it.
 
 Run after building the plugin (``./build.sh``) and the portable builder
 (``./scripts/build-builder.sh``):
@@ -19,16 +19,16 @@ FORGEJO_URL and FORGEJO_REPO.
 Output:
 
     release/
-      extended-radios-builder-<version>.zip
-      extended-radios-mod-<version>.zip
-      radios-builder/
-        radios-builder.exe
+      extended-radios-<version>.zip
+      extended-radios-<version>/
+        extended-radios.asi
+        extended-radios.ini
+        extended-radios-builder.exe
         README.txt
         LICENSE
 
-The builder folder contains the portable desktop app. The app creates its
-data folder beside the executable on first run. The mod zip contains the VISE
-plugin and INI files under ``plugins/``.
+The zip has one top-level folder. The folder holds the VISE plugin, its INI
+file, the portable desktop app, the release instructions, and the license.
 """
 from __future__ import annotations
 
@@ -80,45 +80,31 @@ def write_text(path: Path, text: str, *, crlf: bool = False) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def builder_readme_text(version: str) -> str:
-    return f"""Extended Radios Builder {version}
+def release_memo(version: str) -> str:
+    return f"""Extended Radios {version}
 
-This folder contains the portable Extended Radios Builder for Windows x64.
+1. Install VISE for the supported title build 1.0.2.1:
+   https://github.com/letilav0/VISE
+2. Extract the zip contents anywhere.
+3. Run extended-radios-builder.exe. The app walks you through mod and
+   library installation.
 
-1. Start the builder
-   Run radios-builder.exe.
-
-2. First run
-   Select a music library folder, a title folder, and a VISE runner folder.
-   The builder creates a data folder beside the executable. If the folder is
-   read-only, it uses the per-user data folder instead.
-
-3. Add songs
-   Add audio files to station folders in the library. You can also import
-   songs in the Library view.
-
-4. Prepare and build
-   Install or select FFmpeg and FFprobe in the Components view if needed.
-   Run the build in the Build view. The builder writes a VISE bundle.
-
-5. Install
-   In the Install view, select the VISE runner folder and install the bundle.
-   Keep enable_plugin_watch = false in vise.ini.
-
-Requirements
-- Windows x64.
-- VISE runner for the supported title build 1.0.2.1.
-- FFmpeg and FFprobe: install from Components or select an existing folder.
-
-The builder embeds the plugin, the INI file, and the stock catalog. It does not
-include music files or title data. License: GPL-3.0-or-later (see LICENSE).
+Keep enable_plugin_watch = false in vise.ini.
 """
 
 
-def build_builder_tree(builder: Path, version: str, builder_exe: Path) -> None:
-    if builder.exists():
-        shutil.rmtree(builder)
-    builder.mkdir(parents=True)
+def build_release_tree(folder: Path, version: str, builder_exe: Path) -> None:
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True)
+
+    for name in ("extended-radios.asi", "extended-radios.ini"):
+        source = ROOT / "dist" / name
+        if not source.is_file() or source.stat().st_size == 0:
+            raise SystemExit(
+                f"missing clean plugin file {source}; run ./build.sh first"
+            )
+        shutil.copy2(source, folder / name)
 
     if not builder_exe.is_file() or builder_exe.stat().st_size == 0:
         raise SystemExit(
@@ -126,24 +112,12 @@ def build_builder_tree(builder: Path, version: str, builder_exe: Path) -> None:
         )
     if builder_exe.read_bytes()[:2] != b"MZ":
         raise SystemExit(f"portable builder is not a Windows executable: {builder_exe}")
-    shutil.copy2(builder_exe, builder / "radios-builder.exe")
+    shutil.copy2(builder_exe, folder / "extended-radios-builder.exe")
 
-    write_text(builder / "README.txt", builder_readme_text(version), crlf=True)
+    write_text(folder / "README.txt", release_memo(version), crlf=True)
     license_path = ROOT / "LICENSE"
     if license_path.is_file():
-        shutil.copy2(license_path, builder / "LICENSE")
-
-
-def write_mod_zip(dist: Path, zip_path: Path) -> str:
-    if zip_path.exists():
-        zip_path.unlink()
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-        for name in ("extended-radios.asi", "extended-radios.ini"):
-            source = dist / name
-            if not source.is_file() or source.stat().st_size == 0:
-                raise SystemExit(f"missing plugin file {source}; run ./build.sh first")
-            archive.write(source, f"plugins/{name}")
-    return hashlib.sha256(zip_path.read_bytes()).hexdigest()
+        shutil.copy2(license_path, folder / "LICENSE")
 
 
 def write_zip(folder: Path, zip_path: Path, arc_root: str) -> str:
@@ -374,20 +348,7 @@ def upload_asset(url: str, token: str, path: Path) -> dict:
 
 
 def default_release_body(version: str) -> str:
-    return f"""Extended Radios {version}
-
-Assets:
-- `extended-radios-mod-{version}.zip` — extract the plugin into your VISE runner folder.
-- `extended-radios-builder-{version}.zip` — portable `radios-builder` folder for building and installing station libraries.
-
-Quick start:
-1. Extract `radios-builder` and run `radios-builder.exe`.
-2. Select the music library, title folder, and VISE runner folder.
-3. Add songs in the Library view and build the bundle.
-4. Install the bundle from the Install view.
-
-For the supported title build 1.0.2.1. See the repository README for requirements.
-"""
+    return release_memo(version)
 
 
 def publish_release(
@@ -618,7 +579,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--publish",
         action="store_true",
-        help="create/update the selected GitHub or Forgejo release and upload the built zips",
+        help="create/update the selected GitHub or Forgejo release and upload the built zip",
     )
     ap.add_argument(
         "--backend",
@@ -657,22 +618,19 @@ def main(argv: list[str] | None = None) -> int:
     version = read_version()
     out_dir = Path(args.out_dir).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    builder = out_dir / "radios-builder"
+    folder_name = f"extended-radios-{version}"
+    folder = out_dir / folder_name
     builder_exe = Path(args.builder_exe).expanduser().resolve()
-    log(f"== assembling {builder}")
-    build_builder_tree(builder, version, builder_exe)
+    log(f"== assembling {folder}")
+    build_release_tree(folder, version, builder_exe)
 
-    zip_path = out_dir / f"extended-radios-builder-{version}.zip"
-    digest = write_zip(builder, zip_path, "radios-builder")
-    mod_zip = out_dir / f"extended-radios-mod-{version}.zip"
-    mod_digest = write_mod_zip(ROOT / "dist", mod_zip)
-    count = sum(1 for path in builder.rglob("*") if path.is_file())
-    log(f"== built radios-builder {version}: {count} files")
-    log(f"  folder:      {builder}")
-    log(f"  builder zip: {zip_path}")
-    log(f"  builder sha: {digest}")
-    log(f"  mod zip:     {mod_zip}")
-    log(f"  mod sha:     {mod_digest}")
+    zip_path = out_dir / f"{folder_name}.zip"
+    digest = write_zip(folder, zip_path, folder_name)
+    count = sum(1 for path in folder.rglob("*") if path.is_file())
+    log(f"== built {folder_name}: {count} files")
+    log(f"  folder:  {folder}")
+    log(f"  zip:     {zip_path}")
+    log(f"  sha256:  {digest}")
     if publish_target is not None:
         backend, base_url, repo, token = publish_target
         tag = args.tag or f"v{version}"
@@ -687,7 +645,7 @@ def main(argv: list[str] | None = None) -> int:
             token,
             version,
             tag,
-            [zip_path, mod_zip],
+            [zip_path],
             notes_file,
         )
         log(f"== published {tag}")

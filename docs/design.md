@@ -47,17 +47,23 @@ and append only new records and tables. Stock songs therefore remain.
    | `0x018718E0` | `0xBD` marker parser | Substitutes the song's compiled marker child (TRACKID, mood, and BEAT) for the parse call. Restores the original bytes after the call. If no write slot is available, it injects the TRACKID and beat vectors instead. |
    | `0x02462C30` | radio text-id getter | Maps the active program current track slot (`program+0x2F8 -> track+8`) to the custom song `text_id`. Records the resolved song for the native getter hooks. |
    | `0x04C0BBD0` / `0x04C0BD00` | native radio song and artist getters | Call the original getter, then return the custom song title and artist label hash |
-   | `0x043B23B0` | stream block schedule | Corrects the duration-end event fallback. Guards the first scheduled block when it lands on the last block. Logs event time, block count, table state, predicted block, and appended sounds. |
-   | `0x011CA840` | block-sound create | Logs custom block creation. Rewrites a wrong last-block argument before the sound is built. |
+   | `0x043B23B0` | stream block schedule (optional) | Read-only diagnostics for event time, block count, table state, predicted block, and appended sounds. Installed only with `audio_diagnostics = on`. |
+   | `0x011CA840` | block-sound create (optional) | Read-only diagnostics for custom block creation. Installed only with `audio_diagnostics = on`. |
    | `0x004FFE10` | radio text-table dictionary lookup | Returns synthetic `{vtable, text}` objects for custom title and artist label hashes. Copies the vtable and encoding from a real stock result. |
    | `0x037580D0` | text-store find (`LocalizedText`) | Secondary generic text path. Returns synthetic entries for custom label hashes. |
-   | `0x000FC1B0` | stream build diagnostics | Logs the selected block and byte range for each custom sound |
-   | `0x04F99710` | sound state diagnostics | Logs custom sound state and range changes |
+   | `0x000FC1B0` | stream build diagnostics (optional) | Logs the selected block, byte range, and voice queue. Installed only with `audio_diagnostics = on`. |
+   | `0x04F99710` | sound state diagnostics (optional) | Logs custom sound state and range changes. Installed only with `audio_diagnostics = on`. |
 
    Some runners replace a function entry with an `FF 25` slot jump. The plugin
    then redirects the slot target. In all other cases, it uses the VISE
    `register_hook` API. The generic text hooks also answer `0x037580D0` callers
    as a secondary path.
+
+   The storage hooks are always installed. The scheduler diagnostics
+   (`0x043B23B0`, `0x011CA840`, `0x000FC1B0`, and `0x04F99710`) are read-only
+   and optional. The plugin installs them only when
+   `[debug] audio_diagnostics = on` is set in `extended-radios.ini`. The default
+   configuration keeps them off so the audio thread has a minimal hook set.
 
    Runtime diagnostics go to `extended-radios.log` beside the plugin. VISE
    also writes the same lines to the host log.

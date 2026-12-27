@@ -47,7 +47,7 @@
 #include <vector>
 
 #ifndef EXTENDED_RADIOS_VERSION
-#define EXTENDED_RADIOS_VERSION "0.17.9"
+#define EXTENDED_RADIOS_VERSION "0.18.0"
 #endif
 
 namespace {
@@ -234,7 +234,7 @@ struct Runtime {
     uint32_t name_hits = 0;
     uint32_t awc_hits = 0;
     uint32_t marker_hits = 0;
-    uint32_t block_fixes = 0;
+    bool audio_diagnostics = false;
 };
 
 Runtime g_rt;
@@ -248,14 +248,6 @@ std::atomic<uint32_t> g_config_size_calls{0};
 std::atomic<uint32_t> g_config_read_unmatched_logs{0};
 std::atomic<uint32_t> g_config_size_unmatched_logs{0};
 std::atomic<bool> g_patch_drift_reported{false};
-
-struct BlockExpectation {
-    uint32_t predicted = 0xFFFFFFFFu;
-    uint32_t last = 0;
-    uint32_t count = 0;
-};
-std::mutex g_block_expect_mutex;
-std::unordered_map<uint32_t, BlockExpectation> g_block_expectations;
 
 using ConfigSizeFn = uint64_t(uint64_t, uint32_t);
 using ConfigReadFn = int32_t(uint64_t, uint64_t, void*, uint32_t);
@@ -682,6 +674,7 @@ void load_config(const std::filesystem::path& plugin_dir)
     }
     std::string prefix = "*";
     bool marker_enabled = true;
+    bool audio_diagnostics = false;
     std::string line;
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r') {
@@ -711,11 +704,17 @@ void load_config(const std::filesystem::path& plugin_dir)
             } else {
                 prefix = value;
             }
+        } else if (key == "audio_diagnostics" || key == "hot_diagnostics") {
+            const std::string lower = lower_copy(value);
+            audio_diagnostics = !(lower == "off" || lower == "false" || lower == "no" || lower == "0" ||
+                                  lower.empty());
         }
     }
+    g_rt.audio_diagnostics = audio_diagnostics;
     g_rt.custom_song_prefix = marker_enabled ? prefix : std::string{};
     log_line(VISE_LOG_INFO, "[config] loaded " + path_utf8(path) + " prefix=\"" +
-                                g_rt.custom_song_prefix + "\"");
+                                g_rt.custom_song_prefix + "\" diagnostics=" +
+                                (g_rt.audio_diagnostics ? "on" : "off"));
 }
 
 bool load_bundle(const std::filesystem::path& plugin_dir, uint64_t image_base, std::string& error)
@@ -1515,9 +1514,13 @@ void marker_parse_detour(uint64_t program)
 
 void block_schedule_detour(uint64_t bank, uint64_t event)
 {
+    // Diagnostics only. The native scheduler receives unmodified arguments.
     static std::atomic<uint32_t> calls{0};
     static std::atomic<uint32_t> custom_logs{0};
     static std::atomic<uint32_t> other_logs{0};
+    static std::mutex log_mutex;
+    static std::unordered_map<uint64_t, std::pair<double, uint32_t>> last_custom_logged;
+    static std::unordered_map<uint64_t, double> last_other_logged;
     const uint32_t call_no = calls.fetch_add(1u);
     bool logged_custom = false;
     uint32_t pre_count = 0;
@@ -1615,35 +1618,31 @@ void block_schedule_detour(uint64_t bank, uint64_t event)
                 }
             }
         }
-        if (is_custom && have_desc && desc_count > 0u && predicted >= 0) {
-            std::lock_guard<std::mutex> lock(g_block_expect_mutex);
-            if (g_block_expectations.size() >= 512u) {
-                g_block_expectations.clear();
+        bool log_custom = false;
+        if (is_custom) {
+            std::lock_guard<std::mutex> lock(log_mutex);
+            if (last_custom_logged.size() >= 2048u) {
+                last_custom_logged.clear();
             }
-            g_block_expectations[id] = BlockExpectation{
-                static_cast<uint32_t>(predicted), desc_count - 1u, desc_count};
-        }
-
-        bool fixed = false;
-        if (is_custom && duration > 0.0 && have_time && std::isfinite(time) &&
-            time >= duration - 0.5) {
-            const double zero = 0.0;
-            uint64_t zero_bits = 0;
-            std::memcpy(&zero_bits, &zero, sizeof(zero_bits));
-            if (write_u64(event + 0x18u, zero_bits)) {
-                fixed = true;
-                if (g_rt.block_fixes++ < 8u) {
-                    log_line(VISE_LOG_INFO, "[voice] block time corrected for stream " + hex32(id));
-                }
+            const auto previous = last_custom_logged.find(event);
+            const bool near_end = duration > 0.0 && std::isfinite(time) &&
+                                  time >= duration - 0.5;
+            const bool changed = previous == last_custom_logged.end() ||
+                                 previous->second.second != pre_count ||
+                                 std::fabs(time - previous->second.first) >= 0.25 ||
+                                 near_end;
+            if (changed) {
+                last_custom_logged[event] = {time, pre_count};
+                log_custom = custom_logs.fetch_add(1u) < 2048u;
             }
         }
-        if (is_custom && custom_logs.fetch_add(1u) < 96u) {
+        if (log_custom) {
             logged_custom = true;
             char line[896]{};
             std::snprintf(line, sizeof(line),
                           "[voice] blocksched #%u bank=0x%llx event=0x%llx stream=0x%llx "
                           "id=0x%08x leaf=%s desc=0x%llx samples=%u rate=%u ch=%u dur=%.3f "
-                          "time=%.3f ev20=%u ev21=%u evpre=%u fixed=%d pos=%u bcount=%u "
+                          "time=%.3f ev20=%u ev21=%u evpre=%u pos=%u bcount=%u "
                           "pred=%d tbl_ok=%d fallback=%d tbl=0x%llx t0=%u t1=%u tlast=%u",
                           call_no, static_cast<unsigned long long>(bank),
                           static_cast<unsigned long long>(event),
@@ -1652,23 +1651,38 @@ void block_schedule_detour(uint64_t bank, uint64_t event)
                           static_cast<unsigned long long>(desc), samples,
                           static_cast<unsigned>(rate), static_cast<unsigned>(channels),
                           duration, time, static_cast<unsigned>(ev20), static_cast<unsigned>(ev21),
-                          pre_count, fixed ? 1 : 0, pos, desc_count, predicted,
+                          pre_count, pos, desc_count, predicted,
                           table_ok ? 1 : 0, used_fallback ? 1 : 0,
                           static_cast<unsigned long long>(table_ptr), table0, table1, table_last);
             log_line(VISE_LOG_INFO, line);
-        } else if (!is_custom && call_no < 64u && other_logs.fetch_add(1u) < 24u) {
-            char line[512]{};
-            std::snprintf(line, sizeof(line),
-                          "[voice] blocksched-other #%u bank=0x%llx event=0x%llx stream=0x%llx "
-                          "id=0x%08x desc=0x%llx samples=%u rate=%u ch=%u dur=%.3f time=%.3f "
-                          "pred=%d bcount=%u evpre=%u",
-                          call_no, static_cast<unsigned long long>(bank),
-                          static_cast<unsigned long long>(event),
-                          static_cast<unsigned long long>(stream_entry), id,
-                          static_cast<unsigned long long>(desc), samples,
-                          static_cast<unsigned>(rate), static_cast<unsigned>(channels),
-                          duration, time, predicted, desc_count, pre_count);
-            log_line(VISE_LOG_INFO, line);
+        } else if (!is_custom) {
+            bool log_other = false;
+            if (have_desc && duration > 0.0 && std::isfinite(time) && time >= duration - 0.5) {
+                std::lock_guard<std::mutex> lock(log_mutex);
+                if (last_other_logged.size() >= 1024u) {
+                    last_other_logged.clear();
+                }
+                if (last_other_logged.find(event) == last_other_logged.end()) {
+                    last_other_logged.emplace(event, time);
+                    log_other = other_logs.fetch_add(1u) < 256u;
+                }
+            } else if (call_no < 64u) {
+                log_other = other_logs.fetch_add(1u) < 24u;
+            }
+            if (log_other) {
+                char line[512]{};
+                std::snprintf(line, sizeof(line),
+                              "[voice] blocksched-other #%u bank=0x%llx event=0x%llx stream=0x%llx "
+                              "id=0x%08x desc=0x%llx samples=%u rate=%u ch=%u dur=%.3f time=%.3f "
+                              "pred=%d bcount=%u evpre=%u",
+                              call_no, static_cast<unsigned long long>(bank),
+                              static_cast<unsigned long long>(event),
+                              static_cast<unsigned long long>(stream_entry), id,
+                              static_cast<unsigned long long>(desc), samples,
+                              static_cast<unsigned>(rate), static_cast<unsigned>(channels),
+                              duration, time, predicted, desc_count, pre_count);
+                log_line(VISE_LOG_INFO, line);
+            }
         }
     }
     if (g_orig_block_schedule != nullptr) {
@@ -1699,49 +1713,25 @@ void block_schedule_detour(uint64_t bank, uint64_t event)
 uint64_t block_sound_create_detour(uint64_t list, uint64_t id_block, uint32_t base, uint32_t length,
                                    uint8_t release)
 {
+    // Diagnostics only. The native block sound receives unmodified arguments.
     auto* original = g_orig_block_sound_create;
     const uint32_t id = static_cast<uint32_t>(id_block);
-    uint32_t block = static_cast<uint32_t>(id_block >> 32u);
+    const uint32_t block = static_cast<uint32_t>(id_block >> 32u);
     const uint64_t caller = reinterpret_cast<uint64_t>(__builtin_return_address(0));
     const uint64_t caller_rva = caller >= g_rt.image_base ? caller - g_rt.image_base : caller;
-    uint32_t corrected = block;
-    bool did_correct = false;
     if (id >= 0x40000000u) {
         const auto found = g_rt.by_name_id.find(id);
         if (found != g_rt.by_name_id.end()) {
-            if (caller_rva == 0x043B2475ull || caller_rva == 0x043B251Cull) {
-                std::lock_guard<std::mutex> lock(g_block_expect_mutex);
-                const auto eit = g_block_expectations.find(id);
-                if (eit != g_block_expectations.end() && eit->second.count > 0u) {
-                    const BlockExpectation& expect = eit->second;
-                    uint32_t wanted = 0xFFFFFFFFu;
-                    if (caller_rva == 0x043B2475ull) {
-                        wanted = expect.predicted;
-                    } else if (expect.predicted + 1u < expect.count) {
-                        wanted = expect.predicted + 1u;
-                    }
-                    if (wanted != 0xFFFFFFFFu && wanted < expect.count &&
-                        block == expect.last && wanted != block) {
-                        corrected = wanted;
-                        did_correct = true;
-                    }
-                }
-            }
             static std::atomic<uint32_t> logs{0};
             if (logs.fetch_add(1u) < 192u) {
                 char line[384]{};
                 std::snprintf(line, sizeof(line),
                               "[voice] block-create caller=0x%llx id=0x%08x leaf=%s block=%d "
-                              "corrected=%d base=0x%x len=0x%x list=0x%llx",
+                              "base=0x%x len=0x%x list=0x%llx",
                               static_cast<unsigned long long>(caller_rva), id,
                               found->second->leaf.c_str(), static_cast<int32_t>(block),
-                              static_cast<int32_t>(corrected), base, length,
-                              static_cast<unsigned long long>(list));
+                              base, length, static_cast<unsigned long long>(list));
                 log_line(VISE_LOG_INFO, line);
-            }
-            if (did_correct) {
-                id_block = (static_cast<uint64_t>(corrected) << 32u) |
-                           static_cast<uint64_t>(id);
             }
         }
     }
@@ -1781,17 +1771,27 @@ void stream_build_detour(uint64_t sound)
                                                         static_cast<uint64_t>(stride) *
                                                             static_cast<uint64_t>(block);
                 const uint32_t range_len = stride != 0u ? stride : max_len;
-                char line[383]{};
+                const uint32_t queue_cap = g_rt.image_base >= 0x10000u
+                                               ? [&]() { uint32_t v = 0; read_u32(g_rt.image_base + 0x09AB8170ull, v); return v; }()
+                                               : 0u;
+                const uint32_t queue_head = g_rt.image_base >= 0x10000u
+                                                ? [&]() { uint32_t v = 0; read_u32(g_rt.image_base + 0x09AB8174ull, v); return v; }()
+                                                : 0u;
+                const uint32_t queue_tail = g_rt.image_base >= 0x10000u
+                                                ? [&]() { uint32_t v = 0; read_u32(g_rt.image_base + 0x09AB8178ull, v); return v; }()
+                                                : 0u;
+                char line[512]{};
                 std::snprintf(line, sizeof(line),
                               "[voice] build sound=0x%llx id=0x%08x leaf=%s state=%u voice=%u "
                               "block=%d base=0x%x max_len=0x%x stride=0x%x ptr=0x%llx "
-                              "range_offset=0x%llx range_len=0x%x release=%u",
+                              "range_offset=0x%llx range_len=0x%x release=%u "
+                              "qcap=%u qhead=%u qtail=%u",
                               static_cast<unsigned long long>(sound), id,
                               found->second->leaf.c_str(), state,
                               static_cast<unsigned>(voice), static_cast<int32_t>(block), base,
                               max_len, stride, static_cast<unsigned long long>(ptr),
                               static_cast<unsigned long long>(range_offset), range_len,
-                              static_cast<unsigned>(release));
+                              static_cast<unsigned>(release), queue_cap, queue_head, queue_tail);
                 log_line(VISE_LOG_INFO, line);
             }
         }
@@ -2561,6 +2561,19 @@ void VISE_CALL on_tick(void*, double)
                 log_patch_status(g_early_read_patch, "config-read");
             }
         }
+        if (g_rt.audio_diagnostics && g_rt.image_base >= 0x10000u) {
+            static std::atomic<uint32_t> diagnostic_ticks{0};
+            if (diagnostic_ticks.fetch_add(1u) % 600u == 0u) {
+                uint32_t cap = 0, head = 0, tail = 0;
+                read_u32(g_rt.image_base + 0x09AB8170ull, cap);
+                read_u32(g_rt.image_base + 0x09AB8174ull, head);
+                read_u32(g_rt.image_base + 0x09AB8178ull, tail);
+                log_line(VISE_LOG_INFO,
+                         "[diag] sound voice queue cap=" + std::to_string(cap) +
+                             " head=" + std::to_string(head) +
+                             " tail=" + std::to_string(tail));
+            }
+        }
         try_register_labels();
     } catch (...) {
     }
@@ -2845,18 +2858,21 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         const bool marker_ok = register_vise_hook(
             api, kRvaMarkerParse, &marker_parse_detour, &g_orig_marker_parse,
             kExpectedMarkerParse, sizeof(kExpectedMarkerParse), "marker parser");
-        const bool block_ok = register_vise_hook(
-            api, kRvaBlockSchedule, &block_schedule_detour, &g_orig_block_schedule,
-            kExpectedBlockSchedule, sizeof(kExpectedBlockSchedule), "stream block schedule");
-        const bool build_ok = register_vise_hook(
-            api, kRvaStreamBuild, &stream_build_detour, &g_orig_stream_build,
-            kExpectedStreamBuild, sizeof(kExpectedStreamBuild), "stream build");
-        const bool state_ok = register_vise_hook(
-            api, kRvaSoundState, &sound_state_detour, &g_orig_sound_state,
-            kExpectedSoundState, sizeof(kExpectedSoundState), "sound state");
-        const bool block_create_ok = register_vise_hook(
-            api, kRvaBlockSoundCreate, &block_sound_create_detour, &g_orig_block_sound_create,
-            kExpectedBlockSoundCreate, sizeof(kExpectedBlockSoundCreate), "block sound create");
+        bool block_ok = false, build_ok = false, state_ok = false, block_create_ok = false;
+        if (g_rt.audio_diagnostics) {
+            block_ok = register_vise_hook(
+                api, kRvaBlockSchedule, &block_schedule_detour, &g_orig_block_schedule,
+                kExpectedBlockSchedule, sizeof(kExpectedBlockSchedule), "stream block schedule");
+            build_ok = register_vise_hook(
+                api, kRvaStreamBuild, &stream_build_detour, &g_orig_stream_build,
+                kExpectedStreamBuild, sizeof(kExpectedStreamBuild), "stream build");
+            state_ok = register_vise_hook(
+                api, kRvaSoundState, &sound_state_detour, &g_orig_sound_state,
+                kExpectedSoundState, sizeof(kExpectedSoundState), "sound state");
+            block_create_ok = register_vise_hook(
+                api, kRvaBlockSoundCreate, &block_sound_create_detour, &g_orig_block_sound_create,
+                kExpectedBlockSoundCreate, sizeof(kExpectedBlockSoundCreate), "block sound create");
+        }
 
         if (api.register_tick(&on_tick, nullptr, &g_rt.tick_handle) != VISE_OK) {
             log_line(VISE_LOG_WARN, "[extended-radios] could not register label tick");
@@ -2868,13 +2884,15 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         log_target_bytes("track-text", kRvaTrackTextId);
         log_target_bytes("song-text", kRvaSongText);
         log_target_bytes("artist-text", kRvaArtistText);
-        log_target_bytes("block-schedule", kRvaBlockSchedule);
-        log_target_bytes("block-create", kRvaBlockSoundCreate);
         log_target_bytes("name-by-id", kRvaNameById);
         log_target_bytes("device-open", kRvaDeviceOpen);
         log_target_bytes("marker-parse", kRvaMarkerParse);
-        log_target_bytes("stream-build", kRvaStreamBuild);
-        log_target_bytes("sound-state", kRvaSoundState);
+        if (g_rt.audio_diagnostics) {
+            log_target_bytes("block-schedule", kRvaBlockSchedule);
+            log_target_bytes("block-create", kRvaBlockSoundCreate);
+            log_target_bytes("stream-build", kRvaStreamBuild);
+            log_target_bytes("sound-state", kRvaSoundState);
+        }
         log_line(VISE_LOG_INFO,
                  "[extended-radios] " + std::string(EXTENDED_RADIOS_VERSION) +
                      " ready: " + std::to_string(g_rt.stations.size()) + " stations, " +
@@ -2886,10 +2904,10 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
                      " getters=" + ((song_ok && artist_ok) ? "on" : "off") +
                      " name=" + (name_ok ? "on" : "off") + " awc=" + (awc_ok ? "on" : "off") +
                      " marker=" + (marker_ok ? "on" : "off") +
-                     " block=" + (block_ok ? "on" : "off") +
-                     " build=" + (build_ok ? "on" : "off") +
-                     " state=" + (state_ok ? "on" : "off") +
-                     " blockcreate=" + (block_create_ok ? "on" : "off") +
+                     " diagnostics=" + (g_rt.audio_diagnostics ? "on" : "off") +
+                     ((g_rt.audio_diagnostics && (!block_ok || !build_ok || !state_ok || !block_create_ok))
+                          ? " diagnostic_hooks=partial"
+                          : "") +
                      " prefix=\"" + g_rt.custom_song_prefix + "\"");
         return VISE_OK;
     } catch (...) {

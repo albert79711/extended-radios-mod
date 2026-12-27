@@ -186,18 +186,26 @@ plugins/extended-radios/<station>/<leaf>.awc
 Keep `enable_plugin_watch = false` in `vise.ini` (the default). Then VISE calls
 `vise_plugin_start_early` before the title reads its startup audio config.
 
-`plugins/extended-radios.ini` is an optional runtime presentation config. It
-has one useful switch:
+`plugins/extended-radios.ini` is an optional runtime config. It has these
+options:
 
 ```ini
 [ui]
 custom_song_prefix = *
+
+[debug]
+audio_diagnostics = off
 ```
 
 The plugin applies the prefix only to custom song titles. The default is `*`,
 which displays as `* Title`. Set it empty or `off` to disable. The builder
 does not change canonical titles or artists. A prefix change does not need a
 new build.
+
+Keep `audio_diagnostics = off` for normal play. When set to `on`, the plugin
+adds read-only hooks on hot audio scheduler functions. It writes extra
+`[voice]` and `[diag]` lines for playback diagnosis. This mode can add audio
+thread work and log volume, so use it only for a short test run.
 
 ### 4. Verify a build
 
@@ -208,7 +216,7 @@ new build.
    - `[early] start version=...`
    - `[config] served family-166 complete` and
      `[config] served family-86 complete`
-   - `[extended-radios] <version> ready: ... config=late ...`
+   - `[extended-radios] <version> ready: ... config=late ... diagnostics=off ...`
    - `[ui] text store hook=on`, `[ui] dict lookup hook=on`,
      `[ui] track text hook=on`, and
      `[ui] radio getter hooks song=on artist=on`

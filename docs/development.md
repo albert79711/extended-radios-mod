@@ -57,6 +57,20 @@ normalization and 48 kHz stereo conversion. Silence trimming (`--trim`) and
 fade-out (`--fade-out <seconds>`) are opt-in. Use trimming only for tracks with
 long near-silence.
 
+## Audio diagnostics
+
+The default plugin installs no hooks on hot audio scheduler functions. To
+capture a playback problem, set this line in `extended-radios.ini`:
+
+```ini
+[debug]
+audio_diagnostics = on
+```
+
+This option adds read-only `[voice]` and `[diag]` logs for stream blocks,
+sound state, block schedule, and the sound voice queue. Keep it off for normal
+play. It adds work on the audio thread and writes many log lines.
+
 To use a game folder, the native RPF reader extracts family-86 and family-166
 from `audio.rpf`. It uses the matching title binary in that folder to decrypt
 the directory. Pass `--exe` if the binary is in a different folder:

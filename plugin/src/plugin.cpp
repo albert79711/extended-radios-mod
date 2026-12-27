@@ -47,7 +47,7 @@
 #include <vector>
 
 #ifndef EXTENDED_RADIOS_VERSION
-#define EXTENDED_RADIOS_VERSION "0.18.0"
+#define EXTENDED_RADIOS_VERSION "0.20.0"
 #endif
 
 namespace {

@@ -6,6 +6,7 @@ validated separately by ./build.sh.
 """
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -27,6 +28,7 @@ REQUIRED = [
     "plugin/vendor/vise.hpp",
     "plugin/vendor/vise/game_ui.hpp",
     "scripts/build-plugin.sh",
+    "scripts/build-builder.sh",
     "scripts/build-sample-bundle.sh",
     "scripts/build-release.py",
     ".github/workflows/ci.yml",
@@ -64,6 +66,22 @@ def check_paths() -> None:
 def check_versions() -> None:
     if not (ROOT / "plugin" / "src" / "plugin.cpp").is_file():
         fail("missing plugin source")
+    version = plugin_version()
+    cargo = (ROOT / "builder" / "Cargo.toml").read_text()
+    match = re.search(r'\[workspace\.package\][^\[]*?version\s*=\s*"([^"]+)"', cargo, re.S)
+    if not match:
+        fail("builder/Cargo.toml has no workspace package version")
+    tauri = json.loads((ROOT / "builder" / "crates" / "radios-desktop" / "tauri.conf.json").read_text())
+    ui = json.loads((ROOT / "builder" / "ui" / "package.json").read_text())
+    versions = {
+        "plugin": version,
+        "builder/Cargo.toml": match.group(1),
+        "builder/crates/radios-desktop/tauri.conf.json": str(tauri.get("version", "")),
+        "builder/ui/package.json": str(ui.get("version", "")),
+    }
+    if len(set(versions.values())) != 1:
+        detail = ", ".join(f"{name}={value}" for name, value in versions.items())
+        fail(f"version mismatch: {detail}")
 
 
 def check_python_syntax() -> None:

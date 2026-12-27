@@ -148,9 +148,29 @@ hygiene. Rust tests cover sidecar/AWC/native formats, analyzer, media/prepare,
 stock verification, components, library, build orchestration, and install.
 The frontend build runs TypeScript checking plus Vite.
 
-The existing GitHub workflows and `scripts/build-release.py` still target the
-former Python builder and were intentionally left unchanged in this pass;
-updating them for the desktop app is deferred.
+## Release package
+
+Build the plugin and the portable builder. Then package both files locally:
+
+```sh
+./build.sh
+./scripts/build-builder.sh
+python3 scripts/build-release.py
+```
+
+The output is under `release/`:
+
+- `extended-radios-mod-<version>.zip`
+- `extended-radios-builder-<version>.zip`
+- `radios-builder/` folder
+
+Do not add `--publish` for a local check. The release workflow runs the same
+steps with `--build-dll --build-builder --publish`.
+
+The builder zip contains the portable Windows executable, `README.txt`, and
+`LICENSE`. The mod zip contains `plugins/extended-radios.asi` and
+`plugins/extended-radios.ini`. `scripts/build-builder.sh` needs npm and Rust.
+On Linux or macOS, it also needs `cargo-xwin`.
 
 ## Guidelines
 

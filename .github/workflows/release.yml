@@ -20,15 +20,24 @@ jobs:
         with:
           python-version: "3.12"
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: builder/ui/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
       - name: Install MinGW-w64
         run: |
           sudo apt-get update
           sudo apt-get install -y g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64
 
-      - name: Repository checks and unit tests
-        run: |
-          python3 scripts/check-repo.py
-          python3 -m unittest discover -s tests -v
+      - name: Install cargo-xwin
+        run: cargo install cargo-xwin --locked
+
+      - name: Repository checks
+        run: python3 scripts/check-repo.py
 
       - name: Build and publish release
         env:
@@ -38,4 +47,4 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             extra=(--tag "${GITHUB_REF_NAME}")
           fi
-          python3 scripts/build-release.py --backend github --build-dll --publish "${extra[@]}"
+          python3 scripts/build-release.py --backend github --build-dll --build-builder --publish "${extra[@]}"

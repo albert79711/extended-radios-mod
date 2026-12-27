@@ -538,6 +538,48 @@ pub fn parse_native_config(family86: &[u8], family166: &[u8]) -> Result<NativeCo
             }
 
             let mut slot_references: Vec<u32> = Vec::new();
+            let mut push_slot_reference = |slot_key: u32| {
+                if !slot_references.contains(&slot_key) {
+                    slot_references.push(slot_key);
+                }
+            };
+            // Stock wrappers can reference a kind-2 collection record at +68
+            // instead of carrying the slot list inline. The collection stores
+            // a count at +8 followed by slot references at +12.
+            if wrapper_len >= 72 {
+                if let Some((collection_key, _flags)) = resource.reference(wrapper_at + 68) {
+                    match records.get(collection_key) {
+                        Some((collection_at, collection_len))
+                            if resource.data.get(collection_at).copied() == Some(2) =>
+                        {
+                            let count =
+                                u32_at(&resource.data, collection_at + 8).unwrap_or(0) as usize;
+                            let available_refs = collection_len.saturating_sub(12) / 4;
+                            if count > available_refs {
+                                station_anomalies.push(format!(
+                                    "wrapper 0x{key:08x} collection 0x{collection_key:08x} lists {count} slots but record fits {available_refs}"
+                                ));
+                            }
+                            for index in 0..count.min(available_refs) {
+                                let at = collection_at + 12 + index * 4;
+                                match resource.reference(at) {
+                                    Some((slot_key, _flags)) => push_slot_reference(slot_key),
+                                    None => station_anomalies.push(format!(
+                                        "wrapper 0x{key:08x} collection 0x{collection_key:08x} slot reference {index} is not listed"
+                                    )),
+                                }
+                            }
+                        }
+                        Some((collection_at, _)) => station_anomalies.push(format!(
+                            "wrapper 0x{key:08x} collection 0x{collection_key:08x} has unexpected kind {:?}",
+                            resource.data.get(collection_at)
+                        )),
+                        None => station_anomalies.push(format!(
+                            "wrapper 0x{key:08x} collection 0x{collection_key:08x} is not indexed"
+                        )),
+                    }
+                }
+            }
             if wrapper_len >= 80 {
                 let count = u32_at(&resource.data, wrapper_at + 72).unwrap_or(0) as usize;
                 let available_refs = wrapper_len.saturating_sub(76) / 4;
@@ -549,22 +591,19 @@ pub fn parse_native_config(family86: &[u8], family166: &[u8]) -> Result<NativeCo
                 let take = count.min(available_refs);
                 if take == 0 {
                     if let Some((slot_key, _flags)) = resource.reference(wrapper_at + 76) {
-                        slot_references.push(slot_key);
+                        push_slot_reference(slot_key);
                     }
                 } else {
                     for index in 0..take {
                         let at = wrapper_at + 76 + index * 4;
                         match resource.reference(at) {
-                            Some((slot_key, _flags)) => slot_references.push(slot_key),
+                            Some((slot_key, _flags)) => push_slot_reference(slot_key),
                             None => station_anomalies.push(format!(
                                 "wrapper 0x{key:08x} slot reference {index} is not listed"
                             )),
                         }
                     }
                 }
-            } else {
-                // Short wrappers (76 bytes in stock data) carry no slot list.
-                // They are kept as pool entries with no slot records.
             }
             slot_keys = slot_references.clone();
             for slot_key in slot_references {

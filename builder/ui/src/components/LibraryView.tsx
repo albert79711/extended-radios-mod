@@ -39,6 +39,34 @@ type ToastKind = 'success' | 'error' | 'info';
 type SortKey = 'source' | 'title' | 'artist' | 'duration' | 'status';
 type SortDir = 'asc' | 'desc';
 
+const MATCH_BASIS_LABELS: Record<string, string> = {
+  nativeSlot: 'native slot record',
+  slotHash: 'slot hash',
+  entryHash: 'station entry hash',
+  awc: 'AWC filename',
+  awcNameHash: 'AWC name hash',
+  nativeName: 'native leaf name',
+  durationS: 'duration fallback',
+  unmatchedNative: 'unmatched local record',
+};
+
+const PROVENANCE_HELP: Record<string, string> = {
+  NativeSlotVerified:
+    'Verified against a specific native slot record and its bank/provider/wave/hash details.',
+  NativeMember:
+    'Present in this station’s local native pool and matched to the catalog credit by filename/hash evidence; no direct native-slot observation exists for this credit.',
+  PublicCredit:
+    'Listed in public station credits, but no matching local native record was found. Its duration and AWC identity are unknown; this can be an alternate version label, a credit not present in this build, or an unmatched record.',
+  CatalogOnly:
+    'Embedded catalog metadata only. Run Verify stock to check against the local game configuration.',
+  NativeUnknown:
+    'Local station-pool record not matched to any catalog entry. May be an ad/DJ/segment or a stock track missing from the catalog.',
+};
+
+function formatMatchBasis(basis: string[]): string {
+  return basis.map((item) => MATCH_BASIS_LABELS[item] ?? item).join(' · ');
+}
+
 type TableRow =
   | { kind: 'stock'; key: string; row: StockRowView }
   | { kind: 'custom'; key: string; song: LibrarySong };
@@ -903,6 +931,38 @@ export function LibraryView({
             ) : null}
           </div>
 
+          <details className="provenance-help">
+            <summary>What do the stock labels mean?</summary>
+            <div className="provenance-help-grid">
+              <div>
+                <span className="badge green">Native slot verified</span>
+                <span className="small muted">{PROVENANCE_HELP.NativeSlotVerified}</span>
+              </div>
+              <div>
+                <span className="badge teal">Native member</span>
+                <span className="small muted">{PROVENANCE_HELP.NativeMember}</span>
+              </div>
+              <div>
+                <span className="badge indigo">Public credit</span>
+                <span className="small muted">{PROVENANCE_HELP.PublicCredit}</span>
+              </div>
+              <div>
+                <span className="badge slate">Catalog only</span>
+                <span className="small muted">{PROVENANCE_HELP.CatalogOnly}</span>
+              </div>
+              <div>
+                <span className="badge amber">Unknown native</span>
+                <span className="small muted">{PROVENANCE_HELP.NativeUnknown}</span>
+              </div>
+              <div className="span-2 small muted">
+                <strong>station member</strong>: the catalog research lists this recording in the
+                station&apos;s membership set. Evidence labels such as{' '}
+                <span className="mono">AWC filename · AWC name hash · native leaf name</span> show
+                how a catalog credit was matched to a local stock record.
+              </div>
+            </div>
+          </details>
+
           {view?.stockNote ? (
             <Banner tone="warning">{view.stockNote}</Banner>
           ) : null}
@@ -1074,17 +1134,33 @@ export function LibraryView({
                         ) : null}
                       </td>
                       <td>{entry.row.artist}</td>
-                      <td className="num">{formatDuration(entry.row.durationS)}</td>
+                      <td className="num">
+                        {entry.row.durationS != null ? (
+                          formatDuration(entry.row.durationS)
+                        ) : (
+                          <span
+                            className="muted"
+                            title="No duration known: no matching local native record was found."
+                          >
+                            —
+                          </span>
+                        )}
+                      </td>
                       <td>
                         <span
                           className={provenanceClass(entry.row.provenance)}
-                          title={entry.row.note ?? undefined}
+                          title={[PROVENANCE_HELP[entry.row.provenance], entry.row.note]
+                            .filter(Boolean)
+                            .join(' ')}
                         >
                           {entry.row.provenanceLabel}
                         </span>
                         {entry.row.matchBasis.length > 0 ? (
-                          <div className="cell-sub tiny muted">
-                            {entry.row.matchBasis.join(' · ')}
+                          <div
+                            className="cell-sub tiny muted"
+                            title="Evidence used to match this catalog entry to a local native record"
+                          >
+                            {formatMatchBasis(entry.row.matchBasis)}
                           </div>
                         ) : null}
                       </td>

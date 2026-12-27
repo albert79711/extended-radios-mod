@@ -232,7 +232,7 @@ fn report_joins_catalog_rows_with_expected_provenance_statuses() {
     let catalog = demo_catalog(&demo, Some(hex32(demo.station_key)));
     let report = demo_report(&demo, &catalog);
 
-    assert_eq!(report.format, "extended-radios.stock-verification/1");
+    assert_eq!(report.format, "extended-radios.stock-verification/2");
     assert_eq!(report.summary.catalog_station_count, 1);
     assert_eq!(report.summary.catalog_stations_matched_native, 1);
     assert_eq!(report.summary.native_slot_verified_count, 1);

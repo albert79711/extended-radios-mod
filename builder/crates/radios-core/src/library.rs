@@ -768,8 +768,8 @@ pub fn load_cached_stock_report(data_dir: &Path) -> Result<Option<NativeStockRep
         Err(_) => return Ok(None),
     };
     match serde_json::from_str::<NativeStockReport>(&raw) {
-        Ok(report) => Ok(Some(report)),
-        Err(_) => Ok(None),
+        Ok(report) if report.format == crate::stock::verify::REPORT_FORMAT => Ok(Some(report)),
+        _ => Ok(None),
     }
 }
 

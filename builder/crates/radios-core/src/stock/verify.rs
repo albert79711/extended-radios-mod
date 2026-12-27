@@ -11,7 +11,7 @@ use crate::catalog::{Catalog, CatalogStation, NativeSlot};
 use crate::stock::cache::{ReportSource, ResolvedStock};
 use crate::stock::native::{NativeConfig, NativeRecord, NativeStation, PoolEntry, parse_native_config};
 
-pub const REPORT_FORMAT: &str = "extended-radios.stock-verification/1";
+pub const REPORT_FORMAT: &str = "extended-radios.stock-verification/2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ProvenanceStatus {
@@ -696,6 +696,9 @@ fn process_catalog_song(
     let mut row = empty_catalog_row(song);
     let mut notes: Vec<String> = Vec::new();
     let mut validated_slot_key: Option<u32> = None;
+    let station_slots: HashSet<u32> = station
+        .map(|station| station.records.iter().map(|record| record.slot_key).collect())
+        .unwrap_or_default();
 
     if song.native_slot.is_some()
         || song
@@ -715,23 +718,25 @@ fn process_catalog_song(
             row.native_slot_validation = Some(validation.clone());
             if validation.all_match {
                 if let Some(key) = slot_key {
-                    if let Some(record) = find_enriched_record(config, key, station) {
-                        row.status = ProvenanceStatus::NativeSlotVerified;
-                        apply_record_to_row(&mut row, &record, key);
-                        row.match_basis = vec!["nativeSlot".to_string(), "slotHash".to_string()];
-                        row.native_station_keys = indexes
-                            .slot_stations
-                            .get(&key)
-                            .cloned()
-                            .unwrap_or_default();
-                        row.in_station_pool = station.map(|station| {
-                            station
-                                .records
-                                .iter()
-                                .any(|record| record.slot_key == key)
-                        });
-                        matched_slots.insert(key);
-                        validated_slot_key = Some(key);
+                    if station_slots.contains(&key) {
+                        if let Some(record) = find_enriched_record(config, key, station) {
+                            row.status = ProvenanceStatus::NativeSlotVerified;
+                            apply_record_to_row(&mut row, &record, key);
+                            row.match_basis =
+                                vec!["nativeSlot".to_string(), "slotHash".to_string()];
+                            row.native_station_keys = indexes
+                                .slot_stations
+                                .get(&key)
+                                .cloned()
+                                .unwrap_or_default();
+                            row.in_station_pool = Some(true);
+                            matched_slots.insert(key);
+                            validated_slot_key = Some(key);
+                        }
+                    } else {
+                        notes.push(
+                            "nativeSlot record is not present in this station's pool".to_string(),
+                        );
                     }
                 }
             } else {
@@ -745,18 +750,25 @@ fn process_catalog_song(
         // Generic native membership match by slot/entry hashes, leaf/channel
         // hashes, native/awc names and finally duration.
         let mut candidates: BTreeMap<u32, BTreeSet<String>> = BTreeMap::new();
+        let add_own = |candidates: &mut BTreeMap<u32, BTreeSet<String>>,
+                       slot_key: u32,
+                       basis: &str| {
+            if station_slots.contains(&slot_key) {
+                add_candidate(candidates, config, slot_key, basis);
+            }
+        };
         if let Some(key) = validated_slot_key {
-            add_candidate(&mut candidates, config, key, "slotHash");
+            add_own(&mut candidates, key, "slotHash");
         }
         if let Some(key) = song.slot_hash.as_deref().and_then(parse_hash_u32) {
-            add_candidate(&mut candidates, config, key, "slotHash");
+            add_own(&mut candidates, key, "slotHash");
         }
         if let Some(entry_hash) = song.entry_hash.as_deref().and_then(parse_hash_u32) {
             if let Some(station) = station {
                 for entry in &station.pool_entries {
                     if entry.handle == entry_hash {
                         for slot_key in &entry.slot_keys {
-                            add_candidate(&mut candidates, config, *slot_key, "entryHash");
+                            add_own(&mut candidates, *slot_key, "entryHash");
                         }
                     }
                 }
@@ -765,7 +777,7 @@ fn process_catalog_song(
         if let Some(channel) = song.awc_name_hash.as_deref().and_then(parse_hash_u32) {
             if let Some(keys) = indexes.by_channel.get(&channel) {
                 for slot_key in keys {
-                    add_candidate(&mut candidates, config, *slot_key, "awcNameHash");
+                    add_own(&mut candidates, *slot_key, "awcNameHash");
                 }
             }
         }
@@ -773,7 +785,7 @@ fn process_catalog_song(
             let normalized = normalize_name(native_name);
             if let Some(keys) = indexes.by_bank_leaf.get(&normalized) {
                 for slot_key in keys {
-                    add_candidate(&mut candidates, config, *slot_key, "nativeName");
+                    add_own(&mut candidates, *slot_key, "nativeName");
                 }
             }
         }
@@ -781,14 +793,14 @@ fn process_catalog_song(
             let stem = awc_stem(awc);
             if let Some(keys) = indexes.by_bank_leaf.get(&stem) {
                 for slot_key in keys {
-                    add_candidate(&mut candidates, config, *slot_key, "awc");
+                    add_own(&mut candidates, *slot_key, "awc");
                 }
             }
         }
         if candidates.is_empty() {
             if let Some(duration_s) = song.duration_s {
                 for slot_key in duration_candidates(duration_s, config, indexes) {
-                    add_candidate(&mut candidates, config, slot_key, "durationS");
+                    add_own(&mut candidates, slot_key, "durationS");
                 }
             }
         }
@@ -805,12 +817,7 @@ fn process_catalog_song(
                     .get(&chosen)
                     .cloned()
                     .unwrap_or_default();
-                row.in_station_pool = station.map(|station| {
-                    station
-                        .records
-                        .iter()
-                        .any(|record| record.slot_key == chosen)
-                });
+                row.in_station_pool = Some(true);
                 if candidates.len() > 1 {
                     notes.push(format!(
                         "matched {} candidate native slots; chose 0x{chosen:08x}",
@@ -944,7 +951,6 @@ pub fn build_report(
     let mut stations_out: Vec<StationVerification> = Vec::new();
     let mut station_output_by_native: HashMap<usize, usize> = HashMap::new();
     let mut unmatched_catalog_rows: Vec<UnmatchedCatalogRow> = Vec::new();
-    let mut matched_slots: HashSet<u32> = HashSet::new();
 
     for station in &catalog.stations {
         let native_index = station
@@ -958,6 +964,7 @@ pub fn build_report(
             .unwrap_or_default();
         let mut verification = station_base_from_catalog(station, native, anomalies);
         let mut rows = Vec::with_capacity(station.songs.len());
+        let mut matched_slots: HashSet<u32> = HashSet::new();
         for song in &station.songs {
             let row = process_catalog_song(
                 song,
@@ -1034,13 +1041,11 @@ pub fn build_report(
             .collect();
         let mut rows = Vec::new();
         for record in &station.records {
-            if !matched_slots.contains(&record.slot_key) {
-                rows.push(native_unknown_row(
-                    station.key,
-                    record,
-                    native_slot_keys.contains(&record.slot_key),
-                ));
-            }
+            rows.push(native_unknown_row(
+                station.key,
+                record,
+                native_slot_keys.contains(&record.slot_key),
+            ));
         }
         let counts = build_station_counts(&rows);
         stations_out.push(StationVerification {

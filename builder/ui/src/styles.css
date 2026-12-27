@@ -1351,6 +1351,40 @@ input[type='checkbox'] {
   border-color: rgba(76, 194, 255, 0.42);
 }
 
+.station-item.has-custom {
+  box-shadow: inset 2px 0 0 rgba(45, 212, 191, 0.75);
+  padding-left: 11px;
+}
+
+.station-item.has-custom:hover {
+  background: linear-gradient(90deg, rgba(45, 212, 191, 0.1), #152336 65%);
+}
+
+.station-item.has-custom.active {
+  background: linear-gradient(90deg, rgba(76, 194, 255, 0.16), rgba(45, 212, 191, 0.08));
+}
+
+.station-item-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.custom-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(45, 212, 191, 0.45);
+  background: rgba(45, 212, 191, 0.16);
+  color: #b7fff3;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
 .station-item-top {
   display: flex;
   align-items: center;
@@ -1576,6 +1610,44 @@ input[type='checkbox'] {
   margin: 0 0 0 auto;
 }
 
+.bulk-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(90deg, rgba(45, 212, 191, 0.12), rgba(76, 194, 255, 0.05));
+  flex: 0 0 auto;
+}
+
+.bulk-count {
+  font-size: 12px;
+  color: var(--text-soft);
+}
+
+.bulk-count strong {
+  color: #b7fff3;
+}
+
+.bulk-bar .row-actions {
+  margin: 0 0 0 auto;
+  flex-wrap: nowrap;
+}
+
+.bulk-confirm-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  max-height: 160px;
+  overflow: auto;
+  color: var(--text-soft);
+}
+
+.bulk-confirm-list li {
+  margin: 2px 0;
+  overflow-wrap: anywhere;
+}
+
 .import-summary {
   margin: 10px 16px 0;
   padding: 10px 12px;
@@ -1695,6 +1767,34 @@ input[type='checkbox'] {
 .custom-row.selected {
   background: rgba(76, 194, 255, 0.12);
   box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.custom-row.checked-row {
+  background: rgba(45, 212, 191, 0.07);
+}
+
+.custom-row.checked-row.selected {
+  background: rgba(76, 194, 255, 0.14);
+}
+
+.select-cell {
+  width: 34px;
+  min-width: 34px;
+  padding-right: 4px !important;
+  text-align: center;
+  vertical-align: middle !important;
+}
+
+.select-cell input[type='checkbox'] {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.select-cell input[type='checkbox']:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 .custom-row:focus-visible {

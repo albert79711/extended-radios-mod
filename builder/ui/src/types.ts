@@ -261,6 +261,25 @@ export interface LibraryRemoveOutcome {
   trashDir: string | null;
 }
 
+export interface BulkActionIssue {
+  path: string;
+  error: string;
+}
+
+export interface BulkRemoveOutcome {
+  removedSongs: number;
+  removedFiles: number;
+  trashDirs: string[];
+  errors: BulkActionIssue[];
+}
+
+export interface BulkMetaDeleteOutcome {
+  clearedSongs: number;
+  removedFiles: string[];
+  missing: number;
+  errors: BulkActionIssue[];
+}
+
 export interface ComponentLicense {
   name: string;
   sourceUrl: string;

@@ -194,7 +194,7 @@ export function LibraryView({
   const [tableSearch, setTableSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'stock' | 'custom'>('all');
   const [showUnknownNative, setShowUnknownNative] = useState(false);
-  const [sortKey, setSortKey] = useState<SortKey | null>(null);
+  const [sortKey, setSortKey] = useState<SortKey | null>('title');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
 
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -212,6 +212,10 @@ export function LibraryView({
   const [analyzeNotes, setAnalyzeNotes] = useState<string[]>([]);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
+  const [confirmBulk, setConfirmBulk] = useState<'remove' | 'meta' | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const selectAllRef = useRef<HTMLInputElement | null>(null);
 
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
@@ -373,6 +377,19 @@ export function LibraryView({
     [view],
   );
 
+  const customPathSet = useMemo(
+    () => new Set((view?.customRows ?? []).map((song) => song.relativePath)),
+    [view],
+  );
+
+  useEffect(() => {
+    setSelectedPaths((previous) => {
+      if (previous.size === 0) return previous;
+      const next = new Set(Array.from(previous).filter((path) => customPathSet.has(path)));
+      return next.size === previous.size ? previous : next;
+    });
+  }, [customPathSet]);
+
   const stockRowsFiltered = useMemo(() => {
     if (filter === 'custom') return [];
     let rows = view?.stockRows ?? [];
@@ -459,6 +476,49 @@ export function LibraryView({
       .map(({ item }) => item);
   }, [stockRowsFiltered, customRowsFiltered, sortKey, sortDir]);
 
+  const visibleCustomPaths = useMemo(
+    () => customRowsFiltered.map((song) => song.relativePath),
+    [customRowsFiltered],
+  );
+
+  const visibleSelectedCount = useMemo(
+    () => visibleCustomPaths.filter((path) => selectedPaths.has(path)).length,
+    [visibleCustomPaths, selectedPaths],
+  );
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate =
+        visibleSelectedCount > 0 && visibleSelectedCount < visibleCustomPaths.length;
+    }
+  }, [visibleSelectedCount, visibleCustomPaths.length]);
+
+  const toggleSelectAll = () => {
+    if (visibleCustomPaths.length === 0) return;
+    setSelectedPaths((previous) => {
+      const next = new Set(previous);
+      const allSelected = visibleCustomPaths.every((path) => next.has(path));
+      if (allSelected) {
+        visibleCustomPaths.forEach((path) => next.delete(path));
+      } else {
+        visibleCustomPaths.forEach((path) => next.add(path));
+      }
+      return next;
+    });
+  };
+
+  const toggleSongSelected = (path: string) => {
+    setSelectedPaths((previous) => {
+      const next = new Set(previous);
+      if (next.has(path)) {
+        next.delete(path);
+      } else {
+        next.add(path);
+      }
+      return next;
+    });
+  };
+
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {
       setSortDir((previous) => (previous === 'asc' ? 'desc' : 'asc'));
@@ -499,6 +559,8 @@ export function LibraryView({
     setFilter('all');
     setTableSearch('');
     setShowUnknownNative(false);
+    setSelectedPaths(new Set());
+    setConfirmBulk(null);
   };
 
   const loadSidecar = async (path: string) => {
@@ -761,6 +823,78 @@ export function LibraryView({
     }
   };
 
+  const bulkRemoveSelected = async () => {
+    const paths = Array.from(selectedPaths);
+    if (paths.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const outcome = await api.removeSongs(paths);
+      if (outcome.removedSongs > 0) {
+        const trash = outcome.trashDirs[0];
+        onToast(
+          'success',
+          `Moved ${outcome.removedSongs} song${outcome.removedSongs === 1 ? '' : 's'} to trash` +
+            (trash ? `: ${trash}` : '.'),
+        );
+      }
+      if (outcome.errors.length > 0) {
+        const first = outcome.errors[0];
+        onToast(
+          'error',
+          `${outcome.errors.length} failed: ${first.path}: ${first.error}`,
+        );
+      }
+      setConfirmBulk(null);
+      setSelectedPaths(new Set());
+      if (selectedPath && paths.includes(selectedPath)) {
+        setSelectedPath(null);
+        setSidecarView(null);
+      }
+      setReloadTick((tick) => tick + 1);
+      await onRefreshBootstrap();
+    } catch (err) {
+      onToast('error', errorMessage(err));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const bulkDeleteMetaSelected = async () => {
+    const paths = Array.from(selectedPaths);
+    if (paths.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const outcome = await api.deleteSongMeta(paths);
+      if (outcome.clearedSongs > 0 || outcome.removedFiles.length > 0) {
+        onToast(
+          'success',
+          `Deleted metadata for ${outcome.clearedSongs} song${
+            outcome.clearedSongs === 1 ? '' : 's'
+          } (${outcome.removedFiles.length} file${
+            outcome.removedFiles.length === 1 ? '' : 's'
+          }). Audio kept; next analyze/build regenerates it.`,
+        );
+      } else if (outcome.missing > 0 && outcome.errors.length === 0) {
+        onToast('info', 'No sidecar metadata files were found for the selected songs.');
+      }
+      if (outcome.errors.length > 0) {
+        const first = outcome.errors[0];
+        onToast('error', `${outcome.errors.length} failed: ${first.path}: ${first.error}`);
+      }
+      setConfirmBulk(null);
+      setSelectedPaths(new Set());
+      setReloadTick((tick) => tick + 1);
+      if (selectedPath && paths.includes(selectedPath)) {
+        await loadSidecar(selectedPath);
+      }
+      await onRefreshBootstrap();
+    } catch (err) {
+      onToast('error', errorMessage(err));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
   if (!boot.config.sourceDir) {
     return (
       <div className="page">
@@ -818,19 +952,36 @@ export function LibraryView({
                 <button
                   key={station.folder}
                   type="button"
-                  className={`station-item ${station.folder === selectedFolder ? 'active' : ''}`}
+                  className={`station-item ${
+                    station.folder === selectedFolder ? 'active' : ''
+                  } ${station.customCount > 0 ? 'has-custom' : ''}`}
                   onClick={() => selectStation(station.folder)}
                 >
                   <div className="station-item-top">
                     <span className="station-name">{station.name}</span>
-                    <span className={`kind-dot kind-${station.kind}`} title={titleCaseKind(station.kind)} />
+                    <span className="station-item-badges">
+                      {station.customCount > 0 ? (
+                        <span
+                          className="custom-pill"
+                          title={`${station.customCount} custom song${
+                            station.customCount === 1 ? '' : 's'
+                          } added`}
+                        >
+                          {station.customCount} custom
+                        </span>
+                      ) : null}
+                      <span
+                        className={`kind-dot kind-${station.kind}`}
+                        title={titleCaseKind(station.kind)}
+                      />
+                    </span>
                   </div>
                   <div className="station-item-meta">
                     <span className="mono tiny">{station.folder}</span>
                   </div>
                   <div className="station-item-counts">
                     <span>{station.stockCount} stock</span>
-                    <span>{station.customCount} custom</span>
+                    {station.customCount === 0 ? <span>0 custom</span> : null}
                     {station.kind === 'talk' ? <span className="warn-text">talk</span> : null}
                     {station.kind === 'premixed' ? <span className="warn-text">premixed</span> : null}
                   </div>
@@ -1051,6 +1202,42 @@ export function LibraryView({
           </div>
         </div>
 
+        {selectedPaths.size > 0 ? (
+          <div className="bulk-bar">
+            <span className="bulk-count">
+              <strong>{selectedPaths.size}</strong> custom song
+              {selectedPaths.size === 1 ? '' : 's'} selected
+            </span>
+            <div className="row-actions">
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => setConfirmBulk('meta')}
+                disabled={bulkBusy}
+                title="Delete sidecar metadata only; audio files are kept and metadata is regenerated on analyze/build."
+              >
+                Delete metadata
+              </button>
+              <button
+                type="button"
+                className="btn small danger"
+                onClick={() => setConfirmBulk('remove')}
+                disabled={bulkBusy}
+              >
+                Move to trash
+              </button>
+              <button
+                type="button"
+                className="btn small ghost"
+                onClick={() => setSelectedPaths(new Set())}
+                disabled={bulkBusy}
+              >
+                Clear selection
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {importError ? (
           <Banner tone="error" title="Import problem">
             {importError}
@@ -1110,6 +1297,20 @@ export function LibraryView({
             <table className="data-table">
               <thead>
                 <tr>
+                  <th className="select-cell">
+                    <input
+                      ref={selectAllRef}
+                      type="checkbox"
+                      aria-label="Select all visible custom songs"
+                      title="Select all visible custom songs"
+                      checked={
+                        visibleCustomPaths.length > 0 &&
+                        visibleSelectedCount === visibleCustomPaths.length
+                      }
+                      disabled={visibleCustomPaths.length === 0}
+                      onChange={toggleSelectAll}
+                    />
+                  </th>
                   {sortHeader('source', 'Source')}
                   {sortHeader('title', 'Title')}
                   {sortHeader('artist', 'Artist')}
@@ -1121,6 +1322,7 @@ export function LibraryView({
                 {tableRows.map((entry) =>
                   entry.kind === 'stock' ? (
                     <tr key={entry.key} className="stock-row">
+                      <td className="select-cell" />
                       <td>
                         <span className="badge slate">Stock</span>
                       </td>
@@ -1170,9 +1372,10 @@ export function LibraryView({
                       key={entry.key}
                       className={`custom-row clickable ${
                         entry.song.relativePath === selectedPath ? 'selected' : ''
-                      }`}
+                      } ${selectedPaths.has(entry.song.relativePath) ? 'checked-row' : ''}`}
                       onClick={() => setSelectedPath(entry.song.relativePath)}
                       onKeyDown={(event) => {
+                        if (event.target !== event.currentTarget) return;
                         if (event.key === 'Enter' || event.key === ' ') {
                           event.preventDefault();
                           setSelectedPath(entry.song.relativePath);
@@ -1181,6 +1384,18 @@ export function LibraryView({
                       tabIndex={0}
                       role="button"
                     >
+                      <td
+                        className="select-cell"
+                        onClick={(event) => event.stopPropagation()}
+                        onKeyDown={(event) => event.stopPropagation()}
+                      >
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${songTitle(entry.song)}`}
+                          checked={selectedPaths.has(entry.song.relativePath)}
+                          onChange={() => toggleSongSelected(entry.song.relativePath)}
+                        />
+                      </td>
                       <td>
                         <span className="badge teal">Custom</span>
                       </td>
@@ -1211,7 +1426,7 @@ export function LibraryView({
                 )}
                 {tableRows.length === 0 ? (
                   <tr>
-                    <td colSpan={5}>
+                    <td colSpan={6}>
                       <div className="table-empty">
                         {view && view.stockRows.length === 0 && view.customRows.length === 0 ? (
                           <>
@@ -1519,6 +1734,54 @@ export function LibraryView({
             </aside>
           </>
         ) : null}
+
+        <ConfirmDialog
+          open={confirmBulk === 'remove'}
+          title={`Move ${selectedPaths.size} song${
+            selectedPaths.size === 1 ? '' : 's'
+          } to trash?`}
+          confirmLabel="Move to trash"
+          danger
+          busy={bulkBusy}
+          onCancel={() => setConfirmBulk(null)}
+          onConfirm={() => void bulkRemoveSelected()}
+        >
+          <p>
+            The selected custom song files and their metadata sidecars will be moved to the data
+            folder&apos;s trash. Nothing is permanently deleted.
+          </p>
+          <ul className="bulk-confirm-list">
+            {Array.from(selectedPaths).map((path) => (
+              <li key={path} className="mono small">
+                {path}
+              </li>
+            ))}
+          </ul>
+        </ConfirmDialog>
+
+        <ConfirmDialog
+          open={confirmBulk === 'meta'}
+          title={`Delete metadata for ${selectedPaths.size} song${
+            selectedPaths.size === 1 ? '' : 's'
+          }?`}
+          confirmLabel="Delete metadata"
+          danger
+          busy={bulkBusy}
+          onCancel={() => setConfirmBulk(null)}
+          onConfirm={() => void bulkDeleteMetaSelected()}
+        >
+          <p>
+            Only the metadata sidecar files are removed. Audio files are kept; the next analyze or
+            build run will regenerate their metadata.
+          </p>
+          <ul className="bulk-confirm-list">
+            {Array.from(selectedPaths).map((path) => (
+              <li key={path} className="mono small">
+                {path}
+              </li>
+            ))}
+          </ul>
+        </ConfirmDialog>
 
         <ConfirmDialog
           open={confirmRemove}

@@ -141,6 +141,8 @@ pub fn run() {
             patch_song_meta,
             analyze_song,
             remove_song,
+            remove_songs,
+            delete_song_meta,
             list_components,
             install_component,
             cancel_component_install,
@@ -652,6 +654,44 @@ async fn remove_song(
                 permanent: false,
             },
         )
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+struct BulkPathsArgs {
+    paths: Vec<String>,
+}
+
+#[tauri::command]
+async fn remove_songs(
+    state: State<'_, AppState>,
+    args: BulkPathsArgs,
+) -> CmdResult<library::BulkRemoveOutcome> {
+    let paths = state.paths.clone();
+    blocking(move || {
+        let root = library_root(&paths)?;
+        Ok(library::remove_songs(
+            &root,
+            &args.paths,
+            &library::RemoveOptions {
+                data_dir: Some(paths.root.clone()),
+                permanent: false,
+            },
+        ))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_song_meta(
+    state: State<'_, AppState>,
+    args: BulkPathsArgs,
+) -> CmdResult<library::BulkMetaDeleteOutcome> {
+    let paths = state.paths.clone();
+    blocking(move || {
+        let root = library_root(&paths)?;
+        Ok(library::delete_song_meta(&root, &args.paths))
     })
     .await
 }

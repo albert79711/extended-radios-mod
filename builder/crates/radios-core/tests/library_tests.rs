@@ -2,9 +2,9 @@ use std::fs;
 use std::path::Path;
 
 use radios_core::library::{
-    ImportOptions, LibrarySnapshot, RemoveOptions, SongStatus, build_station_view, edit_song_meta,
-    find_song_in_library, import_audio, read_song_sidecar, remove_song, resolve_library_station,
-    scan_library, scan_library_with_data,
+    ImportOptions, LibrarySnapshot, RemoveOptions, SongStatus, build_station_view,
+    delete_song_meta, edit_song_meta, find_song_in_library, import_audio, read_song_sidecar,
+    remove_song, remove_songs, resolve_library_station, scan_library, scan_library_with_data,
 };
 
 fn write_audio(path: &Path, bytes: &[u8]) {
@@ -368,6 +368,91 @@ fn remove_moves_to_trash_or_deletes_permanently() {
     assert!(outcome2.permanent);
     assert!(outcome2.trash_dir.is_none());
     assert!(!audio2.exists());
+}
+
+#[test]
+fn bulk_delete_song_meta_removes_all_sidecar_names_and_keeps_audio() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("music");
+    let canonical_audio = root.join("flash_fm/canonical.mp3");
+    write_audio(&canonical_audio, b"audio-one");
+    let canonical_sidecar = radios_core::sidecar::canonical(&canonical_audio);
+    write_meta(&canonical_sidecar, serde_json::json!({"title": "Canonical"}));
+
+    let legacy_audio = root.join("flash_fm/legacy.wav");
+    write_audio(&legacy_audio, b"audio-two");
+    write_meta(
+        &legacy_audio.with_extension("meta"),
+        serde_json::json!({"title": "Legacy"}),
+    );
+    write_meta(
+        &legacy_audio.with_file_name("legacy.wav.meta"),
+        serde_json::json!({"title": "Legacy Extended"}),
+    );
+
+    let bare_audio = root.join("flash_fm/bare.wav");
+    write_audio(&bare_audio, b"audio-three");
+
+    let outcome = delete_song_meta(
+        &root,
+        &[
+            "flash_fm/canonical.mp3".to_string(),
+            "flash_fm/legacy.wav".to_string(),
+            "flash_fm/bare.wav".to_string(),
+            "flash_fm/missing.mp3".to_string(),
+        ],
+    );
+    assert_eq!(outcome.cleared_songs, 2);
+    assert_eq!(outcome.removed_files.len(), 3);
+    assert_eq!(outcome.missing, 1);
+    assert_eq!(outcome.errors.len(), 1);
+    assert_eq!(outcome.errors[0].path, "flash_fm/missing.mp3");
+    assert!(!canonical_sidecar.exists());
+    assert!(!legacy_audio.with_extension("meta").exists());
+    assert!(!legacy_audio.with_file_name("legacy.wav.meta").exists());
+    // Audio files always remain for later regeneration.
+    assert!(canonical_audio.is_file());
+    assert!(legacy_audio.is_file());
+    assert!(bare_audio.is_file());
+}
+
+#[test]
+fn bulk_remove_songs_trashes_multiple_and_reports_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("music");
+    let data = dir.path().join("data");
+    let one = root.join("flash_fm/one.mp3");
+    let two = root.join("flash_fm/two.wav");
+    write_audio(&one, b"one");
+    write_audio(&two, b"two");
+    write_meta(
+        &radios_core::sidecar::canonical(&one),
+        serde_json::json!({"title": "One"}),
+    );
+    write_meta(&two.with_extension("meta"), serde_json::json!({"title": "Two"}));
+
+    let outcome = remove_songs(
+        &root,
+        &[
+            "flash_fm/one.mp3".to_string(),
+            "flash_fm/two.wav".to_string(),
+            "flash_fm/nope.mp3".to_string(),
+        ],
+        &RemoveOptions {
+            data_dir: Some(data.clone()),
+            permanent: false,
+        },
+    );
+    assert_eq!(outcome.removed_songs, 2);
+    assert!(outcome.removed_files >= 4);
+    assert_eq!(outcome.errors.len(), 1);
+    assert_eq!(outcome.errors[0].path, "flash_fm/nope.mp3");
+    assert!(!one.exists());
+    assert!(!two.exists());
+    assert!(outcome
+        .trash_dirs
+        .iter()
+        .all(|dir| Path::new(dir).starts_with(data.join("trash"))));
 }
 
 #[test]

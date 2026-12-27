@@ -1556,6 +1556,100 @@ fn trash_timestamp_dir(data_dir: &Path) -> PathBuf {
     candidate
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkActionIssue {
+    pub path: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkRemoveOutcome {
+    pub removed_songs: usize,
+    pub removed_files: usize,
+    pub trash_dirs: Vec<String>,
+    pub errors: Vec<BulkActionIssue>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkMetaDeleteOutcome {
+    pub cleared_songs: usize,
+    pub removed_files: Vec<String>,
+    pub missing: usize,
+    pub errors: Vec<BulkActionIssue>,
+}
+
+/// Move several library songs (and their sidecars) to trash or delete them.
+pub fn remove_songs(
+    library_root: &Path,
+    songs: &[String],
+    options: &RemoveOptions,
+) -> BulkRemoveOutcome {
+    let mut outcome = BulkRemoveOutcome::default();
+    for query in songs {
+        match find_song_in_library(library_root, query)
+            .and_then(|audio| remove_song(library_root, &audio, options))
+        {
+            Ok(removed) => {
+                outcome.removed_songs += 1;
+                outcome.removed_files += removed.removed.len();
+                if let Some(dir) = removed.trash_dir {
+                    if !outcome.trash_dirs.contains(&dir) {
+                        outcome.trash_dirs.push(dir);
+                    }
+                }
+            }
+            Err(err) => outcome.errors.push(BulkActionIssue {
+                path: query.clone(),
+                error: format!("{err:#}"),
+            }),
+        }
+    }
+    outcome
+}
+
+/// Delete metadata sidecars for several library songs while keeping audio.
+/// The next analysis/build regenerates metadata from the audio file.
+pub fn delete_song_meta(library_root: &Path, songs: &[String]) -> BulkMetaDeleteOutcome {
+    let mut outcome = BulkMetaDeleteOutcome::default();
+    for query in songs {
+        let audio = match find_song_in_library(library_root, query) {
+            Ok(audio) => audio,
+            Err(err) => {
+                outcome.errors.push(BulkActionIssue {
+                    path: query.clone(),
+                    error: format!("{err:#}"),
+                });
+                continue;
+            }
+        };
+        let mut found = false;
+        for candidate in sidecar::candidates(&audio) {
+            if !candidate.is_file() {
+                continue;
+            }
+            found = true;
+            match fs::remove_file(&candidate) {
+                Ok(()) => outcome
+                    .removed_files
+                    .push(candidate.to_string_lossy().into_owned()),
+                Err(err) => outcome.errors.push(BulkActionIssue {
+                    path: candidate.to_string_lossy().into_owned(),
+                    error: format!("{err:#}"),
+                }),
+            }
+        }
+        if found {
+            outcome.cleared_songs += 1;
+        } else {
+            outcome.missing += 1;
+        }
+    }
+    outcome
+}
+
 /// Remove a library song (audio + matching sidecars). By default files are
 /// moved under `<data_dir>/trash/<timestamp>/<station>/<file>`; permanent
 /// deletion requires `options.permanent = true`.

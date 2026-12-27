@@ -20,6 +20,8 @@ import type {
   InstallReport,
   InstallState,
   InstallUiOptions,
+  BulkMetaDeleteOutcome,
+  BulkRemoveOutcome,
   LibraryRemoveOutcome,
   LibrarySnapshot,
   LocateResult,
@@ -63,6 +65,9 @@ export const api = {
     call<SidecarEdit>('patch_song_meta', { args: { path, patch } }),
   analyzeSong: (path: string) => call<AnalyzeResult>('analyze_song', { path }),
   removeSong: (path: string) => call<LibraryRemoveOutcome>('remove_song', { path }),
+  removeSongs: (paths: string[]) => call<BulkRemoveOutcome>('remove_songs', { args: { paths } }),
+  deleteSongMeta: (paths: string[]) =>
+    call<BulkMetaDeleteOutcome>('delete_song_meta', { args: { paths } }),
 
   listComponents: () => call<ComponentInfo[]>('list_components'),
   installComponent: (id: string, repair = false) =>

@@ -1,11 +1,85 @@
 # Extended Radios Mod
 
-Adds your own songs to the title's existing radio stations using **VISE** and
-native audio-config resources. Stock songs stay in the rotation and no game
+**Your own songs, on the game's real radio stations.**
+
+Extended Radios adds local music to the title's existing radio stations using
+**VISE** and native audio-config resources. Custom songs are built as native
+station records, so the game's own radio chooses, schedules and plays them
+alongside stock songs. Stock songs stay, nothing is streamed, and no game
 archive is modified or copied.
 
 Target: the title (supported build 1.0.2.1) with
 [VISE upstream](https://github.com/letilav0/VISE) (plugin hook ABI 1.10+).
+
+## Features
+
+- **Your songs join real stations.** Add tracks to Flash FM, Emotion 98.3 and
+  the other existing stations. They enter the station's own rotation beside the
+  stock songs instead of living on a separate station bolted onto the wheel.
+- **Native playback, not audio hijacking.** Songs are compiled into the stock
+  audio-config model (stations, pools, slots, banks, providers, waves) and
+  played from AWC/Opus files by the game's own decoder, block scheduler, mixer,
+  vehicle effects, attenuation and radio volume controls.
+- **Native song metadata and timing.** Titles and artists use the game's radio
+  label path. Durations, track boundaries and next-track scheduling are native.
+  Each song also carries sparse native `BEAT` and mood/`INTRO`/`OUTRO` marker
+  timelines, so the game's beat and mood consumers receive real song data.
+- **World, NPC and venue radios come along for free.** Because the songs are
+  ordinary entries in existing station pools, the game's own station selection
+  for vehicles, NPC drivers, speakers and hidden venues reaches them through
+  the same native data. No separate mod-side world-radio emulation is needed.
+- **Offline local library.** Drop `.mp3`, `.flac`, `.wav`, `.ogg`, `.opus`,
+  `.m4a` or `.aac` files into station folders and run the builder. It
+  normalizes loudness, converts to 48 kHz stereo, analyzes beat/mood markers,
+  muxes stock-layout AWCs and validates the resulting native resources.
+- **Clean, reversible install.** No archive is patched, repacked or copied.
+  The plugin serves patched decoded audio-config resources at the game's read
+  seam and redirects only custom song opens to loose files. Remove the plugin
+  and its data folder to return to stock.
+
+## Why this mod
+
+Most current custom-radio mods take one of two approaches: they add a separate
+custom station and feed decoded or captured audio into the game's mixer/audio
+deck, or they route a desktop player (Spotify, YouTube Music, SoundCloud or
+similar) into the game. Both can sound like a car radio, but what the game sees
+is a mod-owned station or one continuous synthetic stream. World/NPC radio
+sharing, station identity, progress bars and artwork have to be supplied or
+emulated by the mod, and native gameplay data such as per-song beat and mood
+markers is not part of the audio being played.
+
+| | Separate custom station / PCM stream | Extended Radios |
+|---|---|---|
+| What is added | A mod-owned station or endless track | Native song records inside existing stations |
+| Audio path | Mod decodes or captures PCM; feeds the mixer/deck | Game decodes native AWC streams itself |
+| Track scheduling | Mod-side playlist timeline | Game's native station schedule and track durations |
+| Actual song identity | Synthetic stream; title/artist and markers emulated | Native slot, provider, bank, tags and marker timeline |
+| World / NPC / venue radios | Supported only where the mod hooks station choice | Existing game station assignments already use those pools |
+| External runtime needs | Optional desktop apps, accounts, network or capture drivers | None: local files only |
+| Install footprint | Mod loader and, for streaming, an external player/capture stack | VISE plugin plus generated resource/data files |
+
+The practical result:
+
+- **Your music behaves like part of the soundtrack.** Custom tracks sit in the
+  same pools as stock tracks, so any system that already chooses that station
+  can play them. The station keeps its own wheel tile, logo, identity and stock
+  rotation; there is no extra "Custom" station to manage.
+- **Gameplay reactions can read the song.** Native `BEAT` sections and mood
+  markers are attached to every custom track, so beat/dance reactions and mood
+  consumers see a real timeline instead of a silent or generic placeholder.
+  Automatic analysis is best-effort; edit the sidecar when a track's beat map
+  must be exact.
+- **One player, not two.** There is no mod-side decoder thread, PCM overwrite,
+  deck takeover, desktop capture or audio routing. The game opens and mixes the
+  song like a stock track, with its own buffering and radio volume behavior.
+- **Safe to remove.** Stock configuration is extended in memory at startup;
+  stock archives and stock text are untouched. A `*` prefix can mark custom
+  titles on the wheel if you want to spot them.
+
+If you want streaming services, a dedicated station with its own logo and album
+art, an in-game playlist manager or commercial breaks, a custom-station mod is
+a better fit. Extended Radios is for making your local library part of the
+game's own stations with as little runtime machinery as possible.
 
 ## Why this design
 

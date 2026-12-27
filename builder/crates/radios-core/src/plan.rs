@@ -257,28 +257,43 @@ pub fn plan_changes(
             let prepared_audio_exists = prepared_audio.is_file();
             let prepared_meta = prepared_audio.with_extension("meta");
             let prepared_meta_exists = prepared_meta.is_file();
-            let source_hash = match sha256_file(&source) {
-                Ok(hash) => hash,
-                Err(err) => {
-                    error_count += 1;
-                    songs.push(PlanSong {
-                        station_folder: station.folder.clone(),
-                        station_name: station.name.clone(),
-                        relative_path: song.relative_path.clone(),
-                        filename: song.filename.clone(),
-                        leaf: song.leaf.clone(),
-                        source_size: song.size,
-                        source_modified_ns: song.modified_ns,
-                        source_sha256: None,
-                        sidecar_sha256: None,
-                        prepared_audio_exists,
-                        sidecar_changed: false,
-                        audio_changed: false,
-                        action: PlanAction::Error,
-                        reason: format!("{err:#}"),
-                    });
-                    continue;
+            let entry = cache_valid
+                .then(|| cache.entries.get(&song.relative_path))
+                .flatten();
+            // Reuse the cached content hash when the file's size and mtime are
+            // unchanged. Hashing every source file on each Build-tab refresh is
+            // expensive for large libraries.
+            let source_hash = match entry {
+                Some(entry)
+                    if song.modified_ns.is_some()
+                        && entry.source_size == song.size
+                        && entry.source_modified_ns == song.modified_ns =>
+                {
+                    entry.source_sha256.clone()
                 }
+                _ => match sha256_file(&source) {
+                    Ok(hash) => hash,
+                    Err(err) => {
+                        error_count += 1;
+                        songs.push(PlanSong {
+                            station_folder: station.folder.clone(),
+                            station_name: station.name.clone(),
+                            relative_path: song.relative_path.clone(),
+                            filename: song.filename.clone(),
+                            leaf: song.leaf.clone(),
+                            source_size: song.size,
+                            source_modified_ns: song.modified_ns,
+                            source_sha256: None,
+                            sidecar_sha256: None,
+                            prepared_audio_exists,
+                            sidecar_changed: false,
+                            audio_changed: false,
+                            action: PlanAction::Error,
+                            reason: format!("{err:#}"),
+                        });
+                        continue;
+                    }
+                },
             };
             let sidecar_path = source_sidecar_path(&source);
             let sidecar_hash = match sidecar_path.as_ref() {
@@ -307,9 +322,6 @@ pub fn plan_changes(
                 },
                 None => None,
             };
-            let entry = cache_valid
-                .then(|| cache.entries.get(&song.relative_path))
-                .flatten();
             let audio_changed = match entry {
                 Some(entry) => entry.source_sha256 != source_hash || !prepared_audio_exists,
                 None => true,

@@ -39,7 +39,7 @@ const EMPTY_BUILD: BuildLive = {
   running: false,
   result: null,
   logLines: [],
-  events: [],
+  songStates: {},
   stage: null,
   progress: null,
 };
@@ -128,7 +128,7 @@ export default function App() {
           running: buildState.running || nextBoot.buildRunning,
           result: buildState.result ?? nextBoot.lastBuild,
           logLines: buildState.logLines ?? [],
-          events: [],
+          songStates: {},
           stage: buildState.running ? 'plan' : buildState.result || nextBoot.lastBuild ? 'done' : null,
           progress: null,
         });
@@ -162,9 +162,21 @@ export default function App() {
           setBuild((previous) => {
             const next: BuildLive = {
               ...previous,
-              events: [...previous.events.slice(-1500), payload],
               logLines: [...previous.logLines.slice(-4500), line],
             };
+            if (payload.type === 'song') {
+              const key = `${payload.station ?? ''}/${payload.song}`;
+              next.songStates = {
+                ...previous.songStates,
+                [key]: {
+                  stage: payload.stage,
+                  status: payload.status,
+                  message: payload.message,
+                  index: payload.index,
+                  total: payload.total,
+                },
+              };
+            }
             if (payload.type === 'stage') {
               next.stage = payload.stage;
             } else if (payload.type === 'progress') {
@@ -274,7 +286,7 @@ export default function App() {
       running: true,
       result: null,
       logLines: ['Starting build...'],
-      events: [],
+      songStates: {},
       stage: 'plan',
       progress: null,
     });

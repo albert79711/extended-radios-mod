@@ -673,11 +673,19 @@ export interface BuildProgressLive {
   song: string | null;
 }
 
+export interface LiveSongState {
+  stage: BuildStageName;
+  status: string;
+  message: string | null;
+  index: number;
+  total: number;
+}
+
 export interface BuildLive {
   running: boolean;
   result: BuildResult | null;
   logLines: string[];
-  events: BuildEvent[];
+  songStates: Record<string, LiveSongState>;
   stage: BuildStageName | null;
   progress: BuildProgressLive | null;
 }

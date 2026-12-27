@@ -519,6 +519,21 @@ impl MediaTools {
     }
 }
 
+/// Prevent a spawned console tool from opening a console window on Windows.
+/// This is a no-op on other platforms.
+pub fn hide_console_window(command: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = command;
+    }
+}
+
 fn run_process(
     program: &Path,
     args: &[OsString],
@@ -537,6 +552,7 @@ fn run_process(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    hide_console_window(&mut command);
     let mut child = command
         .spawn()
         .with_context(|| format!("cannot start {}", program.display()))?;

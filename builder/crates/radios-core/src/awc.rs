@@ -724,6 +724,7 @@ pub fn decode_to_pcm_with_program(
         command.args(["-af", "apad", "-t", &format!("{seconds:.6}")]);
     }
     command.arg("-");
+    crate::media::hide_console_window(&mut command);
     let output = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -777,6 +778,7 @@ fn run_ffmpeg_with_input(mut command: Command, input: &[u8]) -> Result<(i32, Vec
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    crate::media::hide_console_window(&mut command);
     let mut child = command
         .spawn()
         .map_err(|e| anyhow!("failed to run ffmpeg: {e}"))?;

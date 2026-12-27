@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api, errorMessage } from '../api';
 import type {
   AppTab,
@@ -6,12 +6,14 @@ import type {
   BuildLive,
   BuildPlanView,
   BuildStageName,
+  LiveSongState,
   LogFileView,
 } from '../types';
 import { planActionClass } from '../utils';
 import { Banner, EmptyState, MetricCard, ProgressBar, SectionHeader, Spinner } from './ui';
 
 type ToastKind = 'success' | 'error' | 'info';
+type SongFilter = 'active' | 'all' | 'issues';
 
 interface BuildViewProps {
   boot: BootstrapInfo;
@@ -33,15 +35,21 @@ const STAGES: { id: BuildStageName; label: string }[] = [
   { id: 'done', label: 'Done' },
 ];
 
+const TERMINAL_SUCCESS = new Set(['encoded', 'built', 'done']);
+
 interface SongRow {
   key: string;
   stationFolder: string;
+  stationName: string;
   filename: string;
   relativePath: string;
   action: string;
+  stage: BuildStageName | 'pending';
   status: string;
   detail: string;
-  analyzed?: boolean;
+  error: boolean;
+  terminal: boolean;
+  active: boolean;
 }
 
 function stageIndex(stage: BuildStageName | null): number {
@@ -49,8 +57,75 @@ function stageIndex(stage: BuildStageName | null): number {
   return STAGES.findIndex((item) => item.id === stage);
 }
 
-function liveSongKey(station: string | null, song: string): string {
+function songKey(station: string | null | undefined, song: string): string {
   return `${station ?? ''}/${song}`;
+}
+
+function isErrorStatus(status: string): boolean {
+  return status === 'error' || status === 'failed' || status === 'cancelled';
+}
+
+function stepLabel(row: SongRow): string {
+  if (row.stage === 'pending') return 'Queued';
+  if (row.stage === 'prepare') {
+    if (row.active) return 'Normalizing audio';
+    if (row.error) return 'Prepare failed';
+    return 'Audio prepared';
+  }
+  if (row.stage === 'analyze') {
+    if (row.active) return 'Analyzing markers';
+    if (row.error) return 'Analyze failed';
+    return 'Metadata ready';
+  }
+  if (row.stage === 'encode') {
+    if (row.active) return 'Encoding AWC';
+    if (row.error) return 'Encode failed';
+    return 'AWC encoded';
+  }
+  if (row.stage === 'nativeMerge') return 'Native merge';
+  if (row.stage === 'bundle') return 'Bundling';
+  if (row.stage === 'done') return 'Complete';
+  return row.stage;
+}
+
+function statusLabel(status: string): string {
+  switch (status) {
+    case 'active':
+      return 'active';
+    case 'pending':
+      return 'pending';
+    case 'prepared':
+      return 'prepared';
+    case 'skipped':
+      return 'cached';
+    case 'reused':
+      return 'reused';
+    case 'analyzed':
+      return 'analyzed';
+    case 'reanalyzed':
+      return 're-analyzed';
+    case 'minimal':
+      return 'minimal meta';
+    case 'missing-sidecar':
+      return 'no sidecar';
+    case 'encoded':
+      return 'encoded';
+    case 'built':
+      return 'built';
+    case 'error':
+    case 'failed':
+      return 'error';
+    default:
+      return status.replace(/[-_]/g, ' ');
+  }
+}
+
+function statusBadgeClass(row: SongRow): string {
+  if (row.error) return 'badge red';
+  if (row.active) return 'badge indigo';
+  if (row.terminal) return 'badge green';
+  if (row.status === 'pending') return 'badge slate';
+  return 'badge teal';
 }
 
 export function BuildView({
@@ -68,7 +143,7 @@ export function BuildView({
   const [planTick, setPlanTick] = useState(0);
   const [logView, setLogView] = useState<LogFileView | null>(null);
   const [logLoading, setLogLoading] = useState(false);
-  const logRef = useRef<HTMLPreElement | null>(null);
+  const [filter, setFilter] = useState<SongFilter>('active');
 
   const configKey = JSON.stringify({
     sourceDir: boot.config.sourceDir,
@@ -111,62 +186,133 @@ export function BuildView({
   }, [configKey, boot.lastBuild?.logPath, boot.embedded.pluginAvailable, planTick]);
 
   useEffect(() => {
-    if (!logRef.current || !build.running) return;
-    logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [build.logLines.length, build.running]);
+    if (build.running) setFilter('active');
+  }, [build.running]);
 
-  const liveSongs = useMemo(() => {
-    const map = new Map<string, { status: string; message: string | null; index: number; total: number }>();
-    for (const event of build.events) {
-      if (event.type === 'song') {
-        map.set(liveSongKey(event.station, event.song), {
-          status: event.status,
-          message: event.message,
-          index: event.index,
-          total: event.total,
-        });
-      }
-    }
-    return map;
-  }, [build.events]);
+  const liveSongs = build.songStates;
 
   const result = build.result;
   const plan = build.running ? planView?.plan ?? null : result?.plan ?? planView?.plan ?? null;
 
-  const songRows = useMemo<SongRow[]>(() => {
-    if (!build.running && result && result.songs.length > 0) {
-      return result.songs.map((song) => ({
-        key: song.relativePath,
+  const rows = useMemo<SongRow[]>(() => {
+    const map = new Map<string, SongRow>();
+
+    for (const song of plan?.songs ?? []) {
+      const key = songKey(song.stationFolder, song.filename);
+      const error = song.action === 'error';
+      map.set(key, {
+        key,
         stationFolder: song.stationFolder,
+        stationName: song.stationName,
         filename: song.filename,
         relativePath: song.relativePath,
         action: song.action,
-        status: song.status,
-        detail:
-          song.error ??
-          [song.metaState ? `meta: ${song.metaState}` : '', song.analyzed ? 'analyzed' : '']
-            .filter(Boolean)
-            .join(' · '),
-        analyzed: song.analyzed,
-      }));
+        stage: 'pending',
+        status: error ? 'error' : 'pending',
+        detail: error ? song.reason : song.reason,
+        error,
+        terminal: false,
+        active: false,
+      });
     }
-    const songs = plan?.songs ?? [];
-    return songs.map((song) => {
-      const live = liveSongs.get(liveSongKey(song.stationFolder, song.filename));
-      return {
-        key: song.relativePath,
-        stationFolder: song.stationFolder,
-        filename: song.filename,
-        relativePath: song.relativePath,
-        action: song.action,
-        status: live?.status ?? (build.running ? 'queued' : song.action === 'error' ? 'error' : 'planned'),
-        detail: live?.message ?? song.reason,
+
+    if (result) {
+      for (const song of result.songs) {
+        const key = songKey(song.stationFolder, song.filename);
+        const existing = map.get(key);
+        const error = song.status === 'error' || Boolean(song.error);
+        const detail =
+          song.error ??
+          [
+            song.metaState ? `meta: ${song.metaState}` : '',
+            song.analyzed ? 'analyzed' : '',
+          ]
+            .filter(Boolean)
+            .join(' · ');
+        const row: SongRow = existing ?? {
+          key,
+          stationFolder: song.stationFolder,
+          stationName: song.stationFolder.replace(/_/g, ' '),
+          filename: song.filename,
+          relativePath: song.relativePath,
+          action: song.action,
+          stage: 'done',
+          status: song.status,
+          detail: detail || 'Completed',
+          error,
+          terminal: false,
+          active: false,
+        };
+        if (!(key in liveSongs)) {
+          row.action = song.action;
+          row.stage = song.status === 'built' ? 'done' : row.stage;
+          row.status = song.status;
+          row.detail = detail || (song.status === 'built' ? 'Built into bundle' : 'Completed');
+          row.error = error;
+        }
+        map.set(key, row);
+      }
+    }
+
+    for (const [key, live] of Object.entries(liveSongs) as [string, LiveSongState][]) {
+      if (key.endsWith('/')) continue;
+      const slash = key.indexOf('/');
+      const stationFolder = slash >= 0 ? key.slice(0, slash) : '';
+      const filename = slash >= 0 ? key.slice(slash + 1) : key;
+      const existing = map.get(key);
+      const error = isErrorStatus(live.status);
+      const active = live.status === 'active' || live.status === 'running';
+      const row: SongRow = existing ?? {
+        key,
+        stationFolder,
+        stationName: stationFolder.replace(/_/g, ' '),
+        filename,
+        relativePath: key,
+        action: '',
+        stage: live.stage,
+        status: live.status,
+        detail: live.message ?? '',
+        error,
+        terminal: false,
+        active,
       };
-    });
-  }, [build.running, result, plan, liveSongs]);
+      row.stage = live.stage;
+      row.status = live.status;
+      row.detail = live.message ?? row.detail;
+      row.error = error;
+      row.active = active;
+      row.terminal = !error && TERMINAL_SUCCESS.has(live.status);
+      map.set(key, row);
+    }
+
+    for (const row of map.values()) {
+      if (isErrorStatus(row.status)) row.error = true;
+      if (!row.error && TERMINAL_SUCCESS.has(row.status)) row.terminal = true;
+      if (!row.detail) row.detail = row.error ? 'Failed' : row.terminal ? 'Completed' : 'Waiting';
+    }
+
+    return Array.from(map.values());
+  }, [plan, result, liveSongs]);
+
+  const counts = useMemo(() => {
+    let active = 0;
+    let issues = 0;
+    for (const row of rows) {
+      if (row.error) issues += 1;
+      if (!row.terminal || row.error) active += 1;
+    }
+    return { active, issues, all: rows.length };
+  }, [rows]);
+
+  const visibleRows = useMemo(() => {
+    if (filter === 'all') return rows;
+    if (filter === 'issues') return rows.filter((row) => row.error);
+    return rows.filter((row) => !row.terminal || row.error);
+  }, [rows, filter]);
 
   const activeStage = build.stage ?? (build.running ? 'plan' : result ? 'done' : null);
   const activeIndex = stageIndex(activeStage);
+  const canStart = Boolean(planView?.canBuild) && !build.running && !planLoading;
 
   const openLog = async (path: string | null) => {
     setLogLoading(true);
@@ -188,8 +334,6 @@ export function BuildView({
       onToast('error', errorMessage(err));
     }
   };
-
-  const canStart = Boolean(planView?.canBuild) && !build.running && !planLoading;
 
   return (
     <div className="page build-page">
@@ -247,7 +391,7 @@ export function BuildView({
         </Banner>
       ) : null}
 
-      {planView ? (
+      {!build.running && planView ? (
         <div className="build-preflight-grid">
           <div className="card preflight-card">
             <div className="card-head">
@@ -262,13 +406,11 @@ export function BuildView({
                     label="Prepare audio"
                     value={plan.prepareAudioCount}
                     hint="new or changed source"
-                    tone={plan.prepareAudioCount > 0 ? 'neutral' : 'neutral'}
                   />
                   <MetricCard
                     label="Refresh sidecar"
                     value={plan.refreshMetaCount}
                     hint="analyze / metadata"
-                    tone={plan.refreshMetaCount > 0 ? 'neutral' : 'neutral'}
                   />
                   <MetricCard label="Reuse" value={plan.reuseCount} hint="unchanged cached" tone="good" />
                   <MetricCard
@@ -363,41 +505,14 @@ export function BuildView({
                 ))}
               </div>
             ) : null}
+            {planView && !planView.canBuild && planView.blockers.length === 0 ? (
+              <p className="small muted">Build is ready once a library folder is selected.</p>
+            ) : null}
           </div>
         </div>
-      ) : !planLoading && !planError ? (
-        <EmptyState
-          title="No build plan yet"
-          actions={
-            <button
-              type="button"
-              className="btn primary"
-              onClick={() => setPlanTick((tick) => tick + 1)}
-            >
-              Scan library
-            </button>
-          }
-        >
-          Choose a library folder in Settings, then scan the library to preview the build.
-        </EmptyState>
       ) : null}
 
-      {plan && plan.totalSongs === 0 && !build.running ? (
-        <Banner
-          tone="info"
-          title="Nothing to build yet"
-          actions={
-            <button type="button" className="btn small" onClick={() => onNavigate('library')}>
-              Open Library
-            </button>
-          }
-        >
-          The library has no custom songs. Import audio into a station in the Library tab, then
-          rescan the plan.
-        </Banner>
-      ) : null}
-
-      {build.running || (result && !build.running) ? (
+      {build.running || result ? (
         <div className="card build-run-card">
           <div className="card-head">
             <div className="title-row">
@@ -552,19 +667,134 @@ export function BuildView({
             </>
           ) : null}
 
-          <div className="build-log-section">
-            <div className="section-inline-head">
-              <h4>Build events</h4>
-              <span className="small muted">{build.logLines.length} line(s)</span>
+          {build.logLines.length > 0 ? (
+            <details className="build-log-details">
+              <summary>
+                Technical log <span className="muted">({build.logLines.length} lines)</span>
+              </summary>
+              <pre className="log-console">{build.logLines.join('\n')}</pre>
+            </details>
+          ) : null}
+        </div>
+      ) : null}
+
+      {rows.length > 0 ? (
+        <div className="card build-songs-card">
+          <div className="card-head wrap-head">
+            <div>
+              <h3>Song progress</h3>
+              <span className="small muted">
+                {counts.active} pending/active
+                {counts.issues > 0 ? ` · ${counts.issues} issue${counts.issues === 1 ? '' : 's'}` : ''}
+                {' · '}
+                {counts.all} total
+              </span>
             </div>
-            <pre className="log-console" ref={logRef}>
-              {build.logLines.length > 0
-                ? build.logLines.join('\n')
-                : build.running
-                  ? 'Waiting for events…'
-                  : 'No build events yet.'}
-            </pre>
+            <div className="build-filter-tabs" role="tablist" aria-label="Song progress filter">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === 'active'}
+                className={`filter-tab ${filter === 'active' ? 'active' : ''}`}
+                onClick={() => setFilter('active')}
+              >
+                Pending / active <span>{counts.active}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === 'all'}
+                className={`filter-tab ${filter === 'all' ? 'active' : ''}`}
+                onClick={() => setFilter('all')}
+              >
+                All <span>{counts.all}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === 'issues'}
+                className={`filter-tab ${filter === 'issues' ? 'active' : ''}`}
+                onClick={() => setFilter('issues')}
+              >
+                Issues <span>{counts.issues}</span>
+              </button>
+            </div>
           </div>
+          {visibleRows.length > 0 ? (
+            <div className="table-scroll build-song-scroll">
+              <table className="data-table compact build-song-table">
+                <thead>
+                  <tr>
+                    <th>Station</th>
+                    <th>Song</th>
+                    <th>Step</th>
+                    <th>Status</th>
+                    <th>Progress / detail</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleRows.map((row) => (
+                    <tr
+                      key={row.key}
+                      className={`${row.active ? 'build-row-active' : ''} ${
+                        row.error ? 'build-row-error' : ''
+                      }`}
+                    >
+                      <td className="mono tiny">
+                        <div>{row.stationFolder}</div>
+                        {row.stationName && row.stationName !== row.stationFolder ? (
+                          <div className="muted">{row.stationName}</div>
+                        ) : null}
+                      </td>
+                      <td>
+                        <div className="song-name-cell">{row.filename}</div>
+                        <div className="mono tiny muted">{row.relativePath}</div>
+                      </td>
+                      <td>
+                        <span className="small">{stepLabel(row)}</span>
+                        {row.action ? (
+                          <div>
+                            <span className={`tiny ${planActionClass(row.action)}`}>
+                              plan: {row.action}
+                            </span>
+                          </div>
+                        ) : null}
+                      </td>
+                      <td>
+                        <span className={statusBadgeClass(row)}>
+                          {row.active ? <span className="mini-spinner" aria-hidden="true" /> : null}
+                          {statusLabel(row.status)}
+                        </span>
+                      </td>
+                      <td>
+                        <div className="small song-detail-text">{row.detail}</div>
+                        {row.active ? (
+                          <div className="song-progress-line">
+                            <ProgressBar indeterminate />
+                          </div>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <EmptyState
+              title={filter === 'issues' ? 'No issues reported' : 'No pending or active songs'}
+              actions={
+                filter !== 'all' ? (
+                  <button type="button" className="btn small" onClick={() => setFilter('all')}>
+                    Show all songs
+                  </button>
+                ) : undefined
+              }
+            >
+              {filter === 'issues'
+                ? 'All songs completed without errors.'
+                : `${counts.all} song${counts.all === 1 ? '' : 's'} completed. Switch to All to review the per-song result.`}
+            </EmptyState>
+          )}
         </div>
       ) : null}
 
@@ -572,58 +802,6 @@ export function BuildView({
         <Banner tone="info" title="Previous build on disk">
           Last build output: <span className="mono">{boot.lastBuild.outDir ?? '—'}</span>
         </Banner>
-      ) : null}
-
-      {songRows.length > 0 ? (
-        <div className="card">
-          <div className="card-head">
-            <h3>Per-song status</h3>
-            <span className="small muted">{songRows.length} song(s)</span>
-          </div>
-          <div className="table-scroll">
-            <table className="data-table compact">
-              <thead>
-                <tr>
-                  <th>Station</th>
-                  <th>File</th>
-                  <th>Plan action</th>
-                  <th>Status</th>
-                  <th>Detail</th>
-                </tr>
-              </thead>
-              <tbody>
-                {songRows.map((song) => (
-                  <tr key={song.key}>
-                    <td className="mono tiny">{song.stationFolder}</td>
-                    <td>
-                      <div>{song.filename}</div>
-                      <div className="mono tiny muted">{song.relativePath}</div>
-                    </td>
-                    <td>
-                      <span className={planActionClass(song.action)}>{song.action}</span>
-                    </td>
-                    <td>
-                      <span
-                        className={
-                          song.status === 'error' || song.status === 'failed'
-                            ? 'badge red'
-                            : song.status === 'built' || song.status === 'analyzed' || song.status === 'reused'
-                              ? 'badge green'
-                              : song.status === 'queued' || song.status === 'planned'
-                                ? 'badge slate'
-                                : 'badge indigo'
-                        }
-                      >
-                        {song.status}
-                      </span>
-                    </td>
-                    <td className="small">{song.detail}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
       ) : null}
 
       {logView ? (
@@ -654,4 +832,3 @@ export function BuildView({
     </div>
   );
 }
-

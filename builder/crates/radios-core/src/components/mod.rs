@@ -1420,8 +1420,10 @@ fn extract_tar_xz_safe(
 }
 
 fn probe_tool_version(program: &Path, tool: &str) -> Result<String> {
-    let output = Command::new(program)
-        .arg("-version")
+    let mut command = Command::new(program);
+    command.arg("-version");
+    crate::media::hide_console_window(&mut command);
+    let output = command
         .output()
         .with_context(|| format!("cannot start {} at {}", tool, program.display()))?;
     if !output.status.success() {

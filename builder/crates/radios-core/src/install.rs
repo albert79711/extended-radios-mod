@@ -281,10 +281,10 @@ pub fn runner_hints_from_config(config: &BuilderConfig) -> RunnerHints {
 
 #[cfg(windows)]
 fn process_names() -> Vec<String> {
-    let Ok(output) = std::process::Command::new("tasklist")
-        .args(["/fo", "csv", "/nh"])
-        .output()
-    else {
+    let mut command = std::process::Command::new("tasklist");
+    command.args(["/fo", "csv", "/nh"]);
+    crate::media::hide_console_window(&mut command);
+    let Ok(output) = command.output() else {
         return Vec::new();
     };
     let text = String::from_utf8_lossy(&output.stdout);

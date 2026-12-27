@@ -443,6 +443,18 @@ pub fn reference_targets(
     let mut paths = Vec::new();
     collect_wavs(reference_dir, &mut paths);
     paths.sort();
+    if paths.len() < MIN_REFERENCE_TRACKS {
+        emit_log(
+            sink,
+            format!(
+                "native reference: found {} track(s) under {}; need at least {} for auto, using built-in defaults",
+                paths.len(),
+                reference_dir.display(),
+                MIN_REFERENCE_TRACKS
+            ),
+        );
+        return Ok(None);
+    }
     let mut lufs = Vec::new();
     let mut peaks = Vec::new();
     for path in paths {
@@ -1339,7 +1351,7 @@ pub fn prepare_with_events(
     let mut jobs = if options.jobs > 0 {
         options.jobs
     } else {
-        4usize.min(cpus.max(1))
+        cpus.clamp(1, 8)
     };
     jobs = jobs.max(1).min(work.len());
     if jobs > 1 {

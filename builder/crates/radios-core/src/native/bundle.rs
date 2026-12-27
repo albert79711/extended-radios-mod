@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::awc::{self, AwcEncodeOptions, AwcInfo, encode_awc_from_audio_with_duration_with_program};
+use crate::jobs::{BuildEvent, BuildStage};
 use crate::json::{float_value, int_value, parse_int_base0, py_repr, py_round, py_str, truthy};
 use crate::meta::{self, SongMeta};
 
@@ -104,6 +105,8 @@ pub struct BuildOptions {
     pub ffprobe: Option<PathBuf>,
     /// Optional log callback for UI/job progress. Called even when `quiet`.
     pub log_callback: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    /// Optional structured event callback for live per-song status.
+    pub event_callback: Option<Arc<dyn Fn(BuildEvent) + Send + Sync>>,
 }
 
 impl std::fmt::Debug for BuildOptions {
@@ -152,6 +155,7 @@ impl Default for BuildOptions {
             ffmpeg: None,
             ffprobe: None,
             log_callback: None,
+            event_callback: None,
         }
     }
 }
@@ -553,7 +557,8 @@ pub fn probe_duration(path: &Path) -> Result<f64> {
 }
 
 pub fn probe_duration_with(path: &Path, ffprobe: Option<&Path>) -> Result<f64> {
-    let output = Command::new(ffprobe.unwrap_or_else(|| Path::new("ffprobe")))
+    let mut command = Command::new(ffprobe.unwrap_or_else(|| Path::new("ffprobe")));
+    command
         .args([
             "-v",
             "error",
@@ -562,7 +567,9 @@ pub fn probe_duration_with(path: &Path, ffprobe: Option<&Path>) -> Result<f64> {
             "-of",
             "default=nw=1:nk=1",
         ])
-        .arg(path)
+        .arg(path);
+    crate::media::hide_console_window(&mut command);
+    let output = command
         .output()
         .map_err(|err| {
             anyhow!(
@@ -821,11 +828,64 @@ pub fn write_batch(path: &Path, station: &StationDesc, songs: &[SongInput]) -> R
 #[derive(Debug, Clone)]
 struct EncodeTask {
     leaf: String,
+    station_folder: String,
+    filename: String,
     audio: PathBuf,
     meta: SongMeta,
     awc_path: PathBuf,
     meta_missing: bool,
     source_duration_s: f64,
+}
+
+fn emit_encode_song(
+    options: &BuildOptions,
+    task: &EncodeTask,
+    status: &str,
+    message: Option<String>,
+    index: usize,
+    total: usize,
+) {
+    if let Some(callback) = &options.event_callback {
+        callback(BuildEvent::song(
+            BuildStage::Encode,
+            Some(task.station_folder.clone()),
+            task.filename.clone(),
+            status,
+            message,
+            index,
+            total,
+        ));
+    }
+}
+
+fn emit_encode_result(
+    options: &BuildOptions,
+    task: &EncodeTask,
+    result: &Result<(f64, usize, Vec<String>)>,
+    index: usize,
+    total: usize,
+) {
+    match result {
+        Ok((duration, size, _)) => emit_encode_song(
+            options,
+            task,
+            "encoded",
+            Some(format!(
+                "{duration:.2}s · {:.2} MiB",
+                *size as f64 / 1024.0 / 1024.0
+            )),
+            index,
+            total,
+        ),
+        Err(err) => emit_encode_song(
+            options,
+            task,
+            "error",
+            Some(format!("{err:#}")),
+            index,
+            total,
+        ),
+    }
 }
 
 fn encode_song(song: &EncodeTask, options: &BuildOptions) -> Result<(f64, usize, Vec<String>)> {
@@ -1032,8 +1092,15 @@ fn build_station(
         let meta = meta::get(&metas, &song.leaf)?.clone();
         let awc_path = awc_dir.join(format!("{}.awc", song.leaf));
         let _ = offset;
+        let filename = song
+            .audio
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| format!("{}.awc", song.leaf));
         tasks.push(EncodeTask {
             leaf: song.leaf.clone(),
+            station_folder: station.folder.clone(),
+            filename,
             audio: song.audio.clone(),
             meta,
             awc_path,
@@ -1057,7 +1124,20 @@ fn build_station(
     let results: Vec<Result<(f64, usize, Vec<String>)>> = if jobs == 1 {
         tasks
             .iter()
-            .map(|task| encode_song(task, options))
+            .enumerate()
+            .map(|(index, task)| {
+                emit_encode_song(
+                    options,
+                    task,
+                    "active",
+                    Some("encoding AWC".to_string()),
+                    index + 1,
+                    tasks.len(),
+                );
+                let result = encode_song(task, options);
+                emit_encode_result(options, task, &result, index + 1, tasks.len());
+                result
+            })
             .collect()
     } else {
         let next = AtomicUsize::new(0);
@@ -1071,7 +1151,17 @@ fn build_station(
                         if index >= tasks.len() {
                             break;
                         }
-                        let result = encode_song(&tasks[index], options);
+                        let task = &tasks[index];
+                        emit_encode_song(
+                            options,
+                            task,
+                            "active",
+                            Some("encoding AWC".to_string()),
+                            index + 1,
+                            tasks.len(),
+                        );
+                        let result = encode_song(task, options);
+                        emit_encode_result(options, task, &result, index + 1, tasks.len());
                         completed.lock().unwrap().push((index, result));
                     }
                 });

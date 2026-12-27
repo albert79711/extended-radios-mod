@@ -12,6 +12,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Map, Value, json};
 use unicode_normalization::UnicodeNormalization;
 
+use crate::path_util::{canonicalize_normalized, normalize_path, path_text};
 use crate::awc::{self, AwcEncodeOptions, AwcInfo, encode_awc_from_audio_with_duration_with_program};
 use crate::jobs::{BuildEvent, BuildStage};
 use crate::json::{float_value, int_value, parse_int_base0, py_repr, py_round, py_str, truthy};
@@ -77,9 +78,9 @@ fn absolute_resolved(path: &Path) -> Result<PathBuf> {
         std::env::current_dir()?.join(expanded)
     };
     if absolute.exists() {
-        Ok(absolute.canonicalize()?)
+        Ok(canonicalize_normalized(&absolute))
     } else {
-        Ok(lexically_clean(&absolute))
+        Ok(normalize_path(&lexically_clean(&absolute)))
     }
 }
 
@@ -1755,7 +1756,7 @@ fn write_report(
     let mut lines = vec![
         "Extended Radios bundle report".to_string(),
         format!("generated: {}", format_generated()),
-        format!("input: {}", target.display()),
+        format!("input: {}", path_text(&target)),
         format!("stations: {}", stations.len()),
         format!("bitrate: {bitrate} bps hard CBR"),
         format!(
@@ -1850,7 +1851,7 @@ fn write_report(
         "total AWC: {:.1} MiB",
         total_bytes as f64 / 1024.0 / 1024.0
     ));
-    lines.push(format!("bundle dir: {}", out.display()));
+    lines.push(format!("bundle dir: {}", path_text(out)));
     if !warnings.is_empty() {
         lines.push(String::new());
         lines.push("warnings:".to_string());
@@ -2449,7 +2450,7 @@ pub fn build_bundle_from_prepared(
         "native": native_resource_summary,
         "build": {
             "generated": format_generated(),
-            "target": target.to_string_lossy(),
+            "target": path_text(&target),
             "bitrate": options.bitrate,
             "stations": station_results.len(),
             "songs": all_manifest_songs.len(),

@@ -16,6 +16,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::path_util::path_text;
 use crate::analysis::{
     AnalysisOptions, analyze_file_with_media, analyzed_meta_value, write_analyzed_meta_with_cancel,
     write_minimal_meta_with_cancel,
@@ -1998,13 +1999,13 @@ pub fn build_library(
             }
             result.out_dir = outcome
                 .out_dir
-                .map(|path| path.to_string_lossy().into_owned());
+                .map(|path| path_text(&path));
             result.bundle_dir = outcome
                 .bundle_dir
-                .map(|path| path.to_string_lossy().into_owned());
+                .map(|path| path_text(&path));
             result.history_dir = outcome
                 .history_dir
-                .map(|path| path.to_string_lossy().into_owned());
+                .map(|path| path_text(&path));
             result.station_count = outcome.station_count;
             result.song_count = outcome.song_count;
             result.warnings.extend(outcome.warnings);
@@ -2070,8 +2071,8 @@ pub fn build_library(
         log_suffix += 1;
     }
     let summary_path = data_paths.work_dir.join(LAST_BUILD_NAME);
-    result.log_path = Some(log_path.to_string_lossy().into_owned());
-    result.summary_path = Some(summary_path.to_string_lossy().into_owned());
+    result.log_path = Some(path_text(&log_path));
+    result.summary_path = Some(path_text(&summary_path));
     if let Err(err) = fs::create_dir_all(&data_paths.logs_dir) {
         result.warnings.push(format!("cannot create logs folder: {err}"));
     } else {
@@ -2105,7 +2106,12 @@ pub fn load_last_build(data_dir: &Path) -> Result<Option<BuildResult>> {
     }
     let raw = fs::read_to_string(&path)
         .with_context(|| format!("cannot read {}", path.display()))?;
-    if let Ok(result) = serde_json::from_str::<BuildResult>(&raw) {
+    if let Ok(mut result) = serde_json::from_str::<BuildResult>(&raw) {
+        result.out_dir = result.out_dir.as_deref().map(|path| path_text(Path::new(path)));
+        result.bundle_dir = result.bundle_dir.as_deref().map(|path| path_text(Path::new(path)));
+        result.history_dir = result.history_dir.as_deref().map(|path| path_text(Path::new(path)));
+        result.log_path = result.log_path.as_deref().map(|path| path_text(Path::new(path)));
+        result.summary_path = result.summary_path.as_deref().map(|path| path_text(Path::new(path)));
         return Ok(Some(result));
     }
     let value: Value = serde_json::from_str(&raw)

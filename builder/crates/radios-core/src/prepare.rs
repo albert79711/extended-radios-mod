@@ -18,6 +18,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::path_util::{normalize_path, path_text};
 use crate::analysis::{
     self, MINIMAL_META_GENERATOR, write_analyzed_meta_with_cancel, write_minimal_meta_with_cancel,
 };
@@ -845,8 +846,8 @@ pub fn process_one_named(
             .with_context(|| format!("cannot create directory {}", parent.display()))?;
     }
     let mut result = PrepareFileResult {
-        source: Some(source.display().to_string()),
-        target: Some(destination.display().to_string()),
+        source: Some(path_text(source)),
+        target: Some(path_text(&destination)),
         status: "skipped".to_string(),
         meta: Some("kept".to_string()),
         meta_error: None,
@@ -1065,7 +1066,8 @@ fn resolve_abs(path: &Path) -> PathBuf {
             .unwrap_or_else(|_| PathBuf::from("."))
             .join(expanded)
     };
-    fs::canonicalize(&absolute).unwrap_or_else(|_| normalize_components(&absolute))
+    let resolved = fs::canonicalize(&absolute).unwrap_or_else(|_| normalize_components(&absolute));
+    normalize_path(&resolved)
 }
 
 fn validate_options(options: &PrepareOptions) -> Result<()> {

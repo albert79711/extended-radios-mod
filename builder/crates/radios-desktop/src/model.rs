@@ -11,6 +11,7 @@ use radios_core::catalog;
 use radios_core::components;
 use radios_core::config::{BuilderConfig, DataPaths, LEGACY_CONFIG_NAME};
 use radios_core::library;
+use radios_core::path_util::{canonicalize_normalized, normalize_path, path_text};
 use radios_core::prepare::{PrepareOptions, TargetValue};
 use radios_core::stock;
 use radios_core::stock::verify::{NativeStockReport, VerificationSummary};
@@ -33,7 +34,7 @@ fn clean_path(value: &Option<String>) -> Option<String> {
         .as_deref()
         .map(str::trim)
         .filter(|text| !text.is_empty())
-        .map(str::to_owned)
+        .map(|text| path_text(Path::new(text)))
 }
 
 fn default_true() -> bool {
@@ -264,7 +265,7 @@ pub fn save_ui_config(paths: &DataPaths, ui: &UiConfig) -> Result<UiConfig> {
 
 pub fn save_runner_dir(paths: &DataPaths, runner_dir: &Path) -> Result<()> {
     let mut config = BuilderConfig::load_resolved(&paths.config_file)?;
-    config.runner_dir = Some(runner_dir.to_string_lossy().into_owned());
+    config.runner_dir = Some(path_text(runner_dir));
     config.save(&paths.config_file)?;
     Ok(())
 }
@@ -478,11 +479,11 @@ pub fn ffmpeg_readiness(data_dir: &Path, config: &BuilderConfig) -> FfmpegReadin
             ready: true,
             detail: format!(
                 "ffmpeg: {} · ffprobe: {}",
-                tools.ffmpeg.display(),
-                tools.ffprobe.display()
+                path_text(&tools.ffmpeg),
+                path_text(&tools.ffprobe)
             ),
-            ffmpeg_path: Some(tools.ffmpeg.to_string_lossy().into_owned()),
-            ffprobe_path: Some(tools.ffprobe.to_string_lossy().into_owned()),
+            ffmpeg_path: Some(path_text(&tools.ffmpeg)),
+            ffprobe_path: Some(path_text(&tools.ffprobe)),
         },
         Ok(None) => FfmpegReadiness {
             ready: false,
@@ -600,9 +601,9 @@ pub fn initialize_library(path: &Path) -> Result<LibraryInitResult> {
     }
     fs::create_dir_all(path)
         .with_context(|| format!("cannot create library folder {}", path.display()))?;
-    let root = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let root = canonicalize_normalized(path);
     Ok(LibraryInitResult {
-        path: root.to_string_lossy().into_owned(),
+        path: path_text(&root),
     })
 }
 
@@ -669,7 +670,7 @@ pub fn resolve_zip_destination(data_dir: &Path, dest: Option<&str>) -> PathBuf {
         if !text.to_ascii_lowercase().ends_with(".zip") {
             text.push_str(".zip");
         }
-        return PathBuf::from(text);
+        return normalize_path(&PathBuf::from(text));
     }
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
     data_dir
@@ -711,7 +712,7 @@ pub fn list_log_files(data_dir: &Path) -> Vec<LogFileInfo> {
         }
         out.push(LogFileInfo {
             name: entry.file_name().to_string_lossy().into_owned(),
-            path: path.to_string_lossy().into_owned(),
+            path: path_text(&path),
             size: metadata.len(),
             modified_ms: modified_ms(&metadata),
         });
@@ -738,7 +739,7 @@ pub fn log_file_path(data_dir: &Path, requested: Option<&str>) -> Result<PathBuf
     if !logs_dir.is_dir() {
         bail!("logs folder not found: {}", logs_dir.display());
     }
-    let logs_canonical = fs::canonicalize(&logs_dir).unwrap_or(logs_dir);
+    let logs_canonical = canonicalize_normalized(&logs_dir);
     if let Some(raw) = requested.map(str::trim).filter(|value| !value.is_empty()) {
         let candidate = {
             let path = PathBuf::from(raw);
@@ -748,8 +749,10 @@ pub fn log_file_path(data_dir: &Path, requested: Option<&str>) -> Result<PathBuf
                 logs_canonical.join(path)
             }
         };
-        let canonical = fs::canonicalize(&candidate)
-            .with_context(|| format!("log file not found: {}", candidate.display()))?;
+        if !candidate.is_file() {
+            bail!("log file not found: {}", candidate.display());
+        }
+        let canonical = canonicalize_normalized(&candidate);
         if !canonical.starts_with(&logs_canonical) {
             bail!("log path is outside the logs folder");
         }
@@ -780,7 +783,7 @@ pub fn read_log_file(data_dir: &Path, requested: Option<&str>) -> Result<LogFile
         (text, false)
     };
     Ok(LogFileView {
-        path: path.to_string_lossy().into_owned(),
+        path: path_text(&path),
         text,
         truncated,
         size,
@@ -791,6 +794,27 @@ pub fn read_log_file(data_dir: &Path, requested: Option<&str>) -> Result<LogFile
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ui_config_paths_strip_windows_extended_prefixes() {
+        let ui = UiConfig {
+            source_dir: Some(r"\\?\R:\Game\Music".to_string()),
+            game_dir: Some("//?/R:/Game".to_string()),
+            runner_dir: Some(r"\\?\UNC\server\share\Runner".to_string()),
+            ..Default::default()
+        };
+        let mut builder = BuilderConfig::default();
+        ui.apply_to_builder(&mut builder);
+        assert_eq!(builder.source_dir.as_deref(), Some(r"R:\Game\Music"));
+        assert_eq!(builder.game_dir.as_deref(), Some("R:/Game"));
+        assert_eq!(
+            builder.runner_dir.as_deref(),
+            Some(r"\\server\share\Runner")
+        );
+        let round = UiConfig::from_builder(&builder);
+        assert_eq!(round.source_dir.as_deref(), Some(r"R:\Game\Music"));
+        assert_eq!(round.game_dir.as_deref(), Some("R:/Game"));
+    }
     use serde_json::json;
 
     #[test]

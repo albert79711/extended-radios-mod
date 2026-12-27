@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::path_util::path_text;
 use crate::library::{LibrarySnapshot, prepared_storage_name, scan_library_with_data};
 use crate::prepare::{PrepareOptions, TargetValue, is_minimal_meta, meta_candidates};
 
@@ -182,7 +183,7 @@ pub fn prepare_options_key(options: &PrepareOptions) -> String {
         options
             .reference_dir
             .as_ref()
-            .map(|path| path.to_string_lossy().into_owned())
+            .map(|path| path_text(path))
             .unwrap_or_default(),
     );
     sha256_bytes(text.as_bytes())
@@ -437,7 +438,7 @@ pub fn plan_changes(
     Ok(BuildPlan {
         format: PLAN_FORMAT.to_string(),
         library_root: snapshot.library_root,
-        prepared_root: prepared_root.to_string_lossy().into_owned(),
+        prepared_root: path_text(&prepared_root),
         options_key,
         total_songs: songs.len(),
         prepare_audio_count,

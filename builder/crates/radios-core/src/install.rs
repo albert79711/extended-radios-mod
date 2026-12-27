@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 
 use crate::components::sha256_file;
 use crate::config::BuilderConfig;
+use crate::path_util::{canonicalize_normalized, normalize_path, path_text};
 
 pub const INSTALL_STATE_FORMAT: &str = "extended-radios.install-state/1";
 pub const BACKUP_FORMAT: &str = "extended-radios.install-backup/1";
@@ -71,13 +72,14 @@ fn expand_tilde(path: &Path) -> PathBuf {
 
 fn lexical_absolute(path: &Path) -> PathBuf {
     let expanded = expand_tilde(path);
-    if expanded.is_absolute() {
+    let absolute = if expanded.is_absolute() {
         expanded
     } else {
         env::current_dir()
             .unwrap_or_else(|_| PathBuf::from("."))
             .join(expanded)
-    }
+    };
+    normalize_path(&absolute)
 }
 
 /// Validate that a folder looks like a game runner folder.
@@ -89,7 +91,7 @@ pub fn validate_runner(path: &Path) -> Result<RunnerInfo> {
     if !absolute.is_dir() {
         bail!("game runner path is not a folder: {}", absolute.display());
     }
-    let root = fs::canonicalize(&absolute).unwrap_or(absolute);
+    let root = canonicalize_normalized(&absolute);
     let plugins_dir = root.join("plugins");
     let has_plugins_dir = plugins_dir.is_dir();
     let has_mods_dir = root.join("mods").is_dir();
@@ -117,10 +119,10 @@ pub fn validate_runner(path: &Path) -> Result<RunnerInfo> {
     if existing_plugin {
         parts.push("existing extended-radios plugin files found");
     }
-    let description = format!("Game runner at {} ({})", root.display(), parts.join(", "));
+    let description = format!("Game runner at {} ({})", path_text(&root), parts.join(", "));
     Ok(RunnerInfo {
-        root: root.to_string_lossy().into_owned(),
-        plugins_dir: plugins_dir.to_string_lossy().into_owned(),
+        root: path_text(&root),
+        plugins_dir: path_text(&plugins_dir),
         has_plugins_dir,
         has_mods_dir,
         has_vise_ini,
@@ -373,7 +375,7 @@ fn safe_target(root: &Path, rel: &str) -> Result<PathBuf> {
     }
     // Existing ancestors and the target itself must not be symlinks leaving
     // the runner root.
-    let root_canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let root_canonical = canonicalize_normalized(root);
     let mut probe = root.to_path_buf();
     for part in normalized.split('/') {
         probe.push(part);
@@ -382,8 +384,7 @@ fn safe_target(root: &Path, rel: &str) -> Result<PathBuf> {
                 bail!("refusing to follow symlink in runner path: {}", probe.display());
             }
             if probe.exists() {
-                let canonical = fs::canonicalize(&probe)
-                    .with_context(|| format!("cannot resolve {}", probe.display()))?;
+                let canonical = canonicalize_normalized(&probe);
                 if !canonical.starts_with(&root_canonical) {
                     bail!("path escapes runner folder: {}", probe.display());
                 }
@@ -398,7 +399,7 @@ fn collect_bundle(bundle_dir: &Path) -> Result<BundleInfo> {
     if !absolute.is_dir() {
         bail!("bundle folder not found: {}", absolute.display());
     }
-    let root = fs::canonicalize(&absolute).unwrap_or(absolute);
+    let root = canonicalize_normalized(&absolute);
     let top_manifest_path = root.join("manifest.json");
     if !top_manifest_path.is_file() {
         bail!("bundle manifest.json is missing: {}", top_manifest_path.display());
@@ -807,7 +808,7 @@ pub fn load_install_state(data_dir: &Path) -> Result<Option<InstallState>> {
     }
     let raw = fs::read_to_string(&path)
         .with_context(|| format!("cannot read install state {}", path.display()))?;
-    let state: InstallState = serde_json::from_str(&raw)
+    let mut state: InstallState = serde_json::from_str(&raw)
         .map_err(|err| anyhow!("cannot parse install state {}: {err}", path.display()))?;
     if state.format != INSTALL_STATE_FORMAT {
         bail!(
@@ -816,6 +817,9 @@ pub fn load_install_state(data_dir: &Path) -> Result<Option<InstallState>> {
             path.display()
         );
     }
+    state.runner_dir = path_text(Path::new(&state.runner_dir));
+    state.bundle_dir = path_text(Path::new(&state.bundle_dir));
+    state.backup_dir = path_text(Path::new(&state.backup_dir));
     Ok(Some(state))
 }
 
@@ -913,7 +917,7 @@ fn plan_vise_ini(runner_root: &Path) -> Result<ViseIniPlan> {
     let path = runner_root.join("vise.ini");
     if !path.is_file() {
         return Ok(ViseIniPlan {
-            path: Some(path.to_string_lossy().into_owned()),
+            path: Some(path_text(&path)),
             present: false,
             enable_plugin_watch: None,
             status: "ok".to_string(),
@@ -934,7 +938,7 @@ fn plan_vise_ini(runner_root: &Path) -> Result<ViseIniPlan> {
         _ => ("ok", None),
     };
     Ok(ViseIniPlan {
-        path: Some(path.to_string_lossy().into_owned()),
+        path: Some(path_text(&path)),
         present: true,
         enable_plugin_watch: value,
         status: status.to_string(),
@@ -1021,7 +1025,7 @@ fn prepare_install(
         };
         diffs.push(InstallFileDiff {
             relative_path: file.rel.clone(),
-            target_path: target.to_string_lossy().into_owned(),
+            target_path: path_text(&target),
             action: action.to_string(),
             bundle_sha256: Some(file.sha256.clone()),
             existing_sha256: existing_sha,
@@ -1037,7 +1041,7 @@ fn prepare_install(
                     remove_files.push(rel.clone());
                     diffs.push(InstallFileDiff {
                         relative_path: rel.clone(),
-                        target_path: target.to_string_lossy().into_owned(),
+                        target_path: path_text(&target),
                         action: "remove".to_string(),
                         bundle_sha256: None,
                         existing_sha256: sha256_file(&target).ok(),
@@ -1085,8 +1089,8 @@ impl PreparedInstall {
     fn to_plan(&self) -> InstallPlan {
         InstallPlan {
             format: "extended-radios.install-plan/1".to_string(),
-            bundle_dir: self.bundle.root.to_string_lossy().into_owned(),
-            runner_dir: self.runner_root.to_string_lossy().into_owned(),
+            bundle_dir: path_text(&self.bundle.root),
+            runner_dir: path_text(&self.runner_root),
             runner_description: self.runner.description.clone(),
             files: self.diffs.clone(),
             add_count: self.diffs.iter().filter(|d| d.action == "add").count(),
@@ -1268,8 +1272,8 @@ pub fn install_bundle(
     let backup_manifest = BackupManifest {
         format: BACKUP_FORMAT.to_string(),
         created_at: chrono::Utc::now().to_rfc3339(),
-        runner_dir: prepared.runner_root.to_string_lossy().into_owned(),
-        bundle_dir: prepared.bundle.root.to_string_lossy().into_owned(),
+        runner_dir: path_text(&prepared.runner_root),
+        bundle_dir: path_text(&prepared.bundle.root),
         files: backup_files,
     };
     atomic_write_bytes(
@@ -1339,10 +1343,10 @@ pub fn install_bundle(
     let state = InstallState {
         format: INSTALL_STATE_FORMAT.to_string(),
         installed_at: chrono::Utc::now().to_rfc3339(),
-        runner_dir: prepared.runner_root.to_string_lossy().into_owned(),
-        bundle_dir: prepared.bundle.root.to_string_lossy().into_owned(),
+        runner_dir: path_text(&prepared.runner_root),
+        bundle_dir: path_text(&prepared.bundle.root),
         bundle_manifest_sha256: prepared.bundle.manifest_sha256.clone(),
-        backup_dir: backup_dir.to_string_lossy().into_owned(),
+        backup_dir: path_text(&backup_dir),
         installed,
         removed: prepared.remove_files.clone(),
         prefix: prepared.prefix.clone(),
@@ -1359,10 +1363,10 @@ pub fn install_bundle(
     Ok(InstallReport {
         format: "extended-radios.install-report/1".to_string(),
         success: true,
-        bundle_dir: prepared.bundle.root.to_string_lossy().into_owned(),
-        runner_dir: prepared.runner_root.to_string_lossy().into_owned(),
-        backup_dir: backup_dir.to_string_lossy().into_owned(),
-        state_path: state_path.to_string_lossy().into_owned(),
+        bundle_dir: path_text(&prepared.bundle.root),
+        runner_dir: path_text(&prepared.runner_root),
+        backup_dir: path_text(&backup_dir),
+        state_path: path_text(&state_path),
         added: add_count,
         replaced: replace_count,
         removed: prepared.remove_files.len(),
@@ -1384,7 +1388,7 @@ fn restore_from_state(data_dir: &Path, action: &str) -> Result<RollbackReport> {
     if !runner_root.is_dir() {
         bail!("installed runner folder not found: {}", runner_root.display());
     }
-    let runner_root = fs::canonicalize(&runner_root).unwrap_or(runner_root);
+    let runner_root = canonicalize_normalized(&runner_root);
     let backup_dir = PathBuf::from(&state.backup_dir);
     let manifest_path = backup_dir.join(BACKUP_MANIFEST_NAME);
     let backup: BackupManifest = {
@@ -1448,7 +1452,7 @@ fn restore_from_state(data_dir: &Path, action: &str) -> Result<RollbackReport> {
     Ok(RollbackReport {
         success: true,
         action: action.to_string(),
-        runner_dir: runner_root.to_string_lossy().into_owned(),
+        runner_dir: path_text(&runner_root),
         backup_dir: state.backup_dir,
         restored_files,
         removed_files,
@@ -1475,7 +1479,7 @@ pub fn export_bundle_zip(bundle_dir: &Path, zip_path: &Path) -> Result<PathBuf> 
     if !absolute.is_dir() {
         bail!("bundle folder not found: {}", absolute.display());
     }
-    let root = fs::canonicalize(&absolute).unwrap_or(absolute);
+    let root = canonicalize_normalized(&absolute);
     // Validate bundle structure before export.
     let _ = collect_bundle(&root)?;
     let zip_absolute = lexical_absolute(zip_path);

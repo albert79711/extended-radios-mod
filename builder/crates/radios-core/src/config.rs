@@ -8,6 +8,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::path_util::{normalize_path, path_text};
+
 pub const DATA_DIR_ENV: &str = "EXTENDED_RADIOS_DATA_DIR";
 pub const LEGACY_CONFIG_NAME: &str = "builder.config.json";
 pub const CONFIG_NAME: &str = "config.json";
@@ -95,7 +97,7 @@ fn platform_fallback_data_dir() -> Result<PathBuf> {
 
 impl DataPaths {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        let root = root.into();
+        let root = normalize_path(&root.into());
         DataPaths {
             config_file: root.join(CONFIG_NAME),
             cache_dir: root.join("cache"),
@@ -257,12 +259,9 @@ impl BuilderConfig {
                 } else {
                     base_dir.join(candidate)
                 };
-                *field = Some(
-                    fs::canonicalize(&resolved)
-                        .unwrap_or(resolved)
-                        .to_string_lossy()
-                        .into_owned(),
-                );
+                *field = Some(path_text(&normalize_path(
+                    &fs::canonicalize(&resolved).unwrap_or(resolved),
+                )));
             }
         }
         if let Some(paths) = self.component_paths.as_mut() {
@@ -277,10 +276,9 @@ impl BuilderConfig {
                 } else {
                     base_dir.join(candidate)
                 };
-                *value = fs::canonicalize(&resolved)
-                    .unwrap_or(resolved)
-                    .to_string_lossy()
-                    .into_owned();
+                *value = path_text(&normalize_path(
+                    &fs::canonicalize(&resolved).unwrap_or(resolved),
+                ));
             }
         }
     }
@@ -316,7 +314,7 @@ impl BuilderConfig {
                     base.join(candidate)
                 };
                 let resolved = fs::canonicalize(&resolved).unwrap_or(resolved);
-                let resolved = resolved.to_string_lossy().into_owned();
+                let resolved = path_text(&resolved);
                 match key {
                     "source_dir" => config.source_dir = Some(resolved),
                     "prepared_dir" => config.prepared_dir = Some(resolved),

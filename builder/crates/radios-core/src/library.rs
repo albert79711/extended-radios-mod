@@ -18,6 +18,7 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::analysis::MINIMAL_META_GENERATOR;
+use crate::path_util::{canonicalize_normalized, path_text, strip_windows_extended_prefix};
 use crate::catalog::{self, CatalogStation};
 use crate::config::{BuilderConfig, DataPaths};
 use crate::meta::SongMeta;
@@ -50,16 +51,8 @@ pub fn assignments_path(data_dir: &Path) -> PathBuf {
 }
 
 fn normalize_song_key(key: &str) -> String {
-    let mut replaced = key.replace('\\', "/");
-    // Strip Windows extended-length prefixes returned by canonicalize().
-    if let Some(rest) = replaced.strip_prefix("//?/UNC/") {
-        replaced = format!("//{rest}");
-    } else if let Some(rest) = replaced
-        .strip_prefix("//?/")
-        .or_else(|| replaced.strip_prefix("/??/"))
-    {
-        replaced = rest.to_string();
-    }
+    let stripped = strip_windows_extended_prefix(key);
+    let replaced = stripped.replace('\\', "/");
     if replaced.starts_with('/') {
         replaced
     } else {
@@ -478,7 +471,7 @@ pub fn provenance_label(status: ProvenanceStatus) -> &'static str {
 }
 
 fn parse_sidecar(path: &Path, audio: &Path) -> SidecarMeta {
-    let raw_path = path.to_string_lossy().into_owned();
+    let raw_path = path_text(path);
     let invalid = |message: String| SidecarMeta {
         path: raw_path.clone(),
         valid: false,
@@ -763,9 +756,7 @@ fn derive_status(
 
 fn same_path_text(a: &str, b: &str) -> bool {
     let normalize = |text: &str| {
-        let path = Path::new(text);
-        fs::canonicalize(path)
-            .unwrap_or_else(|_| path.to_path_buf())
+        canonicalize_normalized(Path::new(text))
             .to_string_lossy()
             .replace('\\', "/")
             .trim_end_matches('/')
@@ -941,7 +932,7 @@ pub fn scan_library_with_data(
     if !library_root.is_dir() {
         bail!("library root not found: {}", library_root.display());
     }
-    let root = fs::canonicalize(library_root).unwrap_or_else(|_| library_root.to_path_buf());
+    let root = canonicalize_normalized(library_root);
     let assignments = match data_dir {
         Some(data_dir) => {
             let mut assignments = load_library_assignments(data_dir)?;
@@ -1043,7 +1034,7 @@ pub fn scan_library_with_data(
             leaf,
             size,
             modified_ns: modified,
-            sidecar_path: sidecar_path.map(|p| p.to_string_lossy().into_owned()),
+            sidecar_path: sidecar_path.map(|p| path_text(&p)),
             title: sidecar.as_ref().and_then(|sc| sc.title.clone()),
             artist: sidecar.as_ref().and_then(|sc| sc.artist.clone()),
             duration_ms: sidecar.as_ref().and_then(|sc| sc.duration_ms),
@@ -1081,7 +1072,7 @@ pub fn scan_library_with_data(
     }
     Ok(LibrarySnapshot {
         format: LIBRARY_FORMAT.to_string(),
-        library_root: root.to_string_lossy().into_owned(),
+        library_root: path_text(&root),
         songs,
         stations,
     })
@@ -1781,8 +1772,8 @@ fn unique_destination(dir: &Path, filename: &str) -> (PathBuf, bool) {
 }
 
 fn song_relative_path(library_root: &Path, audio: &Path) -> String {
-    let root = fs::canonicalize(library_root).unwrap_or_else(|_| library_root.to_path_buf());
-    let canonical = fs::canonicalize(audio).unwrap_or_else(|_| audio.to_path_buf());
+    let root = canonicalize_normalized(library_root);
+    let canonical = canonicalize_normalized(audio);
     if canonical.starts_with(&root) {
         relative_unix(&canonical, &root)
     } else {
@@ -1933,7 +1924,7 @@ pub fn import_audio(
 ) -> Result<ImportResult> {
     fs::create_dir_all(library_root)
         .with_context(|| format!("cannot create library root {}", library_root.display()))?;
-    let root = fs::canonicalize(library_root).unwrap_or_else(|_| library_root.to_path_buf());
+    let root = canonicalize_normalized(library_root);
     let trimmed_station = station_query.trim();
     let station = if trimmed_station.is_empty() {
         None
@@ -1979,7 +1970,7 @@ pub fn import_audio(
     for source in source_paths {
         if !source.exists() {
             result.errors.push(ImportIssue {
-                source: source.to_string_lossy().into_owned(),
+                source: path_text(&source),
                 reason: "source not found".to_string(),
             });
             continue;
@@ -1990,7 +1981,7 @@ pub fn import_audio(
             collect_folder_audio(source, &mut collected, &mut skipped)?;
             if collected.is_empty() {
                 result.skipped.push(ImportIssue {
-                    source: source.to_string_lossy().into_owned(),
+                    source: path_text(&source),
                     reason: "no supported audio files found in folder".to_string(),
                 });
             }
@@ -1999,7 +1990,7 @@ pub fn import_audio(
         } else if source.is_file() {
             if !is_supported_audio(source) {
                 result.errors.push(ImportIssue {
-                    source: source.to_string_lossy().into_owned(),
+                    source: path_text(&source),
                     reason: format!(
                         "unsupported audio extension (supported: {})",
                         AUDIO_SUFFIXES.join(", ")
@@ -2010,7 +2001,7 @@ pub fn import_audio(
             tasks.push(source.clone());
         } else {
             result.errors.push(ImportIssue {
-                source: source.to_string_lossy().into_owned(),
+                source: path_text(&source),
                 reason: "source is neither a file nor a folder".to_string(),
             });
         }
@@ -2040,10 +2031,10 @@ pub fn import_audio(
     }
 
     for source in tasks {
-        let canonical_source = fs::canonicalize(&source).unwrap_or_else(|_| source.clone());
+        let canonical_source = canonicalize_normalized(&source);
         if !seen_sources.insert(canonical_source.clone()) {
             result.skipped.push(ImportIssue {
-                source: source.to_string_lossy().into_owned(),
+                source: path_text(&source),
                 reason: "duplicate source path".to_string(),
             });
             continue;
@@ -2058,7 +2049,7 @@ pub fn import_audio(
                 Ok(value) => value,
                 Err(err) => {
                     result.errors.push(ImportIssue {
-                        source: source.to_string_lossy().into_owned(),
+                        source: path_text(&source),
                         reason: format!("cannot read audio content: {err:#}"),
                     });
                     continue;
@@ -2121,11 +2112,10 @@ pub fn import_audio(
             assignments.insert(key.clone(), Vec::new());
             assignments_changed = true;
         }
-        let sidecar = sidecar::find(&destination)
-            .map(|path| path.to_string_lossy().into_owned());
+        let sidecar = sidecar::find(&destination).map(|path| path_text(&path));
         result.imported.push(ImportedFile {
-            source: source.to_string_lossy().into_owned(),
-            destination: destination.to_string_lossy().into_owned(),
+            source: path_text(&source),
+            destination: path_text(&destination),
             relative_path: key,
             sidecar,
             renamed: false,
@@ -2226,7 +2216,7 @@ pub fn write_song_sidecar(audio: &Path, value: &Value) -> Result<SidecarEdit> {
         }
     }
     Ok(SidecarEdit {
-        path: path.to_string_lossy().into_owned(),
+        path: path_text(&path),
         created,
         meta,
         value: value.clone(),
@@ -2305,7 +2295,7 @@ pub fn edit_song_meta(audio: &Path, patch: &Value) -> Result<SidecarEdit> {
         }
     }
     Ok(SidecarEdit {
-        path: canonical.to_string_lossy().into_owned(),
+        path: path_text(&canonical),
         created,
         meta,
         value,
@@ -2336,7 +2326,7 @@ pub struct RemoveOutcome {
 
 /// Find a song inside a flat library root by relative path or unique filename.
 pub fn find_song_in_library(library_root: &Path, query: &str) -> Result<PathBuf> {
-    let root = fs::canonicalize(library_root).unwrap_or_else(|_| library_root.to_path_buf());
+    let root = canonicalize_normalized(library_root);
     let query_path = Path::new(query);
     let direct = if query_path.is_absolute() {
         query_path.to_path_buf()
@@ -2344,7 +2334,7 @@ pub fn find_song_in_library(library_root: &Path, query: &str) -> Result<PathBuf>
         root.join(query_path)
     };
     if direct.is_file() && is_supported_audio(&direct) {
-        let canonical = fs::canonicalize(&direct).unwrap_or(direct);
+        let canonical = canonicalize_normalized(&direct);
         return Ok(canonical);
     }
     let wanted_name = query.replace('\\', "/");
@@ -2487,9 +2477,9 @@ pub fn delete_song_meta(library_root: &Path, songs: &[String]) -> BulkMetaDelete
             match fs::remove_file(&candidate) {
                 Ok(()) => outcome
                     .removed_files
-                    .push(candidate.to_string_lossy().into_owned()),
+                    .push(path_text(&candidate)),
                 Err(err) => outcome.errors.push(BulkActionIssue {
-                    path: candidate.to_string_lossy().into_owned(),
+                    path: path_text(&candidate),
                     error: format!("{err:#}"),
                 }),
             }
@@ -2511,8 +2501,10 @@ pub fn remove_song(
     song_path: &Path,
     options: &RemoveOptions,
 ) -> Result<RemoveOutcome> {
-    let root = fs::canonicalize(library_root)
-        .with_context(|| format!("library root not found: {}", library_root.display()))?;
+    if !library_root.is_dir() {
+        bail!("library root not found: {}", library_root.display());
+    }
+    let root = canonicalize_normalized(library_root);
     let absolute = if song_path.is_absolute() {
         song_path.to_path_buf()
     } else {
@@ -2521,7 +2513,7 @@ pub fn remove_song(
     if !absolute.is_file() {
         bail!("song not found: {}", absolute.display());
     }
-    let canonical = fs::canonicalize(&absolute).unwrap_or(absolute);
+    let canonical = canonicalize_normalized(&absolute);
     let relative = canonical
         .strip_prefix(&root)
         .map(|path| path.to_path_buf())
@@ -2566,7 +2558,7 @@ pub fn remove_song(
         for file in &files {
             fs::remove_file(file)
                 .with_context(|| format!("cannot remove {}", file.display()))?;
-            removed.push(file.to_string_lossy().into_owned());
+            removed.push(path_text(file));
         }
         if let Some(data_dir) = &data_dir {
             remove_assignment_for_song(data_dir, &song_relative);
@@ -2592,14 +2584,14 @@ pub fn remove_song(
         }
         move_path(file, &dest)
             .with_context(|| format!("cannot move {} to trash", file.display()))?;
-        removed.push(file.to_string_lossy().into_owned());
+        removed.push(path_text(file));
     }
     remove_assignment_for_song(&data_dir, &song_relative);
     Ok(RemoveOutcome {
         song: song_relative,
         permanent: false,
         removed,
-        trash_dir: Some(trash_dir.to_string_lossy().into_owned()),
+        trash_dir: Some(path_text(&trash_dir)),
     })
 }
 

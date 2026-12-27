@@ -12,6 +12,7 @@ use radios_core::components;
 use radios_core::config::DataPaths;
 use radios_core::install::{self, InstallOptions, InstallPlan, InstallReport, InstallState, RollbackReport, RunnerCandidate, RunnerInfo};
 use radios_core::library::{self, ImportResult, LibrarySnapshot, StationView};
+use radios_core::path_util::{canonicalize_normalized, path_text};
 use radios_core::stock;
 use radios_core::{BuildEvent, BuildResult, CancelToken};
 use serde::{Deserialize, Serialize};
@@ -191,13 +192,13 @@ struct DataPathsView {
 impl From<&DataPaths> for DataPathsView {
     fn from(paths: &DataPaths) -> Self {
         DataPathsView {
-            root: paths.root.to_string_lossy().into_owned(),
-            config_file: paths.config_file.to_string_lossy().into_owned(),
-            cache_dir: paths.cache_dir.to_string_lossy().into_owned(),
-            components_dir: paths.components_dir.to_string_lossy().into_owned(),
-            logs_dir: paths.logs_dir.to_string_lossy().into_owned(),
-            work_dir: paths.work_dir.to_string_lossy().into_owned(),
-            bundles_dir: paths.bundles_dir.to_string_lossy().into_owned(),
+            root: path_text(&paths.root),
+            config_file: path_text(&paths.config_file),
+            cache_dir: path_text(&paths.cache_dir),
+            components_dir: path_text(&paths.components_dir),
+            logs_dir: path_text(&paths.logs_dir),
+            work_dir: path_text(&paths.work_dir),
+            bundles_dir: path_text(&paths.bundles_dir),
         }
     }
 }
@@ -250,8 +251,7 @@ fn bootstrap_info(state: &AppState) -> Result<BootstrapInfo> {
         catalog_song_count: catalog::embedded().total_song_count(),
         component_count: component_list.len(),
     };
-    let legacy_config = model::find_legacy_config(&paths.root)
-        .map(|path| path.to_string_lossy().into_owned());
+    let legacy_config = model::find_legacy_config(&paths.root).map(|path| path_text(&path));
     let build_running = lock_build(state).running;
     Ok(BootstrapInfo {
         paths: DataPathsView::from(paths),
@@ -266,9 +266,7 @@ fn bootstrap_info(state: &AppState) -> Result<BootstrapInfo> {
         legacy_config,
         build_running,
         version: env!("CARGO_PKG_VERSION").to_string(),
-        install_log_path: model::install_log_path(&paths.root)
-            .to_string_lossy()
-            .into_owned(),
+        install_log_path: path_text(&model::install_log_path(&paths.root)),
     })
 }
 
@@ -345,7 +343,7 @@ fn library_root(paths: &DataPaths) -> Result<PathBuf> {
 
 fn resolve_library_audio(paths: &DataPaths, query: &str) -> Result<(PathBuf, PathBuf)> {
     let root = library_root(paths)?;
-    let canonical_root = fs::canonicalize(&root).unwrap_or(root);
+    let canonical_root = canonicalize_normalized(&root);
     let audio = library::find_song_in_library(&canonical_root, query)?;
     Ok((canonical_root, audio))
 }
@@ -587,9 +585,9 @@ fn read_song_sidecar(state: State<'_, AppState>, path: String) -> CmdResult<Song
             None => (library::sidecar_path_for_audio(&audio), false, None),
         };
         Ok(SongSidecarView {
-            audio_path: audio.to_string_lossy().into_owned(),
+            audio_path: path_text(&audio),
             relative_path: relative_unix(&audio, &root),
-            sidecar_path: sidecar_path.to_string_lossy().into_owned(),
+            sidecar_path: path_text(&sidecar_path),
             exists,
             value,
         })
@@ -680,7 +678,7 @@ async fn analyze_song(state: State<'_, AppState>, path: String) -> CmdResult<Ana
             })
             .unwrap_or_default();
         Ok(AnalyzeResult {
-            audio_path: audio.to_string_lossy().into_owned(),
+            audio_path: path_text(&audio),
             sidecar_path: edit.path,
             value: edit.value,
             bpm: analyzed.markers.bpm,
@@ -943,8 +941,8 @@ fn locate_component(
         )?;
         Ok(LocateResult {
             id: tools.id,
-            ffmpeg: tools.ffmpeg.to_string_lossy().into_owned(),
-            ffprobe: tools.ffprobe.to_string_lossy().into_owned(),
+            ffmpeg: path_text(&tools.ffmpeg),
+            ffprobe: path_text(&tools.ffprobe),
         })
     })();
     result.map_err(err_string)
@@ -1277,9 +1275,9 @@ async fn export_bundle_zip(
             ),
         );
         Ok(ExportResult {
-            zip_path: zip_path.to_string_lossy().into_owned(),
+            zip_path: path_text(&zip_path),
             size_bytes,
-            bundle_dir: bundle.to_string_lossy().into_owned(),
+            bundle_dir: path_text(&bundle),
         })
     })
     .await

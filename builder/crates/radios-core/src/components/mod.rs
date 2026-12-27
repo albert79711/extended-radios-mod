@@ -19,6 +19,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use crate::path_util::{canonicalize_normalized, path_text};
+
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -508,7 +510,7 @@ pub fn locate_existing(id: &str, path: &Path) -> Result<ComponentTools> {
     if !path.exists() {
         bail!("configured path not found: {}", path.display());
     }
-    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canonical = canonicalize_normalized(path);
     if canonical.is_file() {
         let name = canonical
             .file_name()
@@ -861,17 +863,17 @@ pub fn list_components(data_dir: &Path, config: &BuilderConfig) -> Result<Vec<Co
                 continue;
             }
             Ok(Some(tools)) => {
-                info.resolved_path = Some(tools.ffmpeg.to_string_lossy().into_owned());
+                info.resolved_path = Some(path_text(&tools.ffmpeg));
                 if def.id == "ffmpeg" {
-                    info.ffmpeg_path = Some(tools.ffmpeg.to_string_lossy().into_owned());
-                    info.ffprobe_path = Some(tools.ffprobe.to_string_lossy().into_owned());
+                    info.ffmpeg_path = Some(path_text(&tools.ffmpeg));
+                    info.ffprobe_path = Some(path_text(&tools.ffprobe));
                 }
                 if let Some(state) = state.as_ref() {
                     if let Some((dir, _ffmpeg, _ffprobe, license)) = state_tools(data_dir, state) {
                         info.installed = true;
                         info.installed_version = Some(state.version.clone());
-                        info.installed_path = Some(dir.to_string_lossy().into_owned());
-                        info.license_path = license.map(|p| p.to_string_lossy().into_owned());
+                        info.installed_path = Some(path_text(&dir));
+                        info.license_path = license.map(|p| path_text(&p));
                     }
                 }
                 info.status = ComponentStatus::Ready;
@@ -886,13 +888,13 @@ pub fn list_components(data_dir: &Path, config: &BuilderConfig) -> Result<Vec<Co
             info.installed_version = Some(state.version.clone());
             if let Some((dir, ffmpeg, ffprobe, license)) = state_tools(data_dir, state) {
                 info.installed = true;
-                info.installed_path = Some(dir.to_string_lossy().into_owned());
-                info.resolved_path = Some(ffmpeg.to_string_lossy().into_owned());
+                info.installed_path = Some(path_text(&dir));
+                info.resolved_path = Some(path_text(&ffmpeg));
                 if def.id == "ffmpeg" {
-                    info.ffmpeg_path = Some(ffmpeg.to_string_lossy().into_owned());
-                    info.ffprobe_path = Some(ffprobe.to_string_lossy().into_owned());
+                    info.ffmpeg_path = Some(path_text(&ffmpeg));
+                    info.ffprobe_path = Some(path_text(&ffprobe));
                 }
-                info.license_path = license.map(|p| p.to_string_lossy().into_owned());
+                info.license_path = license.map(|p| path_text(&p));
                 if state.version == def.version {
                     info.status = ComponentStatus::Installed;
                 } else {
@@ -919,11 +921,11 @@ pub fn list_components(data_dir: &Path, config: &BuilderConfig) -> Result<Vec<Co
             ) {
                 if ffmpeg.is_file() && ffprobe.is_file() {
                     info.installed = true;
-                    info.resolved_path = Some(ffmpeg.to_string_lossy().into_owned());
-                    info.ffmpeg_path = Some(ffmpeg.to_string_lossy().into_owned());
-                    info.ffprobe_path = Some(ffprobe.to_string_lossy().into_owned());
+                    info.resolved_path = Some(path_text(&ffmpeg));
+                    info.ffmpeg_path = Some(path_text(&ffmpeg));
+                    info.ffprobe_path = Some(path_text(&ffprobe));
                     if let Some(parent) = ffmpeg.parent() {
-                        info.installed_path = parent.parent().map(|p| p.to_string_lossy().into_owned());
+                        info.installed_path = parent.parent().map(path_text);
                     }
                     info.status = ComponentStatus::Installed;
                     info.status_detail = Some("managed files found without installed state".to_string());
@@ -935,10 +937,10 @@ pub fn list_components(data_dir: &Path, config: &BuilderConfig) -> Result<Vec<Co
 
         match find_path_tools() {
             Ok(Some((ffmpeg, ffprobe))) => {
-                info.resolved_path = Some(ffmpeg.to_string_lossy().into_owned());
+                info.resolved_path = Some(path_text(&ffmpeg));
                 if def.id == "ffmpeg" {
-                    info.ffmpeg_path = Some(ffmpeg.to_string_lossy().into_owned());
-                    info.ffprobe_path = Some(ffprobe.to_string_lossy().into_owned());
+                    info.ffmpeg_path = Some(path_text(&ffmpeg));
+                    info.ffprobe_path = Some(path_text(&ffprobe));
                 }
                 info.status = ComponentStatus::Ready;
                 info.status_detail = Some("found on PATH or environment override".to_string());
@@ -1575,13 +1577,13 @@ fn install_archive_verified(
         id: def.id.clone(),
         version: def.version.clone(),
         platform: artifact.platform.clone(),
-        installed_dir: version_dir.to_string_lossy().into_owned(),
-        ffmpeg: version_dir.join(&ffmpeg_rel).to_string_lossy().into_owned(),
-        ffprobe: version_dir.join(&ffprobe_rel).to_string_lossy().into_owned(),
-        license_path: license_path.map(|p| p.to_string_lossy().into_owned()),
+        installed_dir: path_text(&version_dir),
+        ffmpeg: path_text(&version_dir.join(&ffmpeg_rel)),
+        ffprobe: path_text(&version_dir.join(&ffprobe_rel)),
+        license_path: license_path.map(|p| path_text(&p)),
         ffmpeg_version,
         ffprobe_version,
-        state_path: state_path.to_string_lossy().into_owned(),
+        state_path: path_text(&state_path),
     })
 }
 
@@ -1671,7 +1673,7 @@ pub fn remove_component(id: &str, data_dir: &Path) -> Result<RemoveOutcome> {
         .with_context(|| format!("cannot remove component folder {}", root.display()))?;
     Ok(RemoveOutcome {
         id: id.to_string(),
-        removed_dir: Some(root.to_string_lossy().into_owned()),
+        removed_dir: Some(path_text(&root)),
         removed_files,
     })
 }
@@ -1705,16 +1707,13 @@ pub fn store_located_component(
     config_path: &Path,
 ) -> Result<ComponentTools> {
     let tools = locate_existing(id, path)?;
-    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canonical = canonicalize_normalized(path);
     let mut config = BuilderConfig::load(config_path)?;
     let paths = config.component_paths.get_or_insert_with(BTreeMap::new);
-    paths.insert(
-        id.to_string(),
-        canonical.to_string_lossy().into_owned(),
-    );
+    paths.insert(id.to_string(), path_text(&canonical));
     if id == "ffmpeg" {
-        config.ffmpeg_path = Some(tools.ffmpeg.to_string_lossy().into_owned());
-        config.ffprobe_path = Some(tools.ffprobe.to_string_lossy().into_owned());
+        config.ffmpeg_path = Some(path_text(&tools.ffmpeg));
+        config.ffprobe_path = Some(path_text(&tools.ffprobe));
     }
     config.save(config_path)?;
     Ok(tools)

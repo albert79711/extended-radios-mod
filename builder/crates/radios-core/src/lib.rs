@@ -13,6 +13,7 @@ pub mod library;
 pub mod media;
 pub mod meta;
 pub mod native;
+pub mod path_util;
 pub mod plan;
 pub mod prepare;
 pub mod sidecar;

@@ -92,8 +92,6 @@ Install:
 2. Extract the zip to any folder.
 3. Run extended-radios-builder.exe.
 4. Follow the steps in the app to add songs, build the bundle, and install it.
-
-Keep enable_plugin_watch = false in vise.ini. This is the VISE default.
 """
 
 

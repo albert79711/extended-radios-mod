@@ -10,6 +10,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::path_util::{canonicalize_normalized, path_text};
 use crate::stock::rpf;
 use crate::stock::verify::{
     NativeStockReport, VerificationInputs, build_report_from_resolved, current_catalog_fingerprint,
@@ -53,10 +54,7 @@ fn modified_ns(metadata: &fs::Metadata) -> u64 {
 }
 
 fn resolved_path_string(path: &Path) -> String {
-    fs::canonicalize(path)
-        .unwrap_or_else(|_| path.to_path_buf())
-        .to_string_lossy()
-        .into_owned()
+    path_text(&canonicalize_normalized(path))
 }
 
 impl FileFingerprint {
@@ -152,7 +150,7 @@ impl ResolvedStock {
                 .stock_dir
                 .as_ref()
                 .map(|path| resolved_path_string(path)),
-            cache_dir: self.cache_dir.to_string_lossy().into_owned(),
+            cache_dir: path_text(&self.cache_dir),
             audio_rpf: self.audio_rpf.clone(),
             title_exe: self.title_exe.clone(),
             nested_offset: self.nested_offset,

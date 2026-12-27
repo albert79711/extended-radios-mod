@@ -50,7 +50,16 @@ pub fn assignments_path(data_dir: &Path) -> PathBuf {
 }
 
 fn normalize_song_key(key: &str) -> String {
-    let replaced = key.replace('\\', "/");
+    let mut replaced = key.replace('\\', "/");
+    // Strip Windows extended-length prefixes returned by canonicalize().
+    if let Some(rest) = replaced.strip_prefix("//?/UNC/") {
+        replaced = format!("//{rest}");
+    } else if let Some(rest) = replaced
+        .strip_prefix("//?/")
+        .or_else(|| replaced.strip_prefix("/??/"))
+    {
+        replaced = rest.to_string();
+    }
     if replaced.starts_with('/') {
         replaced
     } else {
@@ -1757,7 +1766,11 @@ fn unique_destination(dir: &Path, filename: &str) -> (PathBuf, bool) {
 fn song_relative_path(library_root: &Path, audio: &Path) -> String {
     let root = fs::canonicalize(library_root).unwrap_or_else(|_| library_root.to_path_buf());
     let canonical = fs::canonicalize(audio).unwrap_or_else(|_| audio.to_path_buf());
-    relative_unix(&canonical, &root)
+    if canonical.starts_with(&root) {
+        relative_unix(&canonical, &root)
+    } else {
+        normalize_song_key(&canonical.to_string_lossy())
+    }
 }
 
 /// Replace the station assignments for one song. An empty list removes the
@@ -2608,4 +2621,27 @@ pub fn configured_library_root(config: &BuilderConfig) -> Option<PathBuf> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::normalize_song_key;
+
+    #[test]
+    fn normalizes_windows_extended_paths() {
+        assert_eq!(
+            normalize_song_key(r"\\?\R:\Game\Music\Song.mp3"),
+            "R:/Game/Music/Song.mp3"
+        );
+        assert_eq!(
+            normalize_song_key("//?/R:/Game/Music/Song.mp3"),
+            "R:/Game/Music/Song.mp3"
+        );
+        assert_eq!(
+            normalize_song_key(r"\\?\UNC\server\share\Song.mp3"),
+            "//server/share/Song.mp3"
+        );
+        assert_eq!(normalize_song_key("/tmp/music/Song.mp3"), "/tmp/music/Song.mp3");
+        assert_eq!(normalize_song_key("Song.mp3"), "Song.mp3");
+    }
 }

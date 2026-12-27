@@ -862,3 +862,72 @@ fn stock_sharing_groups_shared_native_slots_and_resolves_hidden_station_names() 
     assert!(!empty.verified);
     assert_eq!(empty.song_count, 0);
 }
+
+#[test]
+fn external_reference_assign_unassign_clear_and_remove_keep_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("music");
+    let data = dir.path().join("data");
+    fs::create_dir_all(&root).unwrap();
+    let source = dir.path().join("external").join("Ref Song.wav");
+    write_audio(&source, b"reference-audio");
+    let options = ImportOptions {
+        allow_talk: false,
+        data_dir: Some(data.clone()),
+    };
+    let imported = import_audio(&root, "", &[source.clone()], &options).unwrap();
+    assert_eq!(imported.imported.len(), 1);
+    let key = imported.imported[0].relative_path.clone();
+    assert!(Path::new(&key).is_absolute());
+
+    // Assign an unassigned reference from the Songs page flow.
+    let outcome = update_song_assignments(
+        &root,
+        &data,
+        &[key.clone()],
+        "flash_fm",
+        true,
+    )
+    .unwrap();
+    assert_eq!(outcome.updated_songs, 1);
+    let snapshot = scan_library_with_data(&root, Some(&data)).unwrap();
+    let song = snapshot.songs.iter().find(|song| song.relative_path == key).unwrap();
+    assert_eq!(song.stations, vec!["flash_fm"]);
+
+    // Remove from one station; it must remain in the library unassigned.
+    update_song_assignments(&root, &data, &[key.clone()], "flash_fm", false).unwrap();
+    let snapshot = scan_library_with_data(&root, Some(&data)).unwrap();
+    let song = snapshot.songs.iter().find(|song| song.relative_path == key).unwrap();
+    assert!(song.stations.is_empty());
+
+    // Replace with another station, then clear all stations.
+    set_song_assignments(&root, &data, &key, &["back_country".to_string()]).unwrap();
+    let snapshot = scan_library_with_data(&root, Some(&data)).unwrap();
+    let song = snapshot.songs.iter().find(|song| song.relative_path == key).unwrap();
+    assert_eq!(song.stations, vec!["back_country"]);
+    let cleared = clear_song_assignments(&root, &data, &[key.clone()]).unwrap();
+    assert_eq!(cleared.updated_songs, 1);
+    let snapshot = scan_library_with_data(&root, Some(&data)).unwrap();
+    let song = snapshot.songs.iter().find(|song| song.relative_path == key).unwrap();
+    assert!(song.stations.is_empty());
+    assert_eq!(
+        load_library_assignments(&data).unwrap().get(&key).unwrap(),
+        &Vec::<String>::new()
+    );
+
+    // Removing the library entry never deletes the external source file.
+    let removed = remove_song(
+        &root,
+        Path::new(&key),
+        &RemoveOptions {
+            data_dir: Some(data.clone()),
+            permanent: false,
+        },
+    )
+    .unwrap();
+    assert!(removed.removed.is_empty());
+    assert!(source.is_file());
+    assert!(!load_library_assignments(&data).unwrap().contains_key(&key));
+    let snapshot = scan_library_with_data(&root, Some(&data)).unwrap();
+    assert!(snapshot.songs.is_empty());
+}

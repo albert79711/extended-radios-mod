@@ -333,12 +333,13 @@ fn library_root(paths: &DataPaths) -> Result<PathBuf> {
     let (_, ui) = model::load_ui_config(paths)?;
     let root = ui
         .source_dir
-        .ok_or_else(|| anyhow!("Library folder is not configured. Choose one in Settings."))?;
-    let path = PathBuf::from(root);
-    if !path.is_dir() {
-        bail!("Library folder not found: {}", path.display());
+        .map(PathBuf::from)
+        .unwrap_or_else(|| paths.library_dir());
+    if !root.is_dir() {
+        fs::create_dir_all(&root)
+            .with_context(|| format!("cannot create library folder {}", root.display()))?;
     }
-    Ok(path)
+    Ok(root)
 }
 
 fn resolve_library_audio(paths: &DataPaths, query: &str) -> Result<(PathBuf, PathBuf)> {

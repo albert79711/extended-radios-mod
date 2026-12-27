@@ -9,7 +9,6 @@ export interface OnboardingProps {
   componentActions: ComponentActions;
   onComplete: (config: UiConfig) => Promise<void>;
   onImportLegacy: (path: string | null) => Promise<void>;
-  onInitializeLibrary: (path: string) => Promise<void>;
   onToast: (kind: 'success' | 'error' | 'info', message: string) => void;
 }
 
@@ -37,15 +36,12 @@ export function Onboarding({
   componentActions,
   onComplete,
   onImportLegacy,
-  onInitializeLibrary,
   onToast,
 }: OnboardingProps) {
   const [config, setConfig] = useState<UiConfig>(boot.config);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
-  const [initializing, setInitializing] = useState(false);
-  const [initNote, setInitNote] = useState<string | null>(null);
 
   const configKey = JSON.stringify(boot.config);
 
@@ -60,12 +56,11 @@ export function Onboarding({
     setConfig((previous) => ({ ...previous, [key]: value }));
   };
 
-  const browse = async (key: 'sourceDir' | 'gameDir' | 'runnerDir', title: string) => {
+  const browse = async (key: 'gameDir' | 'runnerDir', title: string) => {
     try {
       const selected = await pickDirectory(title, config[key]);
       if (selected) {
         update(key, selected);
-        setInitNote(null);
       }
     } catch (err) {
       onToast('error', errorMessage(err));
@@ -99,24 +94,6 @@ export function Onboarding({
       onToast('error', errorMessage(err));
     } finally {
       setImporting(false);
-    }
-  };
-
-  const initialize = async () => {
-    const path = (config.sourceDir ?? '').trim();
-    if (!path) {
-      setError('Enter or browse to a music library folder first.');
-      return;
-    }
-    setInitializing(true);
-    setError(null);
-    try {
-      await onInitializeLibrary(path);
-      setInitNote(`Library folder is ready at ${path}.`);
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setInitializing(false);
     }
   };
 
@@ -180,47 +157,6 @@ export function Onboarding({
           <section className="card onboarding-card">
             <div className="step-title">
               <span className="step-dot">2</span>
-              <h2>Music library</h2>
-            </div>
-            <p className="muted">
-              Custom songs live in a station-folder layout under this folder. You can create a new
-              folder, or point to an existing library. Creating station folders never overwrites
-              existing files.
-            </p>
-            <label className="field">
-              <span>Library folder</span>
-              <div className="input-row">
-                <input
-                  type="text"
-                  value={config.sourceDir ?? ''}
-                  placeholder="Choose a folder for custom songs"
-                  onChange={(event) => update('sourceDir', event.target.value || null)}
-                />
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => void browse('sourceDir', 'Choose music library folder')}
-                >
-                  Browse…
-                </button>
-              </div>
-            </label>
-            <div className="row-actions">
-              <button
-                type="button"
-                className="btn"
-                onClick={() => void initialize()}
-                disabled={initializing || !(config.sourceDir ?? '').trim()}
-              >
-                {initializing ? <Spinner label="Preparing folders…" /> : 'Create library folder'}
-              </button>
-              {initNote ? <span className="success-text small">{initNote}</span> : null}
-            </div>
-          </section>
-
-          <section className="card onboarding-card">
-            <div className="step-title">
-              <span className="step-dot">3</span>
               <h2>Game and game runner folders</h2>
             </div>
             <p className="muted">
@@ -272,7 +208,7 @@ export function Onboarding({
 
           <section className="card onboarding-card">
             <div className="step-title">
-              <span className="step-dot">4</span>
+              <span className="step-dot">3</span>
               <h2>FFmpeg component checklist</h2>
             </div>
             <p className="muted">

@@ -468,7 +468,6 @@ export default function App() {
             await saveConfig(config);
           }}
           onImportLegacy={importLegacy}
-          onInitializeLibrary={initializeLibrary}
           onToast={pushToast}
         />
         <ToastHost toasts={toasts} onDismiss={dismissToast} />

@@ -251,7 +251,10 @@ fn target_value(value: Option<f64>) -> TargetValue {
 
 pub fn load_ui_config(paths: &DataPaths) -> Result<(BuilderConfig, UiConfig)> {
     let config = BuilderConfig::load_resolved(&paths.config_file)?;
-    let ui = UiConfig::from_builder(&config);
+    let mut ui = UiConfig::from_builder(&config);
+    if ui.source_dir.is_none() {
+        ui.source_dir = Some(path_text(&paths.library_dir()));
+    }
     Ok((config, ui))
 }
 
@@ -794,6 +797,14 @@ pub fn read_log_file(data_dir: &Path, requested: Option<&str>) -> Result<LogFile
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn load_ui_config_defaults_library_folder_under_data_dir() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = DataPaths::new(temp.path().join("data"));
+        let (_, ui) = load_ui_config(&paths).unwrap();
+        assert_eq!(ui.source_dir.as_deref(), Some(path_text(&paths.library_dir()).as_str()));
+    }
 
     #[test]
     fn ui_config_paths_strip_windows_extended_prefixes() {

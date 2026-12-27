@@ -24,7 +24,6 @@ interface FormState {
   runnerDir: string;
   ffmpegPath: string;
   ffprobePath: string;
-  nativeRefDir: string;
   jobs: string;
   fadeOut: string;
   lufsAuto: boolean;
@@ -45,7 +44,6 @@ function formFromConfig(config: UiConfig): FormState {
     runnerDir: config.runnerDir ?? '',
     ffmpegPath: config.ffmpegPath ?? '',
     ffprobePath: config.ffprobePath ?? '',
-    nativeRefDir: config.nativeRefDir ?? '',
     jobs: String(config.jobs),
     fadeOut: String(config.fadeOut),
     lufsAuto: config.targetLufs == null,
@@ -155,7 +153,7 @@ export function SettingsView({
   };
 
   const browseDirectory = async (
-    key: 'sourceDir' | 'gameDir' | 'runnerDir' | 'nativeRefDir',
+    key: 'sourceDir' | 'gameDir' | 'runnerDir',
     title: string,
   ) => {
     try {
@@ -201,7 +199,7 @@ export function SettingsView({
         runnerDir: cleanPath(form.runnerDir),
         ffmpegPath: cleanPath(form.ffmpegPath),
         ffprobePath: cleanPath(form.ffprobePath),
-        nativeRefDir: cleanPath(form.nativeRefDir),
+        nativeRefDir: null,
         jobs,
         fadeOut,
         targetLufs,
@@ -346,11 +344,11 @@ export function SettingsView({
                 <span className="small muted">Saved to {boot.paths.configFile}</span>
               </div>
               <PathField
-                label="Music library folder"
-                helper="Custom songs in a per-station folder layout."
+                label="Library folder"
+                helper="Optional. Folder scanned for loose songs. Imported songs stay in place and do not need to be copied here; if empty, the app uses a folder under its data directory."
                 value={form.sourceDir}
                 onChange={(value) => update('sourceDir', value)}
-                onBrowse={() => void browseDirectory('sourceDir', 'Choose music library folder')}
+                onBrowse={() => void browseDirectory('sourceDir', 'Choose library folder')}
                 onClear={() => update('sourceDir', '')}
               />
               <div className="row-actions indent">
@@ -363,8 +361,8 @@ export function SettingsView({
                   {initializing ? <Spinner label="Preparing…" /> : 'Create library folder'}
                 </button>
                 <span className="small muted">
-                  Creates the library folder if needed. Songs are stored as loose files and
-                  assigned to stations in the Songs view.
+                  Creates the folder if needed. Station assignments are saved in the app data
+                  folder and managed on the Songs page.
                 </span>
               </div>
               <PathField
@@ -381,14 +379,6 @@ export function SettingsView({
                 onChange={(value) => update('runnerDir', value)}
                 onBrowse={() => void browseDirectory('runnerDir', 'Choose game runner folder')}
                 onClear={() => update('runnerDir', '')}
-              />
-              <PathField
-                label="Native reference folder"
-                helper="Optional. Used to derive loudness targets when Target LUFS / true peak are automatic."
-                value={form.nativeRefDir}
-                onChange={(value) => update('nativeRefDir', value)}
-                onBrowse={() => void browseDirectory('nativeRefDir', 'Choose native reference folder')}
-                onClear={() => update('nativeRefDir', '')}
               />
               <div className="field-grid two">
                 <PathField
@@ -445,7 +435,7 @@ export function SettingsView({
                 <label className="field">
                   <span>
                     Target LUFS
-                    <span className="field-helper">Loudness normalization target</span>
+                    <span className="field-helper">Loudness normalization target. Auto uses the built-in -11.5 LUFS default.</span>
                   </span>
                   <div className="input-row">
                     <input
@@ -454,7 +444,7 @@ export function SettingsView({
                       max={0}
                       step={0.1}
                       value={form.lufsAuto ? '' : form.targetLufs}
-                      placeholder={form.lufsAuto ? 'Automatic' : '-11.5'}
+                      placeholder={form.lufsAuto ? '-11.5 (auto)' : '-11.5'}
                       disabled={form.lufsAuto}
                       onChange={(event) => update('targetLufs', event.target.value)}
                     />
@@ -471,7 +461,7 @@ export function SettingsView({
                 <label className="field">
                   <span>
                     Target true peak (dBTP)
-                    <span className="field-helper">Limiter ceiling</span>
+                    <span className="field-helper">Limiter ceiling. Auto uses the built-in -1.0 dBTP default.</span>
                   </span>
                   <div className="input-row">
                     <input
@@ -480,7 +470,7 @@ export function SettingsView({
                       max={0}
                       step={0.1}
                       value={form.tpAuto ? '' : form.targetTp}
-                      placeholder={form.tpAuto ? 'Automatic' : '-1.0'}
+                      placeholder={form.tpAuto ? '-1.0 (auto)' : '-1.0'}
                       disabled={form.tpAuto}
                       onChange={(event) => update('targetTp', event.target.value)}
                     />
@@ -545,8 +535,8 @@ export function SettingsView({
                   <span>
                     <strong>Allow talk stations (experimental)</strong>
                     <span className="small muted block">
-                      Talk stations are skipped unless explicitly allowed. Premixed stations always
-                      show an experimental warning.
+                      Talk stations are skipped unless explicitly allowed. Premixed stations show a
+                      rotation note on the station page.
                     </span>
                   </span>
                 </label>

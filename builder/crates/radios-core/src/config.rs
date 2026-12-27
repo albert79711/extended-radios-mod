@@ -113,6 +113,10 @@ impl DataPaths {
         Ok(Self::new(resolve_data_root()?))
     }
 
+    pub fn library_dir(&self) -> PathBuf {
+        self.root.join("library")
+    }
+
     pub fn ensure(&self) -> Result<()> {
         for dir in [
             &self.root,

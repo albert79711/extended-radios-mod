@@ -9,6 +9,7 @@ use radios_core::media::{MediaOptions, MediaTools};
 use radios_core::native::BuildOptions;
 use radios_core::native::bundle::build_bundle_from_prepared;
 use radios_core::prepare::{self, PrepareOptions, TargetValue};
+use radios_core::stock::{self, EnsureStockOptions};
 
 const HELP: &str = "\
 radios-cli - headless builder for Extended Radios
@@ -17,12 +18,16 @@ USAGE:
     radios-cli prepare <source> <target> [OPTIONS]
     radios-cli analyze <audio> [-o <meta.json>] [OPTIONS]
     radios-cli build-prepared --target <prepared-dir> --out <bundle-dir> --stock-dir <dir> [OPTIONS]
+    radios-cli verify-stock --game-dir <dir> [--data-dir <dir>] [--stock-dir <dir>] [OPTIONS]
+    radios-cli stock-list --game-dir <dir> [OPTIONS]
     radios-cli catalog [--json]
 
 COMMANDS:
     prepare           Prepare source audio into a target tree with sidecars
     analyze           Run the audio analyzer and print/write its JSON fragment
     build-prepared    Encode AWCs and build a bundle from a prepared music tree
+    verify-stock      Extract/cache and verify local stock resources against catalog
+    stock-list        Alias for verify-stock
     catalog           Print the embedded stock catalog (use --json for full JSON)
 
 prepare OPTIONS:
@@ -82,6 +87,18 @@ build-prepared OPTIONS:
     --quiet                   Suppress progress logging
     -h, --help                Show this help
 
+verify-stock / stock-list OPTIONS:
+    --game-dir <DIR>          Game folder containing audio.rpf and the title executable
+    --stock-dir <DIR>         Already-decoded folder with family86.bin and family166.bin
+    --decoded-dir <DIR>       Alias for --stock-dir
+    --data-dir <DIR>          Builder data root (cache at <data-dir>/cache/stock)
+    --audio-rpf <FILE>        Explicit audio.rpf path (with --exe if needed)
+    --exe <FILE>              Explicit title executable for directory decryption
+    --refresh                 Re-extract and recompute the cached report
+    --json                    Print the full verification report as JSON
+    --out <FILE>              Write the verification report JSON to a file
+    --quiet                   Suppress the human summary when writing --out
+
 catalog OPTIONS:
     --json                    Print the joined catalog as JSON
 ";
@@ -106,6 +123,7 @@ fn run() -> Result<()> {
         "prepare" => cmd_prepare(&args[1..]),
         "analyze" => cmd_analyze(&args[1..]),
         "build-prepared" => cmd_build_prepared(&args[1..]),
+        "verify-stock" | "stock-list" => cmd_verify_stock(&args[1..]),
         "catalog" => cmd_catalog(&args[1..]),
         other => bail!("unknown command {other:?}; try --help"),
     }
@@ -435,4 +453,155 @@ fn cmd_build_prepared(args: &[String]) -> Result<()> {
         println!("{}", outcome.out_dir.display());
     }
     Ok(())
+}
+
+fn cmd_verify_stock(args: &[String]) -> Result<()> {
+    let mut options = EnsureStockOptions::default();
+    let mut json = false;
+    let mut out: Option<PathBuf> = None;
+    let mut refresh = false;
+    let mut quiet = false;
+    let mut index = 0usize;
+    while index < args.len() {
+        let flag = args[index].as_str();
+        match flag {
+            "-h" | "--help" => {
+                print!("{HELP}");
+                return Ok(());
+            }
+            "--game-dir" => {
+                options.game_dir = Some(PathBuf::from(next_value(args, &mut index, flag)?));
+            }
+            "--stock-dir" | "--decoded-dir" => {
+                options.stock_dir = Some(PathBuf::from(next_value(args, &mut index, flag)?));
+            }
+            "--data-dir" => {
+                options.data_dir = Some(PathBuf::from(next_value(args, &mut index, flag)?));
+            }
+            "--audio-rpf" => {
+                options.audio_rpf = Some(PathBuf::from(next_value(args, &mut index, flag)?));
+            }
+            "--exe" => {
+                options.title_exe = Some(PathBuf::from(next_value(args, &mut index, flag)?));
+            }
+            "--refresh" => refresh = true,
+            "--json" => json = true,
+            "--out" => out = Some(PathBuf::from(next_value(args, &mut index, flag)?)),
+            "--quiet" => quiet = true,
+            other => bail!("unknown verify-stock option {other:?}; try --help"),
+        }
+        index += 1;
+    }
+    if options.game_dir.is_none()
+        && options.stock_dir.is_none()
+        && options.audio_rpf.is_none()
+    {
+        bail!("verify-stock needs --game-dir <DIR> or --stock-dir <DIR>; try --help");
+    }
+    let report = stock::verify_stock(&options, refresh)?;
+    let serialized = serde_json::to_string_pretty(&report)?;
+    if let Some(path) = &out {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+        std::fs::write(path, format!("{serialized}\n"))?;
+    }
+    if json {
+        println!("{serialized}");
+    } else if !quiet {
+        print_stock_report_summary(&report);
+        if let Some(path) = &out {
+            println!("wrote {}", path.display());
+        }
+    }
+    Ok(())
+}
+
+fn print_stock_report_summary(report: &stock::NativeStockReport) {
+    let summary = &report.summary;
+    let source = &report.source;
+    println!(
+        "source: {} ({})",
+        source.source_kind,
+        if source.source_kind == "game_extraction" {
+            source
+                .audio_rpf
+                .as_ref()
+                .map(|fp| fp.path.as_str())
+                .unwrap_or("-")
+        } else {
+            source.stock_dir.as_deref().unwrap_or("-")
+        }
+    );
+    println!(
+        "stock: family86={} bytes sha256={} family166={} bytes sha256={}",
+        report.source.family86.size,
+        report.source.family86.sha256,
+        report.source.family166.size,
+        report.source.family166.sha256
+    );
+    println!(
+        "catalog: {} stations ({} with hash, {} matched native), {} songs",
+        summary.catalog_station_count,
+        summary.catalog_stations_with_hash,
+        summary.catalog_stations_matched_native,
+        summary.catalog_song_count
+    );
+    println!(
+        "native: {} stations ({} with records, {} native-only), {} station records, {} indexed slots",
+        summary.native_station_count,
+        summary.native_station_with_records_count,
+        summary.native_only_station_count,
+        summary.native_station_record_count,
+        summary.indexed_native_slot_count
+    );
+    println!(
+        "rows: NativeSlotVerified={} NativeMember={} PublicCredit={} CatalogOnly={} NativeUnknown={}",
+        summary.native_slot_verified_count,
+        summary.native_member_count,
+        summary.public_credit_count,
+        summary.catalog_only_count,
+        summary.native_unknown_count
+    );
+    println!(
+        "unmatched catalog rows: {} (matched catalog rows: {})",
+        summary.unmatched_catalog_row_count, summary.matched_catalog_row_count
+    );
+    println!(
+        "anomalies: {} duplicate pool entries: {} bankless native records: {}",
+        summary.anomaly_count,
+        summary.duplicate_pool_entry_count,
+        summary.bankless_native_record_count
+    );
+    println!("stations:");
+    for station in &report.stations {
+        let key = station
+            .native_station_key
+            .map(|key| format!("0x{key:08x}"))
+            .unwrap_or_else(|| "-".to_string());
+        println!(
+            "  {:<26} {:<8} native={:<10} records={:<4} verified={:<3} member={:<3} credit={:<3} unknown={:<3}",
+            station.station_name,
+            if station.catalog_station { "catalog" } else { "native" },
+            key,
+            station.native_records.len(),
+            station.counts.native_slot_verified,
+            station.counts.native_member,
+            station.counts.public_credit + station.counts.catalog_only,
+            station.counts.native_unknown,
+        );
+    }
+    if !report.unmatched_catalog_rows.is_empty() {
+        println!(
+            "unmatched catalog rows: {} (first: {})",
+            report.unmatched_catalog_rows.len(),
+            report
+                .unmatched_catalog_rows
+                .first()
+                .map(|row| format!("{} - {}", row.station_name, row.title))
+                .unwrap_or_default()
+        );
+    }
 }

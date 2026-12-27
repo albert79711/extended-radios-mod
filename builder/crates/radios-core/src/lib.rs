@@ -9,6 +9,7 @@ pub mod media;
 pub mod meta;
 pub mod native;
 pub mod prepare;
+pub mod stock;
 
 pub use media::CancelToken;
 

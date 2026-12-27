@@ -1,1 +1,5 @@
 /target/
+
+# keep the Rust stock module (the root ignore rule covers local stock data)
+!crates/radios-core/src/stock/
+!crates/radios-core/src/stock/**

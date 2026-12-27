@@ -90,7 +90,7 @@ plugins/extended-radios/family86.bin
 plugins/extended-radios/family166.bin
 plugins/extended-radios/index.bin
 plugins/extended-radios/manifest.json
-plugins/extended-radios/<station>/<leaf>.awc
+plugins/extended-radios/banks/<leaf>.awc
 ```
 
 ## Runtime options

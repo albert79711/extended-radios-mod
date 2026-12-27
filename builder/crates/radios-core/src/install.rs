@@ -443,7 +443,8 @@ fn collect_bundle(bundle_dir: &Path) -> Result<BundleInfo> {
             .ok_or_else(|| anyhow!("bundle manifest song {name:?} is missing station_folder"))?;
         validate_relative_path(folder)
             .with_context(|| format!("unsafe station folder in manifest: {folder:?}"))?;
-        let awc_rel = format!("{PLUGIN_BUNDLE_DIR}/{folder}/{name}.awc");
+        let _ = folder;
+        let awc_rel = format!("{PLUGIN_BUNDLE_DIR}/banks/{name}.awc");
         let awc_path = safe_target(&root, &awc_rel)?;
         if !awc_path.is_file() {
             bail!("bundle is missing custom song file {awc_rel}");

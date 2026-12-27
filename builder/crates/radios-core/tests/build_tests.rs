@@ -103,7 +103,7 @@ fn build_library_end_to_end_prepares_analyzes_builds_and_reuses() {
         "family166.bin",
         "index.bin",
         "manifest.json",
-        "flash_fm/tiny.awc",
+        "banks/tiny.awc",
     ] {
         assert!(bundle.join(rel).is_file(), "missing bundle file {rel}");
     }
@@ -302,15 +302,16 @@ fn build_library_shares_one_source_song_between_multiple_stations() {
     assert!(members.contains(&"0x89290e4e"));
     assert_eq!(song["station_folder"], "back_country");
     let bundle = out_dir.join("plugins/extended-radios");
-    assert!(bundle.join("back_country/shared.awc").is_file());
+    assert!(bundle.join("banks/shared.awc").is_file());
     assert!(!bundle.join("flash_fm/shared_custom.awc").exists());
-    let awc_count = ["back_country", "flash_fm"]
-        .iter()
-        .flat_map(|folder| fs::read_dir(bundle.join(folder)).into_iter().flatten())
+    let awc_count = fs::read_dir(bundle.join("banks"))
+        .unwrap()
         .filter_map(|entry| entry.ok())
         .filter(|entry| entry.file_name().to_string_lossy().ends_with(".awc"))
         .count();
     assert_eq!(awc_count, 1);
+    assert!(!bundle.join("back_country").exists());
+    assert!(!bundle.join("flash_fm").exists());
     let native: Value = serde_json::from_str(
         &fs::read_to_string(bundle.join("manifest.json")).unwrap(),
     )
@@ -396,8 +397,8 @@ fn build_analyzes_unassigned_song_metadata_without_bundling_it() {
     assert!(!data.join("work/prepared-tree/flash_fm/loose.wav").exists());
     let out_dir = std::path::PathBuf::from(result.out_dir.as_ref().unwrap());
     let bundle = out_dir.join("plugins/extended-radios");
-    assert!(bundle.join("flash_fm/assigned.awc").is_file());
-    assert!(!bundle.join("flash_fm/loose.awc").exists());
+    assert!(bundle.join("banks/assigned.awc").is_file());
+    assert!(!bundle.join("banks/loose.awc").exists());
 
     let scanned = radios_core::library::scan_library_with_data(&library, Some(&data)).unwrap();
     let loose = scanned
@@ -465,7 +466,7 @@ fn build_library_builds_referenced_external_source_without_copying_it() {
     assert_eq!(result.song_count, 1);
     let out_dir = std::path::PathBuf::from(result.out_dir.as_ref().unwrap());
     let bundle = out_dir.join("plugins/extended-radios");
-    assert!(bundle.join("flash_fm/referenced_track.awc").is_file());
+    assert!(bundle.join("banks/referenced_track.awc").is_file());
     // The external source stays in place and the library folder has no copy.
     assert!(external.join("Referenced Track.wav").is_file());
     assert!(!library.join("Referenced Track.wav").exists());

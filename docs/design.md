@@ -161,8 +161,8 @@ uses the slot key for labels and markers.
 ## 4. Bundle layout and ERIX index
 
 The `extended-radios/` data folder is directly beside `extended-radios.asi`
-under `plugins/`. Its root holds the loose native files and the index. Station
-folders hold the AWCs. An optional `extended-radios.ini` beside the plugin
+under `plugins/`. Its root holds the loose native files and the index. A single generic
+`banks/` folder holds the AWCs. An optional `extended-radios.ini` beside the plugin
 controls runtime presentation (for example, `[ui] custom_song_prefix = *`).
 
 ```text
@@ -172,7 +172,7 @@ plugins/extended-radios/family86.bin
 plugins/extended-radios/family166.bin
 plugins/extended-radios/index.bin
 plugins/extended-radios/manifest.json   # human-readable metadata
-plugins/extended-radios/<station>/<leaf>.awc
+plugins/extended-radios/banks/<leaf>.awc
 ```
 
 `index.bin` is little-endian `ERIX` version 1:

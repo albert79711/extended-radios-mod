@@ -125,7 +125,7 @@ library-work/dist/
       family166.bin
       index.bin
       manifest.json
-      <station>/<leaf>.awc
+      banks/<leaf>.awc
   manifest.json
   report.txt
   README.txt

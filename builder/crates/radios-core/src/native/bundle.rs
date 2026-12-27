@@ -1890,7 +1890,7 @@ has `plugins/` and `mods/`):
   plugins/extended-radios/family166.bin
   plugins/extended-radios/index.bin
   plugins/extended-radios/manifest.json
-  plugins/extended-radios/<station>/<leaf>.awc
+  plugins/extended-radios/banks/<leaf>.awc
 
 Keep `enable_plugin_watch = false` in `vise.ini` so VISE calls the plugin's
 early startup export before the game reads its audio config.
@@ -2297,9 +2297,10 @@ pub fn build_bundle_from_prepared(
         }
     }
     let mut all_manifest_songs: Vec<Value> = Vec::new();
+    let banks_out = bundle.join("banks");
+    fs::create_dir_all(&banks_out)?;
+    let mut copied_awc: HashSet<String> = HashSet::new();
     for result in &station_results {
-        let station_out = bundle.join(&result.station.folder);
-        fs::create_dir_all(&station_out)?;
         for song in &result.songs {
             let awc_path = song
                 .awc_path
@@ -2309,7 +2310,9 @@ pub fn build_bundle_from_prepared(
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| format!("{}.awc", song.leaf));
-            fs::copy(awc_path, station_out.join(file_name))?;
+            if copied_awc.insert(file_name.clone()) {
+                fs::copy(awc_path, banks_out.join(&file_name))?;
+            }
         }
         for song in &result.songs {
             let index = *song_index_by_leaf

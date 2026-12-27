@@ -88,7 +88,7 @@ fn build_bundle_from_prepared_assembles_expected_tree() {
         "family166.bin",
         "index.bin",
         "manifest.json",
-        "flash_fm/song1.awc",
+        "banks/song1.awc",
     ] {
         assert!(bundle.join(rel).is_file(), "missing {rel}");
     }
@@ -97,7 +97,7 @@ fn build_bundle_from_prepared_assembles_expected_tree() {
     assert!(out.join("README.txt").is_file());
     assert!(!out.join("build").exists());
 
-    let awc_bytes = fs::read(bundle.join("flash_fm/song1.awc")).unwrap();
+    let awc_bytes = fs::read(bundle.join("banks/song1.awc")).unwrap();
     let info = awc::parse_awc_info(&awc_bytes).unwrap();
     assert_eq!(info.channel_id, awc::joaat("song1") & 0x1FFF_FFFF);
     assert_eq!(info.samples, 38_400);
@@ -171,7 +171,7 @@ fn build_bundle_from_prepared_assembles_expected_tree() {
     let strings = std::str::from_utf8(&index[strings_off as usize..markers_off as usize]).unwrap();
     assert!(strings.contains("flash_fm"));
     assert!(strings.contains("Core.RadioStation.flash_fm"));
-    assert!(strings.contains("flash_fm/song1.awc"));
+    assert!(strings.contains("banks/song1.awc"));
     assert!(strings.contains("Test Song"));
     assert!(markers_len >= 16);
 

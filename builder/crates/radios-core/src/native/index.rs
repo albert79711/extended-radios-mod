@@ -220,7 +220,8 @@ pub fn write_native_index(
         let (leaf_off, leaf_len) = add_string(&mut strings, &name);
         let (title_off, title_len) = add_string(&mut strings, &title);
         let (artist_off, artist_len) = add_string(&mut strings, &artist);
-        let awc_rel = format!("{station_folder}/{name}.awc");
+        let _ = &station_folder;
+        let awc_rel = format!("banks/{name}.awc");
         let (awc_off, awc_len) = add_string(&mut strings, &awc_rel);
         let marker_bytes =
             compiled_markers(marker_by_leaf.get(&name).map(Vec::as_slice).unwrap_or(&[]));

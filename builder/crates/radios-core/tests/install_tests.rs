@@ -16,7 +16,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 fn write_bundle(root: &Path, marker: &str, extra: Option<(&str, &[u8])>, ini_extra: &str) {
     let bundle = root.join("plugins/extended-radios");
-    fs::create_dir_all(bundle.join("flash_fm")).unwrap();
+    fs::create_dir_all(bundle.join("banks")).unwrap();
     let asi = format!("FAKE-ASI-{marker}");
     fs::write(root.join("plugins/extended-radios.asi"), asi.as_bytes()).unwrap();
     fs::write(
@@ -29,7 +29,7 @@ fn write_bundle(root: &Path, marker: &str, extra: Option<(&str, &[u8])>, ini_ext
     fs::write(bundle.join("family86.bin"), &family86).unwrap();
     fs::write(bundle.join("family166.bin"), &family166).unwrap();
     fs::write(bundle.join("index.bin"), format!("INDEX-{marker}")).unwrap();
-    fs::write(bundle.join("flash_fm/song1.awc"), format!("AWC-{marker}")).unwrap();
+    fs::write(bundle.join("banks/song1.awc"), format!("AWC-{marker}")).unwrap();
     if let Some((rel, bytes)) = extra {
         let path = bundle.join(rel);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -73,7 +73,7 @@ fn preview_prefix_backup_install_and_rollback() {
     write_bundle(
         &bundle,
         "one",
-        Some(("flash_fm/old.awc", b"OLD-AWC")),
+        Some(("banks/old.awc", b"OLD-AWC")),
         "",
     );
     let runner = fake_runner(&dir.path().join("runner"));
@@ -106,7 +106,7 @@ fn preview_prefix_backup_install_and_rollback() {
         if diff.relative_path == "plugins/extended-radios.asi" {
             assert_eq!(diff.action, "replace");
         }
-        if diff.relative_path == "plugins/extended-radios/flash_fm/song1.awc" {
+        if diff.relative_path == "plugins/extended-radios/banks/song1.awc" {
             assert_eq!(diff.action, "add");
         }
     }
@@ -130,7 +130,7 @@ fn preview_prefix_backup_install_and_rollback() {
         fs::read(runner.join("plugins/extended-radios/family86.bin")).unwrap(),
         b"FAMILY86-one"
     );
-    assert!(runner.join("plugins/extended-radios/flash_fm/song1.awc").is_file());
+    assert!(runner.join("plugins/extended-radios/banks/song1.awc").is_file());
     // vise.ini is untouched without explicit consent.
     assert_eq!(
         fs::read_to_string(runner.join("vise.ini")).unwrap(),
@@ -145,7 +145,7 @@ fn preview_prefix_backup_install_and_rollback() {
     let state = load_install_state(&data).unwrap().unwrap();
     assert_eq!(state.runner_dir, fs::canonicalize(&runner).unwrap().to_string_lossy());
     assert_eq!(state.installed.len(), 8);
-    assert!(state.installed.contains_key("plugins/extended-radios/flash_fm/old.awc"));
+    assert!(state.installed.contains_key("plugins/extended-radios/banks/old.awc"));
 
     let rollback = rollback_install(&data).unwrap();
     assert!(rollback.success);
@@ -163,8 +163,8 @@ fn preview_prefix_backup_install_and_rollback() {
         fs::read_to_string(runner.join("plugins/extended-radios.ini")).unwrap(),
         "[ui]\ncustom_song_prefix = ~\n"
     );
-    assert!(!runner.join("plugins/extended-radios/flash_fm/song1.awc").exists());
-    assert!(!runner.join("plugins/extended-radios/flash_fm/old.awc").exists());
+    assert!(!runner.join("plugins/extended-radios/banks/song1.awc").exists());
+    assert!(!runner.join("plugins/extended-radios/banks/old.awc").exists());
     assert!(load_install_state(&data).unwrap().is_none());
 
     // A clean uninstall after a fresh install removes our files.
@@ -189,7 +189,7 @@ fn install_prefix_override_vise_consent_remove_stale_and_second_rollback() {
     write_bundle(
         &bundle1,
         "one",
-        Some(("flash_fm/old.awc", b"OLD-AWC")),
+        Some(("banks/old.awc", b"OLD-AWC")),
         "",
     );
     let bundle2 = dir.path().join("bundle2");
@@ -226,7 +226,7 @@ fn install_prefix_override_vise_consent_remove_stale_and_second_rollback() {
         "[vise]\nenable_plugin_watch = true\n"
     );
     assert!(backup1.join("plugins/extended-radios.ini").is_file());
-    assert!(runner.join("plugins/extended-radios/flash_fm/old.awc").is_file());
+    assert!(runner.join("plugins/extended-radios/banks/old.awc").is_file());
 
     // Second bundle drops old.awc; existing prefix >> is preserved without override.
     let preview = preview_install(&bundle2, &runner, &data, &InstallOptions::default()).unwrap();
@@ -234,7 +234,7 @@ fn install_prefix_override_vise_consent_remove_stale_and_second_rollback() {
     assert!(preview
         .files
         .iter()
-        .any(|diff| diff.relative_path == "plugins/extended-radios/flash_fm/old.awc"
+        .any(|diff| diff.relative_path == "plugins/extended-radios/banks/old.awc"
             && diff.action == "remove"));
     assert!(preview.custom_song_prefix_preserved);
     assert_eq!(preview.custom_song_prefix.as_deref(), Some(">>"));
@@ -245,7 +245,7 @@ fn install_prefix_override_vise_consent_remove_stale_and_second_rollback() {
     assert_eq!(report2.removed, 1);
     assert_eq!(report2.prefix.as_deref(), Some(">>"));
     assert!(report2.prefix_preserved);
-    assert!(!runner.join("plugins/extended-radios/flash_fm/old.awc").exists());
+    assert!(!runner.join("plugins/extended-radios/banks/old.awc").exists());
     let ini2 = fs::read_to_string(runner.join("plugins/extended-radios.ini")).unwrap();
     assert!(ini2.contains("custom_song_prefix = >>"));
     assert!(ini2.contains("; new bundle ini"));
@@ -254,15 +254,15 @@ fn install_prefix_override_vise_consent_remove_stale_and_second_rollback() {
         b"FAKE-ASI-two"
     );
     let backup2 = PathBuf::from(&report2.backup_dir);
-    assert!(backup2.join("plugins/extended-radios/flash_fm/old.awc").is_file());
+    assert!(backup2.join("plugins/extended-radios/banks/old.awc").is_file());
     assert_eq!(
-        fs::read(backup2.join("plugins/extended-radios/flash_fm/old.awc")).unwrap(),
+        fs::read(backup2.join("plugins/extended-radios/banks/old.awc")).unwrap(),
         b"OLD-AWC"
     );
 
     let rollback = rollback_install(&data).unwrap();
     assert!(rollback.restored_files >= 1);
-    assert!(runner.join("plugins/extended-radios/flash_fm/old.awc").is_file());
+    assert!(runner.join("plugins/extended-radios/banks/old.awc").is_file());
     assert_eq!(
         fs::read(runner.join("plugins/extended-radios.asi")).unwrap(),
         b"FAKE-ASI-one"
@@ -349,7 +349,7 @@ fn bundle_validation_path_safety_and_zip_export() {
         .collect();
     assert!(names.contains(&"manifest.json".to_string()));
     assert!(names.contains(&"plugins/extended-radios.asi".to_string()));
-    assert!(names.contains(&"plugins/extended-radios/flash_fm/song1.awc".to_string()));
+    assert!(names.contains(&"plugins/extended-radios/banks/song1.awc".to_string()));
     assert!(!names.iter().any(|name| name.starts_with("build/")));
     let mut payload = String::new();
     use std::io::Read;

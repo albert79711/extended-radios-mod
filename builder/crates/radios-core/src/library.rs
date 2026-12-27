@@ -427,6 +427,10 @@ pub struct StockRowView {
     pub provenance_label: String,
     pub status: String,
     pub slot_hash: Option<String>,
+    pub slot_key: Option<String>,
+    pub awc_name_hash: Option<String>,
+    pub entry_hash: Option<String>,
+    pub bank_name: Option<String>,
     pub native_name: Option<String>,
     pub in_station_members: bool,
     pub match_basis: Vec<String>,
@@ -1190,6 +1194,15 @@ fn stock_row_from_verification(row: &VerificationRow) -> StockRowView {
         provenance_label: provenance_label(row.status).to_string(),
         status: row.status.as_str().to_string(),
         slot_hash: row.catalog_slot_hash.clone(),
+        slot_key: row
+            .matched_slot_key
+            .or(row.slot_key)
+            .map(|key| format!("0x{key:08x}")),
+        awc_name_hash: row.awc_name_hash.clone().or_else(|| {
+            row.channel_hash.map(|hash| format!("0x{hash:08x}"))
+        }),
+        entry_hash: row.catalog_entry_hash.clone(),
+        bank_name: row.bank_name.clone(),
         native_name: row.native_name.clone(),
         in_station_members: row.in_station_members,
         match_basis: row.match_basis.clone(),
@@ -1208,6 +1221,10 @@ fn stock_row_from_catalog(song: &crate::catalog::CatalogSong) -> StockRowView {
         provenance_label: provenance_label(ProvenanceStatus::CatalogOnly).to_string(),
         status: ProvenanceStatus::CatalogOnly.as_str().to_string(),
         slot_hash: song.slot_hash.clone(),
+        slot_key: song.slot_hash.clone(),
+        awc_name_hash: song.awc_name_hash.clone(),
+        entry_hash: song.entry_hash.clone(),
+        bank_name: song.native_name.clone(),
         native_name: song.native_name.clone(),
         in_station_members: song.in_station_members,
         match_basis: Vec::new(),

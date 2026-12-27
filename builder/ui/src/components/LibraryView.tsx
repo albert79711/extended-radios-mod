@@ -47,6 +47,8 @@ const MATCH_BASIS_LABELS: Record<string, string> = {
   awcNameHash: 'AWC name hash',
   nativeName: 'native leaf name',
   durationS: 'duration fallback',
+  sharedSlot: 'shared stock slot',
+  sharedName: 'shared stock name',
   unmatchedNative: 'unmatched local record',
 };
 
@@ -54,7 +56,7 @@ const PROVENANCE_HELP: Record<string, string> = {
   NativeSlotVerified:
     'Verified against a specific native slot record and its bank/provider/wave/hash details.',
   NativeMember:
-    'Present in this station’s local native pool and matched to the catalog credit by filename/hash evidence; no direct native-slot observation exists for this credit.',
+    'Present in this station’s local native pool and matched to known stock metadata by filename/hash or shared-slot evidence; no direct native-slot observation exists for this credit.',
   PublicCredit:
     'Listed in public station credits, but no matching local native record was found. Its duration and AWC identity are unknown; this can be an alternate version label, a credit not present in this build, or an unmatched record.',
   CatalogOnly:
@@ -63,8 +65,35 @@ const PROVENANCE_HELP: Record<string, string> = {
     'Local station-pool record not matched to any catalog entry. May be an ad/DJ/segment or a stock track missing from the catalog.',
 };
 
-function formatMatchBasis(basis: string[]): string {
-  return basis.map((item) => MATCH_BASIS_LABELS[item] ?? item).join(' · ');
+function formatMatchEvidence(row: StockRowView): string[] {
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  const add = (value: string | null | undefined) => {
+    if (!value || seen.has(value)) return;
+    seen.add(value);
+    parts.push(value);
+  };
+  const basis = new Set(row.matchBasis);
+  if (basis.has('nativeSlot')) add(row.slotKey ? `native slot ${row.slotKey}` : 'native slot');
+  else if (basis.has('slotHash')) add(row.slotKey ? `slot ${row.slotKey}` : null);
+  else if (basis.has('sharedSlot') && row.slotKey) add(`slot ${row.slotKey}`);
+  if (basis.has('entryHash')) add(row.entryHash ? `entry ${row.entryHash}` : 'entry hash');
+  if (basis.has('awc') && row.awc) add(`AWC ${row.awc}`);
+  if (basis.has('awcNameHash')) add(row.awcNameHash ? `hash ${row.awcNameHash}` : 'AWC name hash');
+  if (basis.has('nativeName')) {
+    const leaf = row.nativeName ?? row.bankName;
+    add(leaf ? `leaf ${leaf}` : 'native leaf name');
+  }
+  if (basis.has('durationS')) {
+    add(row.durationS != null ? `duration ${formatDuration(row.durationS)}` : 'duration fallback');
+  }
+  if (basis.has('sharedSlot')) add('shared slot');
+  if (basis.has('sharedName')) add('shared name');
+  if (basis.has('unmatchedNative')) parts.push('unmatched local record');
+  if (parts.length === 0) {
+    return row.matchBasis.map((item) => MATCH_BASIS_LABELS[item] ?? item);
+  }
+  return parts;
 }
 
 type TableRow =
@@ -307,15 +336,31 @@ export function LibraryView({
     for (const station of snapshot?.stations ?? []) {
       customCounts.set(station.folder, station.songs.length);
     }
+    const verifiedStock = new Map<string, number>();
+    if (boot.stock.verified) {
+      for (const station of boot.stock.stations) {
+        const knownRows = Math.max(0, station.totalRows - station.nativeUnknown);
+        if (station.stationFolder) {
+          verifiedStock.set(station.stationFolder, knownRows);
+        }
+        if (station.stationHash) {
+          verifiedStock.set(station.stationHash.toLowerCase(), knownRows);
+        }
+      }
+    }
     const byFolder = new Map<string, SidebarStation>();
     for (const catalogStation of boot.catalog) {
+      const fallbackStock =
+        verifiedStock.get(catalogStation.folder) ??
+        (catalogStation.hash ? verifiedStock.get(catalogStation.hash.toLowerCase()) : undefined) ??
+        0;
       byFolder.set(catalogStation.folder, {
         folder: catalogStation.folder,
         name: catalogStation.name,
         kind: catalogStation.kind,
         hash: catalogStation.hash,
         namespace: catalogStation.namespace,
-        stockCount: catalogStation.stockSongCount,
+        stockCount: catalogStation.stockSongCount > 0 ? catalogStation.stockSongCount : fallbackStock,
         customCount: customCounts.get(catalogStation.folder) ?? 0,
       });
     }
@@ -405,7 +450,12 @@ export function LibraryView({
         row.source ?? '',
         row.provenanceLabel,
         row.nativeName ?? '',
+        row.bankName ?? '',
         row.awc ?? '',
+        row.slotKey ?? '',
+        row.slotHash ?? '',
+        row.awcNameHash ?? '',
+        row.entryHash ?? '',
         row.note ?? '',
       ].some((text) => text.toLowerCase().includes(query)),
     );
@@ -1361,10 +1411,17 @@ export function LibraryView({
                         </span>
                         {entry.row.matchBasis.length > 0 ? (
                           <div
-                            className="cell-sub tiny muted"
-                            title="Evidence used to match this catalog entry to a local native record"
+                            className="cell-sub tiny mono muted evidence-line"
+                            title={[
+                              entry.row.matchBasis
+                                .map((item) => MATCH_BASIS_LABELS[item] ?? item)
+                                .join(' · '),
+                              'Evidence used to match this entry to a local native record',
+                            ]
+                              .filter(Boolean)
+                              .join(' — ')}
                           >
-                            {formatMatchBasis(entry.row.matchBasis)}
+                            {formatMatchEvidence(entry.row).join(' · ')}
                           </div>
                         ) : null}
                       </td>

@@ -791,7 +791,7 @@ fn stock_sharing_groups_shared_native_slots_and_resolves_hidden_station_names() 
         })
     };
     let report: NativeStockReport = serde_json::from_value(serde_json::json!({
-        "format": "extended-radios.stock-verification/2",
+        "format": "extended-radios.stock-verification/3",
         "generatedAt": "2026-12-27T00:00:00Z",
         "source": {
             "sourceKind": "decoded_dir",

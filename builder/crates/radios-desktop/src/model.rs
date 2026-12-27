@@ -300,7 +300,7 @@ pub fn catalog_station_summaries() -> Vec<CatalogStationSummary> {
                 );
             } else if station.kind == "premixed" {
                 warnings.push(
-                    "Premixed station: adding a custom music wrapper is experimental.".to_string(),
+                    "premixed station: custom songs play and rotate normally. Its native pool is one long premixed bank, so with many customs it is rarely reached; when reached, it plays through until the game resets radio use (idle timeout or save load).".to_string(),
                 );
             }
             CatalogStationSummary {

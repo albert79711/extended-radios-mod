@@ -178,6 +178,10 @@ export interface StockRowView {
   provenanceLabel: string;
   status: string;
   slotHash: string | null;
+  slotKey: string | null;
+  awcNameHash: string | null;
+  entryHash: string | null;
+  bankName: string | null;
   nativeName: string | null;
   inStationMembers: boolean;
   matchBasis: string[];

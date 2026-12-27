@@ -2444,6 +2444,14 @@ input[type='checkbox'] {
   margin-top: 8px;
 }
 
+.evidence-line {
+  margin-top: 3px;
+  max-width: 300px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
 /* ---------- songs page / assignments ---------- */
 
 .songs-mode-bar {

@@ -11,7 +11,7 @@ use crate::catalog::{Catalog, CatalogStation, NativeSlot};
 use crate::stock::cache::{ReportSource, ResolvedStock};
 use crate::stock::native::{NativeConfig, NativeRecord, NativeStation, PoolEntry, parse_native_config};
 
-pub const REPORT_FORMAT: &str = "extended-radios.stock-verification/2";
+pub const REPORT_FORMAT: &str = "extended-radios.stock-verification/3";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ProvenanceStatus {
@@ -926,6 +926,161 @@ fn station_base_from_catalog(
     }
 }
 
+#[derive(Debug, Clone)]
+struct SharedStockMetadata {
+    status: ProvenanceStatus,
+    title: Option<String>,
+    artist: Option<String>,
+    source: Option<String>,
+    catalog_slot_hash: Option<String>,
+    has_native_slot: bool,
+    match_basis: Vec<String>,
+    station_name: String,
+}
+
+fn provenance_rank(status: ProvenanceStatus) -> u8 {
+    match status {
+        ProvenanceStatus::NativeSlotVerified => 5,
+        ProvenanceStatus::NativeMember => 4,
+        ProvenanceStatus::PublicCredit => 3,
+        ProvenanceStatus::CatalogOnly => 2,
+        ProvenanceStatus::NativeUnknown => 1,
+    }
+}
+
+fn insert_shared_metadata(
+    map: &mut HashMap<String, SharedStockMetadata>,
+    key: String,
+    meta: &SharedStockMetadata,
+) {
+    if key.is_empty() {
+        return;
+    }
+    let replace = map
+        .get(&key)
+        .map(|existing| provenance_rank(meta.status) > provenance_rank(existing.status))
+        .unwrap_or(true);
+    if replace {
+        map.insert(key, meta.clone());
+    }
+}
+
+fn insert_shared_slot(
+    map: &mut HashMap<u32, SharedStockMetadata>,
+    key: u32,
+    meta: &SharedStockMetadata,
+) {
+    let replace = map
+        .get(&key)
+        .map(|existing| provenance_rank(meta.status) > provenance_rank(existing.status))
+        .unwrap_or(true);
+    if replace {
+        map.insert(key, meta.clone());
+    }
+}
+
+fn shared_name_keys(row: &VerificationRow) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut push = |value: Option<&str>, strip_awc: bool| {
+        let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+            return;
+        };
+        let normalized = if strip_awc {
+            awc_stem(value)
+        } else {
+            normalize_name(value)
+        };
+        if !normalized.is_empty() && !keys.contains(&normalized) {
+            keys.push(normalized);
+        }
+    };
+    push(row.native_name.as_deref(), false);
+    push(row.bank_name.as_deref(), false);
+    push(row.awc.as_deref(), true);
+    keys
+}
+
+/// Hidden venue and native-only stations often reuse a stock slot already
+/// identified on a public station. Copy that known catalog metadata onto the
+/// unmatched local record so shared stock songs show properly everywhere.
+fn enrich_shared_stock_rows(stations: &mut [StationVerification]) {
+    let mut by_slot: HashMap<u32, SharedStockMetadata> = HashMap::new();
+    let mut by_name: HashMap<String, SharedStockMetadata> = HashMap::new();
+    for station in stations.iter() {
+        for row in &station.rows {
+            if row.status == ProvenanceStatus::NativeUnknown {
+                continue;
+            }
+            if row.title.is_none() && row.artist.is_none() {
+                continue;
+            }
+            let meta = SharedStockMetadata {
+                status: row.status,
+                title: row.title.clone(),
+                artist: row.artist.clone(),
+                source: row.source.clone(),
+                catalog_slot_hash: row.catalog_slot_hash.clone(),
+                has_native_slot: row.has_native_slot,
+                match_basis: row.match_basis.clone(),
+                station_name: station.station_name.clone(),
+            };
+            for key in [row.slot_key, row.matched_slot_key].into_iter().flatten() {
+                insert_shared_slot(&mut by_slot, key, &meta);
+            }
+            for key in shared_name_keys(row) {
+                insert_shared_metadata(&mut by_name, key, &meta);
+            }
+        }
+    }
+    if by_slot.is_empty() && by_name.is_empty() {
+        return;
+    }
+    for station in stations.iter_mut() {
+        for row in &mut station.rows {
+            if row.status != ProvenanceStatus::NativeUnknown {
+                continue;
+            }
+            let slot_match = row
+                .slot_key
+                .and_then(|slot| by_slot.get(&slot).map(|meta| (slot, meta)));
+            let name_match = shared_name_keys(row)
+                .into_iter()
+                .find_map(|key| by_name.get(&key).cloned());
+            if let Some((slot, meta)) = slot_match {
+                row.status = meta.status;
+                row.title = meta.title.clone();
+                row.artist = meta.artist.clone();
+                row.source = meta.source.clone();
+                row.catalog_slot_hash = meta.catalog_slot_hash.clone();
+                row.has_native_slot = meta.has_native_slot;
+                row.matched_slot_key = Some(slot);
+                row.match_basis = meta.match_basis.clone();
+                if !row.match_basis.iter().any(|basis| basis == "sharedSlot") {
+                    row.match_basis.push("sharedSlot".to_string());
+                }
+                row.note = Some(format!(
+                    "shared stock slot; metadata matched from {}",
+                    meta.station_name
+                ));
+            } else if let Some(meta) = name_match {
+                row.status = ProvenanceStatus::NativeMember;
+                row.title = meta.title.clone();
+                row.artist = meta.artist.clone();
+                row.source = meta.source.clone();
+                row.catalog_slot_hash = meta.catalog_slot_hash.clone();
+                row.has_native_slot = meta.has_native_slot;
+                row.matched_slot_key = None;
+                row.match_basis = vec!["nativeName".to_string(), "sharedName".to_string()];
+                row.note = Some(format!(
+                    "shared stock name match; metadata matched from {}",
+                    meta.station_name
+                ));
+            }
+        }
+        station.counts = build_station_counts(&station.rows);
+    }
+}
+
 pub fn build_report(
     source: ReportSource,
     inputs: VerificationInputs,
@@ -1072,6 +1227,8 @@ pub fn build_report(
         });
     }
 
+    enrich_shared_stock_rows(&mut stations_out);
+
     let mut summary = VerificationSummary {
         catalog_station_count: catalog.station_count(),
         catalog_stations_with_hash: catalog
@@ -1185,4 +1342,127 @@ pub fn build_report_from_resolved(
     let inputs = resolved.verification_inputs(&catalog_fingerprint);
     let source = resolved.report_source();
     build_report(source, inputs, &family86, &family166, catalog)
+}
+
+#[cfg(test)]
+mod enrichment_tests {
+    use super::*;
+
+    fn empty_row(status: ProvenanceStatus) -> VerificationRow {
+        VerificationRow {
+            status,
+            title: None,
+            artist: None,
+            source: None,
+            native_name: None,
+            awc: None,
+            awc_name_hash: None,
+            duration_s: None,
+            catalog_slot_hash: None,
+            catalog_entry_hash: None,
+            has_native_slot: false,
+            in_station_members: false,
+            slot_key: None,
+            matched_slot_key: None,
+            candidate_slot_keys: Vec::new(),
+            bank_name: None,
+            duration_ms: None,
+            channel_hash: None,
+            stream_name_id: None,
+            match_basis: Vec::new(),
+            native_station_keys: Vec::new(),
+            in_station_pool: None,
+            native_slot_validation: None,
+            native_record: None,
+            note: None,
+        }
+    }
+
+    fn station(name: &str, rows: Vec<VerificationRow>) -> StationVerification {
+        let counts = build_station_counts(&rows);
+        StationVerification {
+            station_name: name.to_string(),
+            station_kind: None,
+            station_hash: None,
+            station_folder: None,
+            namespace: None,
+            catalog_station: false,
+            catalog_song_count: 0,
+            public_credit_count: 0,
+            catalog_pool_entry_count: 0,
+            catalog_pool_entries: Vec::new(),
+            native_station_key: None,
+            native_station_offset: None,
+            native_station_length: None,
+            native_station_subtype: None,
+            native_declared_pool_count: None,
+            native_pool_entries: Vec::new(),
+            native_records: Vec::new(),
+            counts,
+            rows,
+            anomalies: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn shared_stock_metadata_enriches_native_only_station_rows() {
+        let mut known_slot = empty_row(ProvenanceStatus::NativeSlotVerified);
+        known_slot.title = Some("Fame is a Gun".to_string());
+        known_slot.artist = Some("Addison Rae".to_string());
+        known_slot.source = Some("public_credits".to_string());
+        known_slot.native_name = Some("FAME_IS_A_GUN".to_string());
+        known_slot.slot_key = Some(42);
+        known_slot.matched_slot_key = Some(42);
+        known_slot.catalog_slot_hash = Some("0x0000002a".to_string());
+        known_slot.has_native_slot = true;
+        known_slot.match_basis = vec!["nativeSlot".to_string(), "slotHash".to_string()];
+
+        let mut credit = empty_row(ProvenanceStatus::PublicCredit);
+        credit.title = Some("Fanga".to_string());
+        credit.artist = Some("Narasimha".to_string());
+        credit.source = Some("public_credits".to_string());
+        credit.native_name = Some("fanga".to_string());
+        credit.awc = Some("fanga.awc".to_string());
+
+        let mut shared_slot = empty_row(ProvenanceStatus::NativeUnknown);
+        shared_slot.slot_key = Some(42);
+        shared_slot.bank_name = Some("FAME_IS_A_GUN".to_string());
+        shared_slot.native_name = Some("FAME_IS_A_GUN".to_string());
+
+        let mut shared_name = empty_row(ProvenanceStatus::NativeUnknown);
+        shared_name.slot_key = Some(99);
+        shared_name.bank_name = Some("FANGA".to_string());
+        shared_name.native_name = Some("FANGA".to_string());
+
+        let mut unmatched = empty_row(ProvenanceStatus::NativeUnknown);
+        unmatched.slot_key = Some(123);
+        unmatched.native_name = Some("UNKNOWN_SEGMENT".to_string());
+
+        let mut stations = vec![
+            station("Flash FM", vec![known_slot]),
+            station("Worldwide FM", vec![credit]),
+            station(
+                "Nine1Nine Club",
+                vec![shared_slot, shared_name, unmatched],
+            ),
+        ];
+        enrich_shared_stock_rows(&mut stations);
+        let hidden = &stations[2];
+        assert_eq!(hidden.rows[0].status, ProvenanceStatus::NativeSlotVerified);
+        assert_eq!(hidden.rows[0].title.as_deref(), Some("Fame is a Gun"));
+        assert_eq!(hidden.rows[0].artist.as_deref(), Some("Addison Rae"));
+        assert!(hidden.rows[0].match_basis.iter().any(|b| b == "sharedSlot"));
+        assert!(hidden.rows[0]
+            .note
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Flash FM"));
+        assert_eq!(hidden.rows[1].status, ProvenanceStatus::NativeMember);
+        assert_eq!(hidden.rows[1].title.as_deref(), Some("Fanga"));
+        assert!(hidden.rows[1].match_basis.iter().any(|b| b == "sharedName"));
+        assert_eq!(hidden.rows[2].status, ProvenanceStatus::NativeUnknown);
+        assert_eq!(hidden.counts.native_slot_verified, 1);
+        assert_eq!(hidden.counts.native_member, 1);
+        assert_eq!(hidden.counts.native_unknown, 1);
+    }
 }

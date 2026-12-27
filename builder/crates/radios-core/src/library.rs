@@ -822,12 +822,33 @@ fn report_station<'a>(
     })
 }
 
+fn native_unknown_title(row: &VerificationRow) -> String {
+    if let Some(name) = row.native_name.as_deref().filter(|value| !value.trim().is_empty()) {
+        return name.to_string();
+    }
+    if let Some(awc) = row.awc.as_deref().filter(|value| !value.trim().is_empty()) {
+        let stem = awc.strip_suffix(".awc").unwrap_or(awc);
+        if !stem.trim().is_empty() {
+            return stem.to_string();
+        }
+    }
+    if let Some(bank) = row.bank_name.as_deref().filter(|value| !value.trim().is_empty()) {
+        return bank.to_string();
+    }
+    "Unnamed native segment".to_string()
+}
+
 fn stock_row_from_verification(row: &VerificationRow) -> StockRowView {
+    let fallback_title = if row.status == ProvenanceStatus::NativeUnknown {
+        native_unknown_title(row)
+    } else {
+        "Unknown".to_string()
+    };
     StockRowView {
         title: row
             .title
             .clone()
-            .unwrap_or_else(|| "Unknown".to_string()),
+            .unwrap_or(fallback_title),
         artist: row
             .artist
             .clone()

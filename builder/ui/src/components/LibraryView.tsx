@@ -158,6 +158,7 @@ export function LibraryView({
   const [sidebarSearch, setSidebarSearch] = useState('');
   const [tableSearch, setTableSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'stock' | 'custom'>('all');
+  const [showUnknownNative, setShowUnknownNative] = useState(false);
 
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [sidecarView, setSidecarView] = useState<SongSidecarView | null>(null);
@@ -329,9 +330,18 @@ export function LibraryView({
 
   const sidecarMeta = useMemo(() => sidecarSummary(sidecarView?.value), [sidecarView]);
 
+  const unknownNativeCount = useMemo(
+    () =>
+      (view?.stockRows ?? []).filter((row) => row.provenance === 'NativeUnknown').length,
+    [view],
+  );
+
   const stockRowsFiltered = useMemo(() => {
     if (filter === 'custom') return [];
-    const rows = view?.stockRows ?? [];
+    let rows = view?.stockRows ?? [];
+    if (!showUnknownNative) {
+      rows = rows.filter((row) => row.provenance !== 'NativeUnknown');
+    }
     const query = tableSearch.trim().toLowerCase();
     if (!query) return rows;
     return rows.filter((row) =>
@@ -345,7 +355,7 @@ export function LibraryView({
         row.note ?? '',
       ].some((text) => text.toLowerCase().includes(query)),
     );
-  }, [view, filter, tableSearch]);
+  }, [view, filter, tableSearch, showUnknownNative]);
 
   const customRowsFiltered = useMemo(() => {
     if (filter === 'stock') return [];
@@ -377,6 +387,7 @@ export function LibraryView({
     setAllowTalk(false);
     setFilter('all');
     setTableSearch('');
+    setShowUnknownNative(false);
   };
 
   const loadSidecar = async (path: string) => {
@@ -660,7 +671,8 @@ export function LibraryView({
   const stockSummary = boot.stock.summary;
   const customCount = view?.customRows.length ?? 0;
   const stockCount = view?.stockRows.length ?? 0;
-  const allCount = stockCount + customCount;
+  const visibleStockCount = showUnknownNative ? stockCount : stockCount - unknownNativeCount;
+  const allCount = visibleStockCount + customCount;
 
   return (
     <div className="page library-page">
@@ -846,7 +858,7 @@ export function LibraryView({
               className={filter === 'stock' ? 'active' : ''}
               onClick={() => setFilter('stock')}
             >
-              Stock <span className="count-pill">{stockCount}</span>
+              Stock <span className="count-pill">{visibleStockCount}</span>
             </button>
             <button
               type="button"
@@ -863,6 +875,19 @@ export function LibraryView({
             value={tableSearch}
             onChange={(event) => setTableSearch(event.target.value)}
           />
+          {unknownNativeCount > 0 ? (
+            <label
+              className="inline-check small"
+              title="Unmatched local station-pool entries (unnamed segments, ads/DJ, or stock songs missing from the catalog)."
+            >
+              <input
+                type="checkbox"
+                checked={showUnknownNative}
+                onChange={(event) => setShowUnknownNative(event.target.checked)}
+              />
+              Show unknown native ({unknownNativeCount})
+            </label>
+          ) : null}
           <div className="row-actions">
             <button
               type="button"
@@ -1029,6 +1054,14 @@ export function LibraryView({
                               Drag audio files here or use “Add music…” to copy files into{' '}
                               <span className="mono">{view.station.folder}</span>. Originals are
                               never moved or overwritten.
+                            </p>
+                          </>
+                        ) : unknownNativeCount > 0 && !showUnknownNative && filter !== 'custom' ? (
+                          <>
+                            <p>No listed stock rows match the current view.</p>
+                            <p className="muted small">
+                              {unknownNativeCount} unknown native pool entries are hidden; enable
+                              “Show unknown native” to inspect them.
                             </p>
                           </>
                         ) : (

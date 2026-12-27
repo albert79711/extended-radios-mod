@@ -140,10 +140,11 @@ replace stock songs or write an archive.
 
 The station list comes from the embedded catalog in `catalog/`. It includes
 the public music, premixed, talk, and hidden venue stations. Talk stations are
-skipped by default. On premixed stations, custom songs play and rotate normally,
-but the native pool is one long premixed bank; once reached it plays through
-until the game resets radio use (after an idle timeout or save load). The app
-stores each song's station list in `<data-dir>/library.json`. Old libraries that still use
+skipped by default. On premixed stations, custom songs play and rotate normally.
+The native pool is one long premixed bank, so with many customs it is rarely
+reached; when reached, it plays through until the game resets radio use (after
+an idle timeout or save load). The app stores each song's station list in
+`<data-dir>/library.json`. Old libraries that still use
 `<root>/<station>/<file>` folders are converted to the flat layout on the first
 scan.
 

@@ -31,7 +31,7 @@ fn plan_warns_only_for_nonempty_stations() {
     assert_eq!(plan.total_songs, 1);
     assert_eq!(
         plan.warnings,
-        vec!["wwfm: premixed station: custom songs play and rotate normally. Its native pool is one long premixed bank; once reached, it plays through until the game resets radio use (after an idle timeout or save load).".to_string()]
+        vec!["wwfm: premixed station: custom songs play and rotate normally. Its native pool is one long premixed bank, so with many customs it is rarely reached; when reached, it plays through until the game resets radio use (idle timeout or save load).".to_string()]
     );
 }
 

@@ -570,7 +570,7 @@ pub fn discover_stations(
             log_message(
                 options,
                 &format!(
-                    "  note: {folder} is premixed; custom songs rotate normally, but its native pool is one long premixed bank that plays in full once reached until the game resets radio use (idle timeout or save load)"
+                    "  note: {folder} is premixed; custom songs rotate normally, its native pool is one long premixed bank (rarely reached with many customs), and once reached it plays in full until the game resets radio use (idle timeout or save load)"
                 ),
             );
         }

@@ -19,6 +19,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 samples="${SAMPLES:-$root/samples}"
 out="${OUT:-$root/library-work/sample-bundle}"
+data_dir="${BUILDER_DATA:-$root/library-work/sample-bundle-data}"
 plugin="$root/dist/extended-radios.asi"
 jobs="${JOBS:-0}"
 build_dll=1
@@ -67,19 +68,16 @@ if [[ -f "$stock_dir/family86.bin" && -f "$stock_dir/family166.bin" ]]; then
 elif [[ -n "${GAME_DIR:-}" ]]; then
     stock_args=(--game-dir "$GAME_DIR")
 fi
-# With no explicit stock here, build_bundle.py resolves GAME_DIR/STOCK_DIR,
-# extended-radios.local.json, or fails with its normal clear message.
 
 # The working tree is generated. Remove it first so stale songs cannot survive a
 # smaller sample set.
 rm -rf "$out"
 
-python3 "$root/tools/build_bundle.py" \
-    --target "$samples" \
+cargo run --quiet --manifest-path "$root/builder/Cargo.toml" -p radios-cli -- \
+    build "$samples" \
+    --data-dir "$data_dir" \
     --out "$out" \
-    --station-folder flash_fm \
-    --station 0x89290e4e \
-    --awc-dir "$out/build/awc" \
+    --only flash_fm \
     "${stock_args[@]}" \
     --plugin "$plugin" \
     --jobs "$jobs" \

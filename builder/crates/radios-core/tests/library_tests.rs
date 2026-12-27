@@ -1,0 +1,398 @@
+use std::fs;
+use std::path::Path;
+
+use radios_core::library::{
+    ImportOptions, LibrarySnapshot, RemoveOptions, SongStatus, build_station_view, edit_song_meta,
+    find_song_in_library, import_audio, read_song_sidecar, remove_song, resolve_library_station,
+    scan_library, scan_library_with_data,
+};
+
+fn write_audio(path: &Path, bytes: &[u8]) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, bytes).unwrap();
+}
+
+fn write_meta(path: &Path, value: serde_json::Value) {
+    fs::write(path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+}
+
+fn demo_library(root: &Path) {
+    let flash = root.join("flash_fm");
+    write_audio(&flash.join("no_sidecar.wav"), b"audio-new");
+    write_audio(&flash.join("needs.wav"), b"audio-needs");
+    write_meta(
+        &flash.join("needs.meta"),
+        serde_json::json!({"title": "Needs Analysis", "artist": "Tester"}),
+    );
+    write_audio(&flash.join("ready.wav"), b"audio-ready");
+    write_meta(
+        &flash.join("ready.meta"),
+        serde_json::json!({
+            "title": "Ready Song",
+            "artist": "Tester",
+            "duration_ms": 1234,
+            "markers": {"bpm": 120.0, "beat_sections": [{"at": 0.0, "beats": 4}]}
+        }),
+    );
+    let unknown = root.join("not_a_station");
+    write_audio(&unknown.join("track.mp3"), b"audio-unknown");
+}
+
+#[test]
+fn scan_library_maps_stations_and_sidecar_statuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("music");
+    demo_library(&root);
+    let snapshot: LibrarySnapshot = scan_library(&root).unwrap();
+    assert_eq!(snapshot.format, "extended-radios.library-snapshot/1");
+    let flash = snapshot
+        .stations
+        .iter()
+        .find(|station| station.folder == "flash_fm")
+        .unwrap();
+    assert_eq!(flash.name, "Flash FM");
+    assert_eq!(flash.kind, "music");
+    assert_eq!(flash.hash.as_deref(), Some("0x89290e4e"));
+    assert!(flash.recognized);
+    assert_eq!(flash.songs.len(), 3);
+
+    let no_sidecar = flash
+        .songs
+        .iter()
+        .find(|song| song.filename == "no_sidecar.wav")
+        .unwrap();
+    assert_eq!(no_sidecar.status, SongStatus::New);
+    assert_eq!(no_sidecar.leaf, "no_sidecar");
+    assert_eq!(no_sidecar.relative_path, "flash_fm/no_sidecar.wav");
+    assert!(no_sidecar.size > 0);
+    assert!(no_sidecar.modified_ns.is_some());
+
+    let needs = flash.songs.iter().find(|song| song.filename == "needs.wav").unwrap();
+    assert_eq!(needs.status, SongStatus::NeedsAnalysis);
+    let sidecar = needs.sidecar.as_ref().unwrap();
+    assert_eq!(sidecar.title.as_deref(), Some("Needs Analysis"));
+    assert_eq!(sidecar.artist.as_deref(), Some("Tester"));
+    assert!(!sidecar.has_analysis);
+
+    let ready = flash.songs.iter().find(|song| song.filename == "ready.wav").unwrap();
+    assert_eq!(ready.status, SongStatus::Prepared);
+    assert_eq!(ready.title.as_deref(), Some("Ready Song"));
+    assert_eq!(ready.duration_ms, Some(1234));
+    assert_eq!(ready.sidecar.as_ref().unwrap().bpm, Some(120.0));
+    assert!(ready.sidecar.as_ref().unwrap().has_analysis);
+
+    let unknown = snapshot
+        .stations
+        .iter()
+        .find(|station| station.folder == "not_a_station")
+        .unwrap();
+    assert!(!unknown.recognized);
+    assert_eq!(unknown.kind, "unknown");
+    assert!(unknown.hash.is_none());
+    assert!(!unknown.warnings.is_empty());
+
+    // Display-name lookup resolves to the catalog folder.
+    let (resolved_dir, summary) = resolve_library_station(&root, "Flash FM").unwrap();
+    assert_eq!(resolved_dir, root.join("flash_fm"));
+    assert_eq!(summary.folder, "flash_fm");
+    assert_eq!(summary.hash.as_deref(), Some("0x89290e4e"));
+
+    // Invalid sidecar JSON is surfaced as an error status.
+    write_audio(&root.join("flash_fm/broken.ogg"), b"audio-broken");
+    fs::write(root.join("flash_fm/broken.meta"), b"{ not json").unwrap();
+    let snapshot = scan_library(&root).unwrap();
+    let broken = snapshot
+        .stations
+        .iter()
+        .find(|station| station.folder == "flash_fm")
+        .unwrap()
+        .songs
+        .iter()
+        .find(|song| song.filename == "broken.ogg")
+        .unwrap();
+    assert_eq!(broken.status, SongStatus::Error);
+}
+
+#[test]
+fn scan_derives_built_and_installed_from_last_build_and_install_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("music");
+    let data = dir.path().join("data");
+    write_audio(&root.join("flash_fm/hit.wav"), b"audio-hit");
+    write_meta(
+        &root.join("flash_fm/hit.meta"),
+        serde_json::json!({"title": "Hit", "markers": {"bpm": 120.0, "beat_sections": [{"at": 0.0, "beats": 4}]}}),
+    );
+    let metadata = fs::metadata(root.join("flash_fm/hit.wav")).unwrap();
+    let size = metadata.len();
+    let modified_ns = metadata
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as u64;
+    let bundle = data.join("bundles").join("latest");
+    fs::create_dir_all(data.join("work")).unwrap();
+    fs::write(
+        data.join("work/last_build.json"),
+        serde_json::json!({
+            "format": "extended-radios.last-build/1",
+            "success": true,
+            "outDir": bundle.to_string_lossy(),
+            "songs": [{
+                "relativePath": "flash_fm/hit.wav",
+                "size": size,
+                "modifiedNs": modified_ns
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let snapshot = scan_library_with_data(&root, Some(&data)).unwrap();
+    let hit = &snapshot.stations[0].songs[0];
+    assert_eq!(hit.status, SongStatus::Built);
+
+    fs::create_dir_all(data.join("install")).unwrap();
+    fs::write(
+        data.join("install/state.json"),
+        serde_json::json!({
+            "format": "extended-radios.install-state/1",
+            "bundleDir": bundle.to_string_lossy(),
+            "installed": {}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let snapshot = scan_library_with_data(&root, Some(&data)).unwrap();
+    let hit = &snapshot.stations[0].songs[0];
+    assert_eq!(hit.status, SongStatus::Installed);
+}
+
+#[test]
+fn import_copies_without_overwrite_and_preserves_sidecar() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("music");
+    let station = root.join("flash_fm");
+    fs::create_dir_all(&station).unwrap();
+    write_audio(&station.join("Song.wav"), b"original");
+
+    let source_dir = dir.path().join("incoming");
+    fs::create_dir_all(source_dir.join("nested")).unwrap();
+    let source = source_dir.join("Song.wav");
+    fs::write(&source, b"new-copy").unwrap();
+    let sidecar_text = "{\n  \"title\": \"Imported Title\",\n  \"artist\": \"Someone\"\n}\n";
+    fs::write(source_dir.join("Song.meta"), sidecar_text).unwrap();
+    let nested = source_dir.join("nested").join("Other.mp3");
+    fs::write(&nested, b"nested-audio").unwrap();
+    let nested_meta = source_dir.join("nested").join("Other.meta");
+    fs::write(&nested_meta, "{\"title\":\"Nested\"}").unwrap();
+
+    let result = import_audio(
+        &root,
+        "flash_fm",
+        &[source.clone(), source_dir.clone()],
+        &ImportOptions::default(),
+    )
+    .unwrap();
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(result.imported.len(), 2);
+    let first = result
+        .imported
+        .iter()
+        .find(|item| item.source.ends_with("Song.wav"))
+        .unwrap();
+    assert!(first.renamed);
+    assert!(first.destination.ends_with("Song (2).wav"));
+    assert_eq!(fs::read(&first.destination).unwrap(), b"new-copy");
+    assert_eq!(fs::read(&source).unwrap(), b"new-copy");
+    assert_eq!(fs::read(station.join("Song.wav")).unwrap(), b"original");
+    let copied_meta = station.join("Song (2).meta");
+    assert_eq!(fs::read_to_string(&copied_meta).unwrap(), sidecar_text);
+    assert_eq!(
+        fs::read_to_string(source_dir.join("Song.meta")).unwrap(),
+        sidecar_text
+    );
+
+    let other = result
+        .imported
+        .iter()
+        .find(|item| item.source.ends_with("Other.mp3"))
+        .unwrap();
+    assert!(station.join("Other.mp3").is_file());
+    assert!(station.join("Other.meta").is_file());
+    assert_eq!(result.imported.iter().filter(|item| item.source.ends_with("Other.mp3")).count(), 1);
+    assert!(other.relative_path.ends_with("Other.mp3"));
+
+    // A second import of the same filename gets another non-overlapping name.
+    let source2 = dir.path().join("Song.wav");
+    fs::write(&source2, b"third-copy").unwrap();
+    let second = import_audio(&root, "flash_fm", &[source2], &ImportOptions::default()).unwrap();
+    assert_eq!(second.imported.len(), 1);
+    assert!(second.imported[0].destination.ends_with("Song (3).wav"));
+    assert_eq!(fs::read(station.join("Song (3).wav")).unwrap(), b"third-copy");
+
+    // Explicit unsupported extension is rejected in errors; both-importer sidecar count.
+    let bad = dir.path().join("notes.txt");
+    fs::write(&bad, "not audio").unwrap();
+    let rejected = import_audio(&root, "flash_fm", &[bad], &ImportOptions::default()).unwrap();
+    assert!(rejected.imported.is_empty());
+    assert_eq!(rejected.errors.len(), 1);
+    assert!(rejected.errors[0].reason.contains("unsupported"));
+}
+
+#[test]
+fn import_rejects_talk_station_and_warns_premixed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("music");
+    let source = dir.path().join("song.wav");
+    fs::write(&source, b"audio").unwrap();
+
+    let err = import_audio(&root, "the_wipe", &[source.clone()], &ImportOptions::default())
+        .unwrap_err();
+    assert!(format!("{err:#}").contains("talk station"), "{err:#}");
+    assert!(!root.join("the_wipe").exists());
+
+    let allowed = import_audio(
+        &root,
+        "the_wipe",
+        &[source.clone()],
+        &ImportOptions { allow_talk: true },
+    )
+    .unwrap();
+    assert_eq!(allowed.imported.len(), 1);
+    assert!(allowed.warnings.iter().any(|w| w.contains("talk station")));
+
+    let premixed = import_audio(&root, "wwfm", &[source], &ImportOptions::default()).unwrap();
+    assert_eq!(premixed.imported.len(), 1);
+    assert!(premixed
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("premixed")));
+}
+
+#[test]
+fn sidecar_edit_validates_preserves_unknown_fields_and_creates() {
+    let dir = tempfile::tempdir().unwrap();
+    let audio = dir.path().join("flash_fm/edit.wav");
+    write_audio(&audio, b"audio");
+
+    let edit = edit_song_meta(
+        &audio,
+        &serde_json::json!({
+            "title": "First",
+            "artist": "Artist",
+            "z_unknown": {"keep": true}
+        }),
+    )
+    .unwrap();
+    assert!(edit.created);
+    assert_eq!(edit.meta.title, "First");
+    let sidecar_path = audio.with_extension("meta");
+    assert!(sidecar_path.is_file());
+    assert_eq!(edit.path, sidecar_path.to_string_lossy());
+
+    let edit2 = edit_song_meta(
+        &audio,
+        &serde_json::json!({
+            "title": "Second",
+            "a_unknown": 42,
+            "markers": {"bpm": 128.0, "beat_sections": [{"at": 0.0, "beats": 8}]}
+        }),
+    )
+    .unwrap();
+    assert!(!edit2.created);
+    assert_eq!(edit2.meta.title, "Second");
+    assert_eq!(edit2.meta.bpm, Some(128.0));
+    let raw = fs::read_to_string(&sidecar_path).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(value["z_unknown"]["keep"], true);
+    assert_eq!(value["a_unknown"], 42);
+    // Existing key order preserved: title still appears before z_unknown, and
+    // the new key was appended after existing keys.
+    assert!(raw.find("\"title\"").unwrap() < raw.find("\"z_unknown\"").unwrap());
+    assert!(raw.find("\"z_unknown\"").unwrap() < raw.find("\"a_unknown\"").unwrap());
+
+    let before = raw;
+    let err = edit_song_meta(&audio, &serde_json::json!({"markers": {"energy": "bad"}}))
+        .unwrap_err();
+    assert!(format!("{err:#}").contains("energy") || format!("{err:#}").contains("invalid"));
+    assert_eq!(fs::read_to_string(&sidecar_path).unwrap(), before);
+
+    let (path, parsed) = read_song_sidecar(&audio).unwrap().unwrap();
+    assert_eq!(path, sidecar_path);
+    assert_eq!(parsed["title"], "Second");
+}
+
+#[test]
+fn remove_moves_to_trash_or_deletes_permanently() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("music");
+    let data = dir.path().join("data");
+    let audio = root.join("flash_fm/remove_me.mp3");
+    write_audio(&audio, b"audio");
+    write_meta(&audio.with_extension("meta"), serde_json::json!({"title": "Remove"}));
+
+    let found = find_song_in_library(&root, "remove_me.mp3").unwrap();
+    assert_eq!(found, fs::canonicalize(&audio).unwrap());
+    let outcome = remove_song(
+        &root,
+        &found,
+        &RemoveOptions {
+            data_dir: Some(data.clone()),
+            permanent: false,
+        },
+    )
+    .unwrap();
+    assert!(!outcome.permanent);
+    assert!(!audio.exists());
+    assert!(!audio.with_extension("meta").exists());
+    let trash = outcome.trash_dir.unwrap();
+    let trash_path = Path::new(&trash);
+    assert!(trash_path.starts_with(data.join("trash")));
+    assert!(trash_path.join("flash_fm/remove_me.mp3").is_file());
+    assert!(trash_path.join("flash_fm/remove_me.meta").is_file());
+    assert_eq!(outcome.removed.len(), 2);
+
+    let audio2 = root.join("flash_fm/delete_me.wav");
+    write_audio(&audio2, b"audio2");
+    let outcome2 = remove_song(
+        &root,
+        Path::new("flash_fm/delete_me.wav"),
+        &RemoveOptions {
+            data_dir: Some(data.clone()),
+            permanent: true,
+        },
+    )
+    .unwrap();
+    assert!(outcome2.permanent);
+    assert!(outcome2.trash_dir.is_none());
+    assert!(!audio2.exists());
+}
+
+#[test]
+fn station_view_combines_catalog_stock_and_custom_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("music");
+    demo_library(&root);
+    let snapshot = scan_library(&root).unwrap();
+    let view = build_station_view("flash_fm", None, Some(&snapshot)).unwrap();
+    assert_eq!(view.format, "extended-radios.station-view/1");
+    assert_eq!(view.station.folder, "flash_fm");
+    assert!(!view.stock_verified);
+    assert_eq!(view.stock_rows.len(), 102);
+    assert!(view
+        .stock_rows
+        .iter()
+        .all(|row| row.status == "CatalogOnly" && row.provenance_label == "Catalog only"));
+    assert_eq!(view.custom_rows.len(), 3);
+    assert_eq!(view.counts.custom_new, 1);
+    assert_eq!(view.counts.custom_needs_analysis, 1);
+    assert_eq!(view.counts.custom_prepared, 1);
+
+    let data = dir.path().join("data");
+    let cached_view =
+        radios_core::library::build_station_view_with_cached_stock("Flash FM", &data, Some(&snapshot))
+            .unwrap();
+    assert_eq!(cached_view.station.folder, "flash_fm");
+    assert_eq!(cached_view.custom_rows.len(), 3);
+}

@@ -1,0 +1,1545 @@
+//! User music library scanning, import, sidecar editing and safe removal.
+//!
+//! The layout is `<library_root>/<station_folder>/<audio>` with per-song
+//! `<stem>.meta` sidecars. Supported suffixes match the prepare/build tools:
+//! `.mp3`, `.flac`, `.wav`, `.ogg`, `.opus`, `.m4a`, `.aac`.
+
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use anyhow::{Context, Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::analysis::MINIMAL_META_GENERATOR;
+use crate::catalog::{self, CatalogStation};
+use crate::config::{BuilderConfig, DataPaths};
+use crate::meta::SongMeta;
+use crate::native::bundle::{
+    BuildOptions, StationDesc, load_station_map, resolve_station, sanitize_leaf, station_slug,
+};
+use crate::prepare::{AUDIO_SUFFIXES, meta_candidates};
+use crate::stock::cache::stock_cache_dir;
+use crate::stock::verify::{
+    NativeStockReport, ProvenanceStatus, StationVerification, VerificationRow,
+};
+
+pub const LIBRARY_FORMAT: &str = "extended-radios.library-snapshot/1";
+pub const STATION_VIEW_FORMAT: &str = "extended-radios.station-view/1";
+pub const INSTALL_STATE_PATH: [&str; 2] = ["install", "state.json"];
+
+fn lower_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().to_lowercase())
+        .unwrap_or_default()
+}
+
+pub fn audio_suffix(path: &Path) -> Option<String> {
+    path.extension()
+        .map(|ext| format!(".{}", ext.to_string_lossy().to_lowercase()))
+}
+
+pub fn is_supported_audio(path: &Path) -> bool {
+    audio_suffix(path)
+        .map(|suffix| AUDIO_SUFFIXES.contains(&suffix.as_str()))
+        .unwrap_or(false)
+}
+
+fn relative_unix(path: &Path, base: &Path) -> String {
+    path.strip_prefix(base)
+        .unwrap_or(path)
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(value) => Some(value.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn folder_title(folder: &str) -> String {
+    folder
+        .replace('_', " ")
+        .split_whitespace()
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => {
+                    let mut out = first.to_uppercase().collect::<String>();
+                    out.push_str(&chars.as_str().to_lowercase());
+                    out
+                }
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn modified_ns(metadata: &fs::Metadata) -> Option<u64> {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos() as u64)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SongStatus {
+    New,
+    NeedsAnalysis,
+    Prepared,
+    Built,
+    Installed,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SidecarMeta {
+    pub path: String,
+    pub valid: bool,
+    pub error: Option<String>,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub duration_s: Option<f64>,
+    pub bpm: Option<f64>,
+    pub has_analysis: bool,
+    pub minimal: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibrarySong {
+    pub relative_path: String,
+    pub station_folder: String,
+    pub filename: String,
+    pub leaf: String,
+    pub size: u64,
+    pub modified_ns: Option<u64>,
+    pub sidecar_path: Option<String>,
+    pub sidecar: Option<SidecarMeta>,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub status: SongStatus,
+    pub status_detail: Option<String>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StationSummary {
+    pub folder: String,
+    pub name: String,
+    pub kind: String,
+    pub hash: Option<String>,
+    pub namespace: Option<String>,
+    pub recognized: bool,
+    pub warnings: Vec<String>,
+}
+
+impl StationSummary {
+    fn from_desc(desc: StationDesc, warnings: Vec<String>) -> Self {
+        StationSummary {
+            folder: desc.folder,
+            name: desc.name,
+            kind: desc.kind,
+            hash: Some(desc.hash),
+            namespace: Some(desc.namespace),
+            recognized: true,
+            warnings,
+        }
+    }
+
+    fn unknown(folder: &str, warning: String) -> Self {
+        StationSummary {
+            folder: folder.to_string(),
+            name: folder_title(folder),
+            kind: "unknown".to_string(),
+            hash: None,
+            namespace: None,
+            recognized: false,
+            warnings: vec![warning],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryStation {
+    pub folder: String,
+    pub name: String,
+    pub kind: String,
+    pub hash: Option<String>,
+    pub namespace: Option<String>,
+    pub recognized: bool,
+    pub warnings: Vec<String>,
+    pub songs: Vec<LibrarySong>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibrarySnapshot {
+    pub format: String,
+    pub library_root: String,
+    pub stations: Vec<LibraryStation>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StockRowView {
+    pub title: String,
+    pub artist: String,
+    pub source: Option<String>,
+    pub awc: Option<String>,
+    pub duration_s: Option<f64>,
+    pub provenance: ProvenanceStatus,
+    pub provenance_label: String,
+    pub status: String,
+    pub slot_hash: Option<String>,
+    pub native_name: Option<String>,
+    pub in_station_members: bool,
+    pub match_basis: Vec<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StationViewCounts {
+    pub stock_rows: usize,
+    pub native_slot_verified: usize,
+    pub native_member: usize,
+    pub public_credit: usize,
+    pub catalog_only: usize,
+    pub native_unknown: usize,
+    pub custom_rows: usize,
+    pub custom_new: usize,
+    pub custom_needs_analysis: usize,
+    pub custom_prepared: usize,
+    pub custom_built: usize,
+    pub custom_installed: usize,
+    pub custom_error: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StationView {
+    pub format: String,
+    pub station: StationSummary,
+    pub stock_verified: bool,
+    pub stock_note: Option<String>,
+    pub stock_rows: Vec<StockRowView>,
+    pub custom_rows: Vec<LibrarySong>,
+    pub counts: StationViewCounts,
+}
+
+pub fn provenance_label(status: ProvenanceStatus) -> &'static str {
+    match status {
+        ProvenanceStatus::NativeSlotVerified => "Native slot verified",
+        ProvenanceStatus::NativeMember => "Native member",
+        ProvenanceStatus::PublicCredit => "Public credit",
+        ProvenanceStatus::CatalogOnly => "Catalog only",
+        ProvenanceStatus::NativeUnknown => "Unknown native",
+    }
+}
+
+fn parse_sidecar(path: &Path, audio: &Path) -> SidecarMeta {
+    let raw_path = path.to_string_lossy().into_owned();
+    let invalid = |message: String| SidecarMeta {
+        path: raw_path.clone(),
+        valid: false,
+        error: Some(message),
+        title: None,
+        artist: None,
+        album: None,
+        duration_ms: None,
+        duration_s: None,
+        bpm: None,
+        has_analysis: false,
+        minimal: false,
+    };
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(err) => return invalid(format!("cannot read sidecar: {err}")),
+    };
+    let value: Value = match serde_json::from_str(&raw) {
+        Ok(value) => value,
+        Err(err) => return invalid(format!("invalid sidecar JSON: {err}")),
+    };
+    let Some(obj) = value.as_object() else {
+        return invalid("sidecar must contain a JSON object".to_string());
+    };
+    let string_field = |key: &str| -> Option<String> {
+        match obj.get(key) {
+            Some(Value::String(text)) if !text.trim().is_empty() => Some(text.clone()),
+            Some(Value::Array(items)) if key == "artist" || key == "artists" => {
+                let joined = items
+                    .iter()
+                    .filter_map(|item| item.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                (!joined.trim().is_empty()).then_some(joined)
+            }
+            _ => None,
+        }
+    };
+    let title = string_field("title").or_else(|| {
+        audio
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().replace('_', " "))
+            .filter(|text| !text.trim().is_empty())
+    });
+    let artist = string_field("artist").or_else(|| string_field("artists"));
+    let album = string_field("album");
+    let duration_ms = obj.get("duration_ms").and_then(Value::as_f64).map(|v| v.round() as i64).or_else(|| {
+        obj.get("duration_s")
+            .and_then(Value::as_f64)
+            .map(|v| (v * 1000.0).round() as i64)
+    });
+    let duration_s = duration_ms.map(|ms| ms as f64 / 1000.0).or_else(|| {
+        obj.get("duration_s").and_then(Value::as_f64)
+    });
+    let markers = obj.get("markers").and_then(Value::as_object);
+    let bpm = obj
+        .get("bpm")
+        .and_then(Value::as_f64)
+        .or_else(|| markers.and_then(|m| m.get("bpm")).and_then(Value::as_f64));
+    let minimal = obj
+        .get("generator")
+        .and_then(Value::as_str)
+        .map(|generator| generator == MINIMAL_META_GENERATOR)
+        .unwrap_or(false);
+    let has_markers = markers.is_some_and(|m| {
+        m.get("beat_sections")
+            .and_then(Value::as_array)
+            .is_some_and(|sections| !sections.is_empty())
+            || m.get("beats")
+                .and_then(Value::as_array)
+                .is_some_and(|beats| !beats.is_empty())
+            || m.get("bpm").and_then(Value::as_f64).is_some_and(|v| v > 0.0)
+    });
+    let has_analysis = !minimal
+        && (has_markers
+            || obj
+                .get("analysis")
+                .and_then(Value::as_object)
+                .is_some_and(|analysis| {
+                    analysis
+                        .get("bpm_candidates")
+                        .and_then(Value::as_array)
+                        .is_some_and(|items| !items.is_empty())
+                        || analysis
+                            .get("beats_tracked")
+                            .and_then(Value::as_u64)
+                            .is_some_and(|beats| beats > 0)
+                }));
+    SidecarMeta {
+        path: raw_path,
+        valid: true,
+        error: None,
+        title,
+        artist,
+        album,
+        duration_ms,
+        duration_s,
+        bpm,
+        has_analysis,
+        minimal,
+    }
+}
+
+fn find_sidecar(audio: &Path) -> Option<PathBuf> {
+    meta_candidates(audio).into_iter().find(|path| path.is_file())
+}
+
+#[derive(Debug, Default)]
+struct LastBuildInfo {
+    success: bool,
+    out_dir: Option<String>,
+    songs: BTreeMap<String, (Option<u64>, Option<u64>)>,
+}
+
+fn load_last_build(data_dir: &Path) -> Option<LastBuildInfo> {
+    let path = data_dir.join("work").join("last_build.json");
+    let raw = fs::read_to_string(path).ok()?;
+    let value: Value = serde_json::from_str(&raw).ok()?;
+    let success = value
+        .get("success")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let out_dir = value
+        .get("outDir")
+        .or_else(|| value.get("out_dir"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let mut songs = BTreeMap::new();
+    if let Some(entries) = value.get("songs").and_then(Value::as_array) {
+        for entry in entries {
+            let Some(obj) = entry.as_object() else {
+                continue;
+            };
+            let rel = obj
+                .get("relativePath")
+                .or_else(|| obj.get("relative_path"))
+                .or_else(|| obj.get("source"))
+                .and_then(Value::as_str);
+            let Some(rel) = rel else {
+                continue;
+            };
+            let rel = rel.replace('\\', "/");
+            let size = obj
+                .get("size")
+                .or_else(|| obj.get("sourceSize"))
+                .and_then(Value::as_u64);
+            let modified = obj
+                .get("modifiedNs")
+                .or_else(|| obj.get("modified_ns"))
+                .and_then(Value::as_u64);
+            songs.insert(rel, (size, modified));
+        }
+    }
+    Some(LastBuildInfo {
+        success,
+        out_dir,
+        songs,
+    })
+}
+
+fn installed_bundle_dir(data_dir: &Path) -> Option<String> {
+    let path = data_dir.join(INSTALL_STATE_PATH[0]).join(INSTALL_STATE_PATH[1]);
+    let raw = fs::read_to_string(path).ok()?;
+    let value: Value = serde_json::from_str(&raw).ok()?;
+    value
+        .get("bundleDir")
+        .or_else(|| value.get("bundle_dir"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+impl LastBuildInfo {
+    fn is_built(&self, relative_path: &str, size: u64, modified_ns: Option<u64>) -> bool {
+        if !self.success {
+            return false;
+        }
+        let Some((entry_size, entry_modified)) = self.songs.get(relative_path) else {
+            return false;
+        };
+        if let Some(entry_size) = entry_size {
+            if *entry_size != size {
+                return false;
+            }
+        }
+        if let (Some(entry_modified), Some(modified_ns)) = (entry_modified, modified_ns) {
+            if *entry_modified != modified_ns {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+fn prepared_song_path(data_dir: &Path, station: &str, filename: &str) -> PathBuf {
+    data_dir
+        .join("work")
+        .join("prepared")
+        .join(station)
+        .join(filename)
+}
+
+fn derive_status(
+    data_dir: Option<&Path>,
+    station: &str,
+    filename: &str,
+    relative_path: &str,
+    size: u64,
+    modified_ns: Option<u64>,
+    sidecar: Option<&SidecarMeta>,
+) -> (SongStatus, Option<String>) {
+    if let Some(sidecar) = sidecar {
+        if !sidecar.valid {
+            return (
+                SongStatus::Error,
+                sidecar.error.clone().or_else(|| Some("invalid sidecar".to_string())),
+            );
+        }
+    }
+    let data = match data_dir {
+        Some(data) => data,
+        None => {
+            return match sidecar {
+                None => (SongStatus::New, None),
+                Some(sc) if sc.minimal || !sc.has_analysis => (
+                    SongStatus::NeedsAnalysis,
+                    Some("sidecar has no analysis markers".to_string()),
+                ),
+                Some(_) => (SongStatus::Prepared, None),
+            };
+        }
+    };
+    let last = load_last_build(data);
+    if let Some(last) = last.as_ref() {
+        if last.is_built(relative_path, size, modified_ns) {
+            let installed_bundle = installed_bundle_dir(data);
+            if let (Some(bundle), Some(installed)) =
+                (last.out_dir.as_ref(), installed_bundle.as_ref())
+            {
+                if same_path_text(bundle, installed) {
+                    return (SongStatus::Installed, None);
+                }
+            }
+            return (SongStatus::Built, None);
+        }
+    }
+    let has_prepared = prepared_song_path(data, station, filename).is_file();
+    match sidecar {
+        None => {
+            if has_prepared {
+                (SongStatus::Prepared, Some("prepared audio exists without sidecar".to_string()))
+            } else {
+                (SongStatus::New, None)
+            }
+        }
+        Some(sc) if sc.minimal || !sc.has_analysis => (
+            SongStatus::NeedsAnalysis,
+            Some("sidecar is minimal or missing analysis markers".to_string()),
+        ),
+        Some(_) => (SongStatus::Prepared, None),
+    }
+}
+
+fn same_path_text(a: &str, b: &str) -> bool {
+    let normalize = |text: &str| {
+        let path = Path::new(text);
+        fs::canonicalize(path)
+            .unwrap_or_else(|_| path.to_path_buf())
+            .to_string_lossy()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_string()
+    };
+    normalize(a) == normalize(b)
+}
+
+fn station_warnings(station: &StationSummary) -> Vec<String> {
+    let mut warnings = station.warnings.clone();
+    if station.kind == "talk" {
+        warnings.push(
+            "talk station: its music group is not 0xB2; the builder rejects it unless explicitly allowed"
+                .to_string(),
+        );
+    } else if station.kind == "premixed" {
+        warnings.push(
+            "premixed station: adding a custom music wrapper is experimental".to_string(),
+        );
+    }
+    warnings
+}
+
+/// Resolve a folder name, display name or existing folder under `library_root`
+/// using the embedded catalog and `station.json` overrides.
+pub fn resolve_library_station(
+    library_root: &Path,
+    query: &str,
+) -> Result<(PathBuf, StationSummary)> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        bail!("station name or folder must not be empty");
+    }
+    let catalog = catalog::embedded();
+    let existing_direct = library_root.join(trimmed);
+    let mut folder: Option<String> = None;
+    if existing_direct.is_dir() {
+        folder = existing_direct
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+    }
+    if folder.is_none() {
+        folder = catalog
+            .by_folder(trimmed)
+            .or_else(|| catalog.by_name(trimmed))
+            .map(|station| {
+                station
+                    .folder
+                    .clone()
+                    .unwrap_or_else(|| station_slug(&station.name))
+            });
+    }
+    if folder.is_none() {
+        // A folder matching a display-name slug may also exist under the root.
+        let slug = station_slug(trimmed);
+        if let Ok(entries) = fs::read_dir(library_root) {
+            let mut matches = Vec::new();
+            for entry in entries.flatten() {
+                if entry.path().is_dir() && station_slug(&entry.file_name().to_string_lossy()) == slug {
+                    matches.push(entry.file_name().to_string_lossy().into_owned());
+                }
+            }
+            if matches.len() == 1 {
+                folder = Some(matches.remove(0));
+            }
+        }
+    }
+    let folder = folder.ok_or_else(|| {
+        anyhow!(
+            "unknown station {trimmed:?}; use a catalog station folder or add <folder>/station.json"
+        )
+    })?;
+    let dir = library_root.join(&folder);
+    let map = load_station_map(None)?;
+    let options = BuildOptions::default();
+    match resolve_station(&folder, &dir, &options, &map, false) {
+        Ok(desc) => {
+            let mut summary = StationSummary::from_desc(desc, Vec::new());
+            summary.warnings = station_warnings(&summary);
+            Ok((dir, summary))
+        }
+        Err(err) => {
+            if dir.join("station.json").is_file() {
+                Err(err)
+            } else {
+                bail!("unknown station folder {folder:?}: {err}")
+            }
+        }
+    }
+}
+
+/// Scan a library root with status derivation that does not depend on a data
+/// directory.
+pub fn scan_library(library_root: &Path) -> Result<LibrarySnapshot> {
+    scan_library_with_data(library_root, None)
+}
+
+/// Scan a library root, optionally using `<data>/work` and `<data>/install`
+/// state to report Prepared/Built/Installed statuses.
+pub fn scan_library_with_data(
+    library_root: &Path,
+    data_dir: Option<&Path>,
+) -> Result<LibrarySnapshot> {
+    if !library_root.is_dir() {
+        bail!("library root not found: {}", library_root.display());
+    }
+    let root = fs::canonicalize(library_root).unwrap_or_else(|_| library_root.to_path_buf());
+    let map = load_station_map(None)?;
+    let options = BuildOptions::default();
+    let mut folder_entries: Vec<(String, PathBuf)> = Vec::new();
+    for entry in fs::read_dir(&root)
+        .with_context(|| format!("cannot read library root {}", root.display()))?
+        .flatten()
+    {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        folder_entries.push((name, path));
+    }
+    folder_entries.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+
+    let mut stations = Vec::new();
+    for (folder, dir) in folder_entries {
+        let station = match resolve_station(&folder, &dir, &options, &map, false) {
+            Ok(desc) => {
+                let mut summary = StationSummary::from_desc(desc, Vec::new());
+                summary.warnings = station_warnings(&summary);
+                summary
+            }
+            Err(err) => {
+                if dir.join("station.json").is_file() {
+                    return Err(err).with_context(|| {
+                        format!("cannot resolve station folder {}", dir.display())
+                    });
+                }
+                let text = format!("{err:#}");
+                let unknown = StationSummary::unknown(&folder, text);
+                unknown
+            }
+        };
+        let mut audio_files: Vec<PathBuf> = Vec::new();
+        for entry in fs::read_dir(&dir)
+            .with_context(|| format!("cannot read station folder {}", dir.display()))?
+            .flatten()
+        {
+            let path = entry.path();
+            if path.is_file() && is_supported_audio(&path) {
+                audio_files.push(path);
+            }
+        }
+        audio_files.sort_by(|a, b| lower_name(a).cmp(&lower_name(b)));
+        let mut taken: HashSet<String> = HashSet::new();
+        let mut songs = Vec::new();
+        for audio in audio_files {
+            let filename = audio
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let stem = audio
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let mut leaf = sanitize_leaf(&stem);
+            if taken.contains(&leaf) {
+                let base = leaf.clone();
+                leaf = format!("{base}_custom");
+                let mut n = 2usize;
+                while taken.contains(&leaf) {
+                    leaf = format!("{base}_custom_{n}");
+                    n += 1;
+                }
+            }
+            taken.insert(leaf.clone());
+            let metadata = fs::metadata(&audio)
+                .with_context(|| format!("cannot stat {}", audio.display()))?;
+            let size = metadata.len();
+            let modified = modified_ns(&metadata);
+            let relative_path = relative_unix(&audio, &root);
+            let sidecar_path = find_sidecar(&audio);
+            let sidecar = sidecar_path
+                .as_ref()
+                .map(|path| parse_sidecar(path, &audio));
+            let (status, status_detail) = derive_status(
+                data_dir,
+                &folder,
+                &filename,
+                &relative_path,
+                size,
+                modified,
+                sidecar.as_ref(),
+            );
+            let warnings = if sidecar.as_ref().is_some_and(|sc| sc.minimal) {
+                vec!["minimal sidecar: analyzer markers are missing".to_string()]
+            } else {
+                Vec::new()
+            };
+            songs.push(LibrarySong {
+                relative_path,
+                station_folder: folder.clone(),
+                filename,
+                leaf,
+                size,
+                modified_ns: modified,
+                sidecar_path: sidecar_path.map(|p| p.to_string_lossy().into_owned()),
+                title: sidecar.as_ref().and_then(|sc| sc.title.clone()),
+                artist: sidecar.as_ref().and_then(|sc| sc.artist.clone()),
+                duration_ms: sidecar.as_ref().and_then(|sc| sc.duration_ms),
+                sidecar,
+                status,
+                status_detail,
+                warnings,
+            });
+        }
+        stations.push(LibraryStation {
+            folder: station.folder.clone(),
+            name: station.name.clone(),
+            kind: station.kind.clone(),
+            hash: station.hash.clone(),
+            namespace: station.namespace.clone(),
+            recognized: station.recognized,
+            warnings: station.warnings.clone(),
+            songs,
+        });
+    }
+    Ok(LibrarySnapshot {
+        format: LIBRARY_FORMAT.to_string(),
+        library_root: root.to_string_lossy().into_owned(),
+        stations,
+    })
+}
+
+/// Load the cached stock verification report if present (without validating
+/// it against current stock files; the stock module owns refresh logic).
+pub fn load_cached_stock_report(data_dir: &Path) -> Result<Option<NativeStockReport>> {
+    let path = stock_cache_dir(data_dir)
+        .join(crate::stock::cache::VERIFICATION_NAME);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let raw = match fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(_) => return Ok(None),
+    };
+    match serde_json::from_str::<NativeStockReport>(&raw) {
+        Ok(report) => Ok(Some(report)),
+        Err(_) => Ok(None),
+    }
+}
+
+fn catalog_station_summary(station: &CatalogStation) -> StationSummary {
+    let folder = station
+        .folder
+        .clone()
+        .unwrap_or_else(|| station_slug(&station.name));
+    let mut summary = StationSummary {
+        folder,
+        name: station.name.clone(),
+        kind: station.kind.clone(),
+        hash: station.hash.clone(),
+        namespace: station.namespace.clone(),
+        recognized: true,
+        warnings: Vec::new(),
+    };
+    summary.warnings = station_warnings(&summary);
+    summary
+}
+
+fn report_station<'a>(
+    report: &'a NativeStockReport,
+    folder_slug: &str,
+    hash: Option<&str>,
+    name: &str,
+) -> Option<&'a StationVerification> {
+    if let Some(hash) = hash {
+        if let Some(station) = report
+            .stations
+            .iter()
+            .find(|station| {
+                station
+                    .station_hash
+                    .as_deref()
+                    .is_some_and(|value| value.eq_ignore_ascii_case(hash))
+            })
+        {
+            return Some(station);
+        }
+    }
+    report.stations.iter().find(|station| {
+        station
+            .station_folder
+            .as_deref()
+            .map(station_slug)
+            .is_some_and(|slug| slug == folder_slug)
+            || station_slug(&station.station_name) == folder_slug
+            || station.station_name.eq_ignore_ascii_case(name)
+    })
+}
+
+fn stock_row_from_verification(row: &VerificationRow) -> StockRowView {
+    StockRowView {
+        title: row
+            .title
+            .clone()
+            .unwrap_or_else(|| "Unknown".to_string()),
+        artist: row
+            .artist
+            .clone()
+            .unwrap_or_else(|| "Unknown".to_string()),
+        source: row.source.clone(),
+        awc: row.awc.clone(),
+        duration_s: row.duration_s.or_else(|| {
+            row.duration_ms.map(|ms| ms as f64 / 1000.0)
+        }),
+        provenance: row.status,
+        provenance_label: provenance_label(row.status).to_string(),
+        status: row.status.as_str().to_string(),
+        slot_hash: row.catalog_slot_hash.clone(),
+        native_name: row.native_name.clone(),
+        in_station_members: row.in_station_members,
+        match_basis: row.match_basis.clone(),
+        note: row.note.clone(),
+    }
+}
+
+fn stock_row_from_catalog(song: &crate::catalog::CatalogSong) -> StockRowView {
+    StockRowView {
+        title: song.title.clone(),
+        artist: song.artist.clone(),
+        source: (!song.source.is_empty()).then(|| song.source.clone()),
+        awc: song.awc.clone(),
+        duration_s: song.duration_s,
+        provenance: ProvenanceStatus::CatalogOnly,
+        provenance_label: provenance_label(ProvenanceStatus::CatalogOnly).to_string(),
+        status: ProvenanceStatus::CatalogOnly.as_str().to_string(),
+        slot_hash: song.slot_hash.clone(),
+        native_name: song.native_name.clone(),
+        in_station_members: song.in_station_members,
+        match_basis: Vec::new(),
+        note: Some("catalog metadata only (stock resources not verified)".to_string()),
+    }
+}
+
+/// Combine catalog stock rows, an optional verification report and library
+/// custom rows into a UI-friendly station view.
+pub fn build_station_view(
+    query: &str,
+    report: Option<&NativeStockReport>,
+    snapshot: Option<&LibrarySnapshot>,
+) -> Result<StationView> {
+    let catalog = catalog::embedded();
+    let catalog_station = catalog
+        .by_folder(query)
+        .or_else(|| catalog.by_name(query))
+        .or_else(|| catalog.by_hash(query));
+    let snapshot_station = snapshot.and_then(|snap| {
+        let slug = station_slug(query);
+        snap.stations.iter().find(|station| {
+            station.folder.eq_ignore_ascii_case(query)
+                || station.name.eq_ignore_ascii_case(query)
+                || station_slug(&station.folder) == slug
+                || station_slug(&station.name) == slug
+                || station
+                    .hash
+                    .as_deref()
+                    .is_some_and(|hash| hash.eq_ignore_ascii_case(query))
+        })
+    });
+    let default_folder = catalog_station
+        .map(|station| {
+            station
+                .folder
+                .clone()
+                .unwrap_or_else(|| station_slug(&station.name))
+        })
+        .or_else(|| snapshot_station.map(|station| station.folder.clone()))
+        .or_else(|| {
+            let slug = station_slug(query);
+            (!slug.is_empty()).then_some(slug)
+        })
+        .ok_or_else(|| anyhow!("unknown station {query:?}"))?;
+
+    let summary = snapshot_station
+        .map(|station| StationSummary {
+            folder: station.folder.clone(),
+            name: station.name.clone(),
+            kind: station.kind.clone(),
+            hash: station.hash.clone(),
+            namespace: station.namespace.clone(),
+            recognized: station.recognized,
+            warnings: station.warnings.clone(),
+        })
+        .or_else(|| catalog_station.map(catalog_station_summary))
+        .unwrap_or_else(|| StationSummary::unknown(&default_folder, "unknown station".to_string()));
+    let folder_slug = station_slug(&summary.folder);
+    let hash = summary.hash.as_deref();
+
+    let mut stock_rows = Vec::new();
+    let mut stock_verified = false;
+    let mut stock_note = None;
+    if let Some(report) = report {
+        if let Some(reported) =
+            report_station(report, &folder_slug, hash, &summary.name)
+        {
+            stock_verified = true;
+            stock_rows = reported
+                .rows
+                .iter()
+                .map(stock_row_from_verification)
+                .collect();
+        } else {
+            stock_note = Some(
+                "cached stock verification report does not include this station".to_string(),
+            );
+        }
+    }
+    if !stock_verified {
+        if let Some(station) = catalog_station {
+            stock_rows = station.songs.iter().map(stock_row_from_catalog).collect();
+        } else if let Some(report) = report {
+            if let Some(reported) =
+                report_station(report, &folder_slug, hash, &summary.name)
+            {
+                stock_verified = true;
+                stock_rows = reported
+                    .rows
+                    .iter()
+                    .map(stock_row_from_verification)
+                    .collect();
+            }
+        }
+    }
+
+    let custom_rows: Vec<LibrarySong> = snapshot_station
+        .map(|station| station.songs.clone())
+        .unwrap_or_default();
+
+    let mut counts = StationViewCounts {
+        stock_rows: stock_rows.len(),
+        custom_rows: custom_rows.len(),
+        ..Default::default()
+    };
+    for row in &stock_rows {
+        match row.provenance {
+            ProvenanceStatus::NativeSlotVerified => counts.native_slot_verified += 1,
+            ProvenanceStatus::NativeMember => counts.native_member += 1,
+            ProvenanceStatus::PublicCredit => counts.public_credit += 1,
+            ProvenanceStatus::CatalogOnly => counts.catalog_only += 1,
+            ProvenanceStatus::NativeUnknown => counts.native_unknown += 1,
+        }
+    }
+    for song in &custom_rows {
+        match song.status {
+            SongStatus::New => counts.custom_new += 1,
+            SongStatus::NeedsAnalysis => counts.custom_needs_analysis += 1,
+            SongStatus::Prepared => counts.custom_prepared += 1,
+            SongStatus::Built => counts.custom_built += 1,
+            SongStatus::Installed => counts.custom_installed += 1,
+            SongStatus::Error => counts.custom_error += 1,
+        }
+    }
+    Ok(StationView {
+        format: STATION_VIEW_FORMAT.to_string(),
+        station: summary,
+        stock_verified,
+        stock_note,
+        stock_rows,
+        custom_rows,
+        counts,
+    })
+}
+
+pub fn build_station_view_with_cached_stock(
+    query: &str,
+    data_dir: &Path,
+    snapshot: Option<&LibrarySnapshot>,
+) -> Result<StationView> {
+    let report = load_cached_stock_report(data_dir)?;
+    build_station_view(query, report.as_ref(), snapshot)
+}
+
+// ---------------------------------------------------------------------------
+// Import
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default)]
+pub struct ImportOptions {
+    pub allow_talk: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedFile {
+    pub source: String,
+    pub destination: String,
+    pub relative_path: String,
+    pub sidecar: Option<String>,
+    pub renamed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportIssue {
+    pub source: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportResult {
+    pub station: StationSummary,
+    pub imported: Vec<ImportedFile>,
+    pub skipped: Vec<ImportIssue>,
+    pub errors: Vec<ImportIssue>,
+    pub warnings: Vec<String>,
+}
+
+fn collect_folder_audio(dir: &Path, out: &mut Vec<PathBuf>, skipped: &mut Vec<ImportIssue>) -> Result<()> {
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .with_context(|| format!("cannot read source folder {}", dir.display()))?
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    entries.sort_by(|a, b| lower_name(a).cmp(&lower_name(b)));
+    for path in entries {
+        if path.is_dir() {
+            if !path
+                .file_name()
+                .map(|name| name.to_string_lossy().starts_with('.'))
+                .unwrap_or(false)
+            {
+                collect_folder_audio(&path, out, skipped)?;
+            }
+        } else if path.is_file() {
+            if is_supported_audio(&path) {
+                out.push(path);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn unique_destination(dir: &Path, filename: &str) -> (PathBuf, bool) {
+    let candidate = dir.join(filename);
+    let occupied = |path: &Path| {
+        if path.exists() || path.with_extension("meta").exists() {
+            return true;
+        }
+        match (
+            path.parent(),
+            path.file_name().map(|name| name.to_string_lossy().into_owned()),
+        ) {
+            (Some(parent), Some(name)) => parent.join(format!("{name}.meta")).exists(),
+            _ => false,
+        }
+    };
+    if !occupied(&candidate) {
+        return (candidate, false);
+    }
+    let source = Path::new(filename);
+    let stem = source
+        .file_stem()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|| filename.to_string());
+    let extension = source
+        .extension()
+        .map(|value| value.to_string_lossy().into_owned());
+    let mut n = 2usize;
+    loop {
+        let name = match &extension {
+            Some(ext) => format!("{stem} ({n}).{ext}"),
+            None => format!("{stem} ({n})"),
+        };
+        let candidate = dir.join(&name);
+        if !occupied(&candidate) {
+            return (candidate, true);
+        }
+        n += 1;
+        if n > 100_000 {
+            return (candidate, true);
+        }
+    }
+}
+
+/// Copy audio files (and matching sidecars) into a station folder without
+/// overwriting. Folder sources are scanned recursively; source files are
+/// never modified or removed. Talk stations are rejected by default.
+pub fn import_audio(
+    library_root: &Path,
+    station_query: &str,
+    source_paths: &[PathBuf],
+    options: &ImportOptions,
+) -> Result<ImportResult> {
+    fs::create_dir_all(library_root)
+        .with_context(|| format!("cannot create library root {}", library_root.display()))?;
+    let root = fs::canonicalize(library_root).unwrap_or_else(|_| library_root.to_path_buf());
+    let (station_dir, station) = resolve_library_station(&root, station_query)?;
+    if station.kind == "talk" && !options.allow_talk {
+        bail!(
+            "{} ({}) is a talk station; its music group is not 0xB2. Import is disabled unless allow_talk is set.",
+            station.name,
+            station.folder
+        );
+    }
+    fs::create_dir_all(&station_dir)
+        .with_context(|| format!("cannot create station folder {}", station_dir.display()))?;
+    let mut warnings = station.warnings.clone();
+    if station.kind == "talk" && options.allow_talk {
+        warnings.push(format!(
+            "{} is a talk station; imported songs are experimental",
+            station.folder
+        ));
+    }
+    let mut result = ImportResult {
+        station,
+        imported: Vec::new(),
+        skipped: Vec::new(),
+        errors: Vec::new(),
+        warnings,
+    };
+
+    let mut tasks: Vec<PathBuf> = Vec::new();
+    let mut seen_sources: HashSet<PathBuf> = HashSet::new();
+    for source in source_paths {
+        if !source.exists() {
+            result.errors.push(ImportIssue {
+                source: source.to_string_lossy().into_owned(),
+                reason: "source not found".to_string(),
+            });
+            continue;
+        }
+        if source.is_dir() {
+            let before = tasks.len();
+            let mut collected = Vec::new();
+            let mut skipped = Vec::new();
+            collect_folder_audio(source, &mut collected, &mut skipped)?;
+            if collected.len() == before {
+                result.skipped.push(ImportIssue {
+                    source: source.to_string_lossy().into_owned(),
+                    reason: "no supported audio files found in folder".to_string(),
+                });
+            }
+            tasks.extend(collected);
+            result.skipped.extend(skipped);
+        } else if source.is_file() {
+            if !is_supported_audio(source) {
+                result.errors.push(ImportIssue {
+                    source: source.to_string_lossy().into_owned(),
+                    reason: format!(
+                        "unsupported audio extension (supported: {})",
+                        AUDIO_SUFFIXES.join(", ")
+                    ),
+                });
+                continue;
+            }
+            tasks.push(source.clone());
+        } else {
+            result.errors.push(ImportIssue {
+                source: source.to_string_lossy().into_owned(),
+                reason: "source is neither a file nor a folder".to_string(),
+            });
+        }
+    }
+
+    for source in tasks {
+        let canonical_source = fs::canonicalize(&source).unwrap_or_else(|_| source.clone());
+        if !seen_sources.insert(canonical_source.clone()) {
+            result.skipped.push(ImportIssue {
+                source: source.to_string_lossy().into_owned(),
+                reason: "duplicate source path".to_string(),
+            });
+            continue;
+        }
+        let filename = source
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let (destination, renamed) = unique_destination(&station_dir, &filename);
+        if let (Ok(a), Ok(b)) = (fs::canonicalize(&source), fs::canonicalize(&destination)) {
+            if a == b {
+                result.skipped.push(ImportIssue {
+                    source: source.to_string_lossy().into_owned(),
+                    reason: "source is already the destination file".to_string(),
+                });
+                continue;
+            }
+        }
+        if let Err(err) = fs::copy(&source, &destination) {
+            result.errors.push(ImportIssue {
+                source: source.to_string_lossy().into_owned(),
+                reason: format!("copy failed: {err}"),
+            });
+            continue;
+        }
+        let mut sidecar_dest: Option<PathBuf> = None;
+        if let Some(source_sidecar) = meta_candidates(&source)
+            .into_iter()
+            .find(|path| path.is_file())
+        {
+            let target_meta = destination.with_extension("meta");
+            if !target_meta.exists() {
+                match fs::copy(&source_sidecar, &target_meta) {
+                    Ok(_) => sidecar_dest = Some(target_meta),
+                    Err(err) => {
+                        result.errors.push(ImportIssue {
+                            source: source_sidecar.to_string_lossy().into_owned(),
+                            reason: format!("sidecar copy failed: {err}"),
+                        });
+                    }
+                }
+            }
+        }
+        result.imported.push(ImportedFile {
+            source: source.to_string_lossy().into_owned(),
+            destination: destination.to_string_lossy().into_owned(),
+            relative_path: relative_unix(&destination, &root),
+            sidecar: sidecar_dest.map(|path| path.to_string_lossy().into_owned()),
+            renamed,
+        });
+    }
+    Ok(result)
+}
+
+// ---------------------------------------------------------------------------
+// Metadata sidecar editing
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SidecarEdit {
+    pub path: String,
+    pub created: bool,
+    pub meta: SongMeta,
+    pub value: Value,
+}
+
+fn validation_defaults(obj: &Map<String, Value>) -> Map<String, Value> {
+    match obj.get("defaults") {
+        Some(Value::Object(defaults)) => defaults.clone(),
+        _ => Map::new(),
+    }
+}
+
+fn validate_single_sidecar(audio: &Path, value: &Value) -> Result<SongMeta> {
+    let Some(obj) = value.as_object() else {
+        bail!("song sidecar must contain a JSON object");
+    };
+    let defaults = validation_defaults(obj);
+    let mut validation_copy = obj.clone();
+    let stem = audio
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if !validation_copy.contains_key("name") && !validation_copy.contains_key("leaf") {
+        validation_copy.insert("name".to_string(), Value::String(stem));
+    }
+    SongMeta::from_value(&Value::Object(validation_copy), &defaults)
+        .with_context(|| format!("invalid metadata for {}", audio.display()))
+}
+
+/// Canonical sidecar path for an audio file: existing candidate first, else
+/// `<stem>.meta`.
+pub fn sidecar_path_for_audio(audio: &Path) -> PathBuf {
+    find_sidecar(audio).unwrap_or_else(|| audio.with_extension("meta"))
+}
+
+pub fn read_song_sidecar(audio: &Path) -> Result<Option<(PathBuf, Value)>> {
+    let Some(path) = find_sidecar(audio) else {
+        return Ok(None);
+    };
+    let raw = fs::read_to_string(&path)
+        .with_context(|| format!("cannot read sidecar {}", path.display()))?;
+    let value: Value = serde_json::from_str(&raw)
+        .map_err(|err| anyhow!("cannot parse sidecar {}: {err}", path.display()))?;
+    if !value.is_object() {
+        bail!("sidecar {} must contain a JSON object", path.display());
+    }
+    Ok(Some((path, value)))
+}
+
+fn write_sidecar_atomic(path: &Path, value: &Value) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create directory {}", parent.display()))?;
+    }
+    let text = serde_json::to_string_pretty(value)? + "\n";
+    fs::write(path, text).with_context(|| format!("cannot write sidecar {}", path.display()))
+}
+
+/// Validate a single-song sidecar object through [`crate::meta`] and write it
+/// to the existing sidecar path (or `<stem>.meta` if absent). Unknown fields
+/// and key ordering are preserved because validation does not rewrite the
+/// caller's JSON object.
+pub fn write_song_sidecar(audio: &Path, value: &Value) -> Result<SidecarEdit> {
+    let meta = validate_single_sidecar(audio, value)?;
+    let path = sidecar_path_for_audio(audio);
+    let created = !path.exists();
+    write_sidecar_atomic(&path, value)?;
+    Ok(SidecarEdit {
+        path: path.to_string_lossy().into_owned(),
+        created,
+        meta,
+        value: value.clone(),
+    })
+}
+
+/// Merge a patch object into a song sidecar (creating it when absent),
+/// preserving existing unknown fields and their value ordering, validate the
+/// result through [`crate::meta`], and write it atomically.
+pub fn edit_song_meta(audio: &Path, patch: &Value) -> Result<SidecarEdit> {
+    let Some(patch_obj) = patch.as_object() else {
+        bail!("metadata patch must be a JSON object");
+    };
+    let canonical = sidecar_path_for_audio(audio);
+    let existing_path = find_sidecar(audio);
+    let created = existing_path.is_none();
+    let mut combined: Map<String, Value> = if let Some(path) = &existing_path {
+        let raw = fs::read_to_string(path)
+            .with_context(|| format!("cannot read sidecar {}", path.display()))?;
+        let value: Value = serde_json::from_str(&raw)
+            .map_err(|err| anyhow!("cannot parse sidecar {}: {err}", path.display()))?;
+        match value {
+            Value::Object(map) => map,
+            _ => bail!("sidecar {} must contain a JSON object", path.display()),
+        }
+    } else {
+        Map::new()
+    };
+    for (key, value) in patch_obj {
+        if let Some(existing) = combined.get_mut(key) {
+            *existing = value.clone();
+        } else {
+            combined.insert(key.clone(), value.clone());
+        }
+    }
+    let value = Value::Object(combined);
+    let meta = validate_single_sidecar(audio, &value)?;
+    let path = existing_path.unwrap_or(canonical);
+    write_sidecar_atomic(&path, &value)?;
+    Ok(SidecarEdit {
+        path: path.to_string_lossy().into_owned(),
+        created,
+        meta,
+        value,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Remove / trash
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default)]
+pub struct RemoveOptions {
+    /// Data directory whose `trash/<timestamp>/` receives removed files.
+    /// When omitted and `permanent` is false, the default data root is used.
+    pub data_dir: Option<PathBuf>,
+    /// Permanently delete instead of moving to trash.
+    pub permanent: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoveOutcome {
+    pub song: String,
+    pub permanent: bool,
+    pub removed: Vec<String>,
+    pub trash_dir: Option<String>,
+}
+
+/// Find a song inside a library root by relative path or unique filename.
+pub fn find_song_in_library(library_root: &Path, query: &str) -> Result<PathBuf> {
+    let root = fs::canonicalize(library_root).unwrap_or_else(|_| library_root.to_path_buf());
+    let query_path = Path::new(query);
+    let direct = if query_path.is_absolute() {
+        query_path.to_path_buf()
+    } else {
+        root.join(query_path)
+    };
+    if direct.is_file() {
+        let canonical = fs::canonicalize(&direct).unwrap_or(direct);
+        if !canonical.starts_with(&root) {
+            bail!("song path escapes library root: {}", canonical.display());
+        }
+        return Ok(canonical);
+    }
+    let wanted_name = query.replace('\\', "/");
+    let mut matches = Vec::new();
+    for entry in fs::read_dir(&root)
+        .with_context(|| format!("cannot read library root {}", root.display()))?
+        .flatten()
+    {
+        if !entry.path().is_dir() {
+            continue;
+        }
+        for child in fs::read_dir(entry.path())?.flatten() {
+            let path = child.path();
+            if !path.is_file() || !is_supported_audio(&path) {
+                continue;
+            }
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let relative = relative_unix(&path, &root);
+            if name.eq_ignore_ascii_case(&wanted_name)
+                || relative.eq_ignore_ascii_case(&wanted_name)
+            {
+                matches.push(path);
+            }
+        }
+    }
+    match matches.len() {
+        0 => bail!("song not found in library: {query}"),
+        1 => Ok(matches.remove(0)),
+        _ => bail!(
+            "song name {query:?} is ambiguous ({} matches); pass a station-relative path",
+            matches.len()
+        ),
+    }
+}
+
+fn trash_timestamp_dir(data_dir: &Path) -> PathBuf {
+    let base = data_dir.join("trash");
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let mut candidate = base.join(&stamp);
+    let mut n = 2usize;
+    while candidate.exists() {
+        candidate = base.join(format!("{stamp}-{n}"));
+        n += 1;
+    }
+    candidate
+}
+
+/// Remove a library song (audio + matching sidecars). By default files are
+/// moved under `<data_dir>/trash/<timestamp>/<station>/<file>`; permanent
+/// deletion requires `options.permanent = true`.
+pub fn remove_song(
+    library_root: &Path,
+    song_path: &Path,
+    options: &RemoveOptions,
+) -> Result<RemoveOutcome> {
+    let root = fs::canonicalize(library_root)
+        .with_context(|| format!("library root not found: {}", library_root.display()))?;
+    let absolute = if song_path.is_absolute() {
+        song_path.to_path_buf()
+    } else {
+        root.join(song_path)
+    };
+    if !absolute.is_file() {
+        bail!("song not found: {}", absolute.display());
+    }
+    let canonical = fs::canonicalize(&absolute).unwrap_or(absolute);
+    if !canonical.starts_with(&root) {
+        bail!("song path escapes library root: {}", canonical.display());
+    }
+    let relative = canonical
+        .strip_prefix(&root)
+        .map(|path| path.to_path_buf())
+        .unwrap_or_else(|_| canonical.clone());
+    if relative.components().count() < 2 {
+        bail!("song must be inside a station folder: {}", canonical.display());
+    }
+    let mut files = vec![canonical.clone()];
+    for candidate in meta_candidates(&canonical) {
+        if candidate.is_file() && !files.contains(&candidate) {
+            files.push(candidate);
+        }
+    }
+    let mut removed = Vec::new();
+    if options.permanent {
+        for file in &files {
+            fs::remove_file(file)
+                .with_context(|| format!("cannot remove {}", file.display()))?;
+            removed.push(file.to_string_lossy().into_owned());
+        }
+        return Ok(RemoveOutcome {
+            song: relative_unix(&canonical, &root),
+            permanent: true,
+            removed,
+            trash_dir: None,
+        });
+    }
+    let data_dir = match options.data_dir.clone() {
+        Some(dir) => dir,
+        None => DataPaths::resolve()?.root,
+    };
+    let trash_dir = trash_timestamp_dir(&data_dir);
+    for file in &files {
+        let rel = file.strip_prefix(&root).unwrap_or(file);
+        let dest = trash_dir.join(rel);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("cannot create trash folder {}", parent.display()))?;
+        }
+        match fs::rename(file, &dest) {
+            Ok(()) => {}
+            Err(_) => {
+                fs::copy(file, &dest)
+                    .with_context(|| format!("cannot copy {} to trash", file.display()))?;
+                fs::remove_file(file)
+                    .with_context(|| format!("cannot remove {}", file.display()))?;
+            }
+        }
+        removed.push(file.to_string_lossy().into_owned());
+    }
+    Ok(RemoveOutcome {
+        song: relative_unix(&canonical, &root),
+        permanent: false,
+        removed,
+        trash_dir: Some(trash_dir.to_string_lossy().into_owned()),
+    })
+}
+
+/// Resolve a configured library root for callers that store it in config.
+pub fn configured_library_root(config: &BuilderConfig) -> Option<PathBuf> {
+    config
+        .source_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}

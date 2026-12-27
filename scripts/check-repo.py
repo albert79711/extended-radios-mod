@@ -29,28 +29,17 @@ REQUIRED = [
     "scripts/build-plugin.sh",
     "scripts/build-sample-bundle.sh",
     "scripts/build-release.py",
-    "tests/test_tools.py",
     ".github/workflows/ci.yml",
     ".github/workflows/release.yml",
-    "tools/radio_builder.py",
-    "tools/build_bundle.py",
+    "builder/Cargo.toml",
+    "builder/crates/radios-core/Cargo.toml",
+    "builder/crates/radios-core/src/lib.rs",
+    "builder/crates/radios-cli/src/main.rs",
+    "builder/crates/radios-desktop/src/main.rs",
+    "builder/crates/radios-desktop/tauri.conf.json",
+    "builder/ui/package.json",
+    "builder/ui/src/App.tsx",
     "library/music/README.md",
-]
-
-SHIPPING_TOOLS = [
-    "analyze_audio.py",
-    "awc_mux.py",
-    "build_bundle.py",
-    "build_custom_library.py",
-    "build_custom_resource.py",
-    "family86_clone.py",
-    "local_config.py",
-    "make_awc_from_audio.py",
-    "make_test_awc.py",
-    "prepare_audio.py",
-    "radio_builder.py",
-    "radio_meta.py",
-    "rpf_audio.py",
 ]
 
 
@@ -70,9 +59,6 @@ def check_paths() -> None:
     missing = [path for path in REQUIRED if not (ROOT / path).is_file()]
     if missing:
         fail("missing required files: " + ", ".join(missing))
-    for tool in SHIPPING_TOOLS:
-        if not (ROOT / "tools" / tool).is_file():
-            fail(f"shipping tool missing: tools/{tool}")
 
 
 def check_versions() -> None:
@@ -81,7 +67,7 @@ def check_versions() -> None:
 
 
 def check_python_syntax() -> None:
-    for folder in [ROOT / "tools", ROOT / "devtools", ROOT / "scripts", ROOT / "tests"]:
+    for folder in [ROOT / "devtools", ROOT / "scripts"]:
         for path in sorted(folder.glob("*.py")):
             try:
                 compile(path.read_text(), str(path), "exec")

@@ -6,8 +6,8 @@
 #   ./build.sh --no-build stage the existing plugin build without rebuilding
 #   ./build.sh --dist     alias for --no-build
 #
-# The audio/config data is built separately by tools/radio_builder.py or
-# tools/build_bundle.py into the VISE runner layout:
+# The audio/config data is built separately by the builder app or radios-cli
+# into the VISE runner layout:
 #
 #   plugins/extended-radios.asi
 #   plugins/extended-radios.ini

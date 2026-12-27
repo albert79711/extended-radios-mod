@@ -1,0 +1,42 @@
+{
+  "format": "extended-radios.components/1",
+  "components": [
+    {
+      "id": "ffmpeg",
+      "name": "FFmpeg media tools",
+      "version": "8.1.4-49-gaa9f7a5289",
+      "description": "FFmpeg and FFprobe executables used for audio decoding, loudness normalization, analysis and Opus encoding.",
+      "kind": "media-tools",
+      "license": {
+        "name": "LGPL-2.1-or-later",
+        "source_url": "https://ffmpeg.org/legal.html",
+        "license_url": "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html",
+        "build_source_url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds"
+      },
+      "source": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-12-26-12-40",
+      "homepage": "https://ffmpeg.org/",
+      "artifacts": [
+        {
+          "platform": "windows-x64",
+          "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-26-12-40/ffmpeg-n8.1.4-49-gaa9f7a5289-win64-lgpl-8.1.zip",
+          "sha256": "a88dcfab06cbd4e652bd06d87d53bb22fda3ec8bf13d4621219c7c887cf7e2e6",
+          "size": 171421147,
+          "archive": "zip",
+          "ffmpeg_entry": "ffmpeg-n8.1.4-49-gaa9f7a5289-win64-lgpl-8.1/bin/ffmpeg.exe",
+          "ffprobe_entry": "ffmpeg-n8.1.4-49-gaa9f7a5289-win64-lgpl-8.1/bin/ffprobe.exe",
+          "license_entry": "ffmpeg-n8.1.4-49-gaa9f7a5289-win64-lgpl-8.1/LICENSE.txt"
+        },
+        {
+          "platform": "linux-x64",
+          "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-26-12-40/ffmpeg-n8.1.4-49-gaa9f7a5289-linux64-lgpl-8.1.tar.xz",
+          "sha256": "01a77f6d60d6bc936094f3fe81a4a8a731633e333566f3a698cdec4ed2e7ca9c",
+          "size": 56763920,
+          "archive": "tar.xz",
+          "ffmpeg_entry": "ffmpeg-n8.1.4-49-gaa9f7a5289-linux64-lgpl-8.1/bin/ffmpeg",
+          "ffprobe_entry": "ffmpeg-n8.1.4-49-gaa9f7a5289-linux64-lgpl-8.1/bin/ffprobe",
+          "license_entry": "ffmpeg-n8.1.4-49-gaa9f7a5289-linux64-lgpl-8.1/LICENSE.txt"
+        }
+      ]
+    }
+  ]
+}

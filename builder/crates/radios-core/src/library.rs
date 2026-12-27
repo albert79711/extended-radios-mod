@@ -32,6 +32,7 @@ use crate::stock::verify::{
 pub const LIBRARY_FORMAT: &str = "extended-radios.library-snapshot/2";
 pub const ASSIGNMENTS_FORMAT: &str = "extended-radios.library-assignments/1";
 pub const STATION_VIEW_FORMAT: &str = "extended-radios.station-view/1";
+pub const STOCK_SHARING_FORMAT: &str = "extended-radios.stock-sharing/1";
 pub const INSTALL_STATE_PATH: [&str; 2] = ["install", "state.json"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1252,6 +1253,266 @@ pub fn build_station_view_with_cached_stock(
 ) -> Result<StationView> {
     let report = load_cached_stock_report(data_dir)?;
     build_station_view(query, report.as_ref(), snapshot)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedStockStation {
+    pub folder: String,
+    pub name: String,
+    pub kind: String,
+    pub hash: Option<String>,
+    pub known: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedStockSong {
+    pub slot_key: String,
+    pub title: String,
+    pub artist: String,
+    pub bank_name: Option<String>,
+    pub awc: Option<String>,
+    pub duration_ms: Option<u32>,
+    pub provenance: Option<ProvenanceStatus>,
+    pub provenance_label: String,
+    pub named: bool,
+    pub stations: Vec<SharedStockStation>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StockSharingView {
+    pub format: String,
+    pub verified: bool,
+    pub generated_at: Option<String>,
+    pub song_count: usize,
+    pub named_count: usize,
+    pub unnamed_count: usize,
+    pub songs: Vec<SharedStockSong>,
+}
+
+struct SharedStockGroup {
+    stations: BTreeMap<String, SharedStockStation>,
+    title: Option<String>,
+    artist: Option<String>,
+    bank_name: Option<String>,
+    awc: Option<String>,
+    duration_ms: Option<u32>,
+    provenance: Option<ProvenanceStatus>,
+    provenance_rank: u8,
+}
+
+fn stock_provenance_rank(status: ProvenanceStatus) -> u8 {
+    match status {
+        ProvenanceStatus::NativeSlotVerified => 5,
+        ProvenanceStatus::NativeMember => 4,
+        ProvenanceStatus::PublicCredit => 3,
+        ProvenanceStatus::CatalogOnly => 2,
+        ProvenanceStatus::NativeUnknown => 1,
+    }
+}
+
+/// Group cached stock verification records by native slot and return the
+/// recordings that appear in more than one station pool.
+pub fn build_stock_sharing(report: Option<&NativeStockReport>) -> StockSharingView {
+    let Some(report) = report else {
+        return StockSharingView {
+            format: STOCK_SHARING_FORMAT.to_string(),
+            verified: false,
+            generated_at: None,
+            song_count: 0,
+            named_count: 0,
+            unnamed_count: 0,
+            songs: Vec::new(),
+        };
+    };
+    let catalog = catalog::embedded();
+    let mut groups: BTreeMap<u32, SharedStockGroup> = BTreeMap::new();
+    for station in &report.stations {
+        let hash_text = station
+            .station_hash
+            .as_deref()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                station
+                    .station_name
+                    .strip_prefix("Native station ")
+                    .map(str::trim)
+                    .filter(|value| value.starts_with("0x"))
+                    .map(str::to_string)
+            })
+            .or_else(|| {
+                station
+                    .native_station_key
+                    .map(|key| format!("0x{key:08x}"))
+            });
+        let catalog_match = hash_text
+            .as_deref()
+            .and_then(|value| catalog.by_hash(value))
+            .or_else(|| {
+                station
+                    .station_folder
+                    .as_deref()
+                    .and_then(|value| catalog.by_folder(value))
+            })
+            .or_else(|| catalog.by_name(&station.station_name));
+        let shared_station = match catalog_match {
+            Some(catalog_station) => {
+                let folder = catalog_station
+                    .folder
+                    .clone()
+                    .unwrap_or_else(|| station_slug(&catalog_station.name));
+                SharedStockStation {
+                    folder,
+                    name: catalog_station.name.clone(),
+                    kind: catalog_station.kind.clone(),
+                    hash: catalog_station.hash.clone().or_else(|| hash_text.clone()),
+                    known: true,
+                }
+            }
+            None => {
+                let hash_key = hash_text
+                    .as_deref()
+                    .map(|value| {
+                        value
+                            .trim_start_matches("0x")
+                            .trim_start_matches("0X")
+                            .to_ascii_lowercase()
+                    })
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or_else(|| station_slug(&station.station_name));
+                let name = match hash_text.as_deref() {
+                    Some(hash) => format!("Hidden station {hash}"),
+                    None => format!("Hidden station {}", station.station_name),
+                };
+                SharedStockStation {
+                    folder: format!("hidden_{hash_key}"),
+                    name,
+                    kind: "hidden".to_string(),
+                    hash: hash_text.clone(),
+                    known: false,
+                }
+            }
+        };
+        let station_key = shared_station.folder.clone();
+        for record in &station.native_records {
+            let slot = record.slot_key;
+            let group = groups.entry(slot).or_insert_with(|| SharedStockGroup {
+                stations: BTreeMap::new(),
+                title: None,
+                artist: None,
+                bank_name: None,
+                awc: None,
+                duration_ms: None,
+                provenance: None,
+                provenance_rank: 0,
+            });
+            group
+                .stations
+                .insert(station_key.clone(), shared_station.clone());
+            if group.bank_name.is_none() {
+                group.bank_name = record
+                    .bank_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string);
+            }
+            if group.awc.is_none() {
+                group.awc = record.awc_leaf();
+            }
+            if group.duration_ms.is_none() {
+                group.duration_ms = record.duration_ms;
+            }
+        }
+        for row in &station.rows {
+            let Some(slot) = row.slot_key else {
+                continue;
+            };
+            let Some(group) = groups.get_mut(&slot) else {
+                continue;
+            };
+            if let Some(title) = row.title.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                group.title = Some(title.to_string());
+            }
+            if let Some(artist) = row.artist.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                group.artist = Some(artist.to_string());
+            }
+            let rank = stock_provenance_rank(row.status);
+            if rank > group.provenance_rank {
+                group.provenance_rank = rank;
+                group.provenance = Some(row.status);
+            }
+        }
+    }
+
+    let mut songs: Vec<SharedStockSong> = Vec::new();
+    let mut unnamed_count = 0usize;
+    for (slot, group) in groups {
+        if group.stations.len() < 2 {
+            continue;
+        }
+        let named = group.title.is_some() || group.bank_name.is_some();
+        let title = group
+            .title
+            .clone()
+            .or_else(|| {
+                group
+                    .bank_name
+                    .as_deref()
+                    .map(|value| value.replace('_', " "))
+            })
+            .unwrap_or_else(|| "Unnamed stock segment".to_string());
+        let artist = group
+            .artist
+            .clone()
+            .unwrap_or_else(|| "Unknown".to_string());
+        let mut stations: Vec<SharedStockStation> = group.stations.into_values().collect();
+        stations.sort_by(|a, b| {
+            b.known
+                .cmp(&a.known)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        if !named {
+            unnamed_count += 1;
+        }
+        let provenance_label = group
+            .provenance
+            .map(provenance_label)
+            .unwrap_or("Local stock record")
+            .to_string();
+        songs.push(SharedStockSong {
+            slot_key: format!("0x{slot:08x}"),
+            title,
+            artist,
+            bank_name: group.bank_name,
+            awc: group.awc,
+            duration_ms: group.duration_ms,
+            provenance: group.provenance,
+            provenance_label,
+            named,
+            stations,
+        });
+    }
+    songs.sort_by(|a, b| {
+        b.named
+            .cmp(&a.named)
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+            .then_with(|| a.slot_key.cmp(&b.slot_key))
+    });
+    let song_count = songs.len();
+    let named_count = song_count.saturating_sub(unnamed_count);
+    StockSharingView {
+        format: STOCK_SHARING_FORMAT.to_string(),
+        verified: true,
+        generated_at: Some(report.generated_at.clone()),
+        song_count,
+        named_count,
+        unnamed_count,
+        songs,
+    }
 }
 
 // ---------------------------------------------------------------------------

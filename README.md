@@ -125,6 +125,11 @@ station or several stations at the same time. Hidden venue stations appear in
 the same station list. A shared song produces one native song record and one
 AWC file; each assigned station pool references that same slot.
 
+The **Stock sharing** view on the Songs page reads the cached native stock
+verification report and lists stock recordings that appear in more than one
+station pool, including hidden venue stations. Use **Verify stock** there to
+create or refresh that cache.
+
 The builder does these steps for each changed song:
 
 1. It converts the audio to 48 kHz stereo.

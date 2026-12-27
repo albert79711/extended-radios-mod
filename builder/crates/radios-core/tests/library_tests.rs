@@ -714,3 +714,132 @@ fn station_view_combines_catalog_stock_and_custom_rows() {
     assert_eq!(cached_view.station.folder, "flash_fm");
     assert_eq!(cached_view.custom_rows.len(), 3);
 }
+
+#[test]
+fn stock_sharing_groups_shared_native_slots_and_resolves_hidden_station_names() {
+    use radios_core::stock::verify::NativeStockReport;
+    let record = |bank: &str| {
+        serde_json::json!({
+            "slot_key": 0x11223344u32,
+            "slot_offset": 100,
+            "slot_length": 20,
+            "slot_flags": 4,
+            "provider_key": null,
+            "provider_offset": null,
+            "bank_key": null,
+            "bank_name": bank,
+            "tags": [],
+            "duration_ms": 123000,
+            "wave_key": null,
+            "wave_offset": null,
+            "stream_name_id": null,
+            "channel_hash": null,
+            "wrapper_keys": [],
+            "pool_entry_indices": [],
+            "occurrence_count": 1
+        })
+    };
+    let station = |name: &str, hash: Option<&str>, folder: Option<&str>, catalog: bool, bank: &str| {
+        serde_json::json!({
+            "stationName": name,
+            "stationKind": "music",
+            "stationHash": hash,
+            "stationFolder": folder,
+            "namespace": null,
+            "catalogStation": catalog,
+            "catalogSongCount": 0,
+            "publicCreditCount": 0,
+            "catalogPoolEntryCount": 0,
+            "catalogPoolEntries": [],
+            "nativeStationKey": hash.map(|h| u32::from_str_radix(h.trim_start_matches("0x"), 16).unwrap()),
+            "nativeStationOffset": null,
+            "nativeStationLength": null,
+            "nativeStationSubtype": null,
+            "nativeDeclaredPoolCount": null,
+            "nativePoolEntries": [],
+            "nativeRecords": [record(bank)],
+            "counts": {
+                "catalogRows": 0,
+                "nativeSlotVerified": 0,
+                "nativeMember": 0,
+                "publicCredit": 0,
+                "catalogOnly": 0,
+                "nativeUnknown": 0,
+                "totalRows": 0
+            },
+            "rows": [],
+            "anomalies": []
+        })
+    };
+    let report: NativeStockReport = serde_json::from_value(serde_json::json!({
+        "format": "extended-radios.stock-verification/2",
+        "generatedAt": "2026-12-27T00:00:00Z",
+        "source": {
+            "sourceKind": "decoded_dir",
+            "gameDir": null,
+            "stockDir": "stock",
+            "cacheDir": "cache/stock",
+            "audioRpf": null,
+            "titleExe": null,
+            "nestedOffset": null,
+            "nestedSize": null,
+            "family86": {"path": "family86.bin", "size": 1, "sha256": "0", "modifiedNs": null},
+            "family166": {"path": "family166.bin", "size": 1, "sha256": "0", "modifiedNs": null}
+        },
+        "inputs": {
+            "family86Sha256": "0",
+            "family86Size": 1,
+            "family166Sha256": "0",
+            "family166Size": 1,
+            "catalogFingerprint": "0",
+            "sourceIdentity": "test"
+        },
+        "summary": {
+            "catalogStationCount": 0,
+            "catalogStationsWithHash": 0,
+            "catalogStationsMatchedNative": 0,
+            "catalogSongCount": 0,
+            "matchedCatalogRowCount": 0,
+            "unmatchedCatalogRowCount": 0,
+            "nativeStationCount": 2,
+            "nativeStationWithRecordsCount": 2,
+            "nativeOnlyStationCount": 1,
+            "nativeStationRecordCount": 2,
+            "indexedNativeSlotCount": 1,
+            "nativeSlotVerifiedCount": 0,
+            "nativeMemberCount": 0,
+            "publicCreditCount": 0,
+            "catalogOnlyCount": 0,
+            "nativeUnknownCount": 0,
+            "duplicatePoolEntryCount": 0,
+            "banklessNativeRecordCount": 0,
+            "anomalyCount": 0
+        },
+        "stations": [
+            station("Flash FM", Some("0x89290e4e"), Some("flash_fm"), true, "SHARED_TRACK"),
+            station("Native station 0x9aa7edd0", None, None, false, "SHARED_TRACK")
+        ],
+        "unmatchedCatalogRows": [],
+        "anomalies": []
+    }))
+    .unwrap();
+
+    let view = radios_core::library::build_stock_sharing(Some(&report));
+    assert!(view.verified);
+    assert_eq!(view.song_count, 1);
+    assert_eq!(view.named_count, 1);
+    assert_eq!(view.unnamed_count, 0);
+    let song = &view.songs[0];
+    assert_eq!(song.slot_key, "0x11223344");
+    assert_eq!(song.title, "SHARED TRACK");
+    assert_eq!(song.stations.len(), 2);
+    // The documented hidden venue hash resolves to its catalog name.
+    assert!(song
+        .stations
+        .iter()
+        .any(|station| station.folder == "hidden_jazz" && station.name == "Hidden Jazz Venue"));
+
+    let empty = radios_core::library::build_stock_sharing(None);
+    assert!(!empty.verified);
+    assert_eq!(empty.song_count, 0);
+}

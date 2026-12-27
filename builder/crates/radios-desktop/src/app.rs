@@ -134,6 +134,7 @@ pub fn run() {
             initialize_library,
             scan_library,
             get_station_view,
+            get_stock_sharing,
             verify_stock,
             import_audio,
             read_song_sidecar,
@@ -381,6 +382,18 @@ async fn get_station_view(state: State<'_, AppState>, station: String) -> CmdRes
         let root = library_root(&paths)?;
         let snapshot = library::scan_library_with_data(&root, Some(&paths.root))?;
         library::build_station_view_with_cached_stock(&station, &paths.root, Some(&snapshot))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn get_stock_sharing(
+    state: State<'_, AppState>,
+) -> CmdResult<library::StockSharingView> {
+    let paths = state.paths.clone();
+    blocking(move || {
+        let report = library::load_cached_stock_report(&paths.root)?;
+        Ok(library::build_stock_sharing(report.as_ref()))
     })
     .await
 }

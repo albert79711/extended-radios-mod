@@ -35,6 +35,7 @@ import type {
   SongSidecarView,
   StationView,
   StockProgressEvent,
+  StockSharingView,
   StockStatus,
   StockVerifyArgs,
   UiConfig,
@@ -54,6 +55,7 @@ export const api = {
 
   scanLibrary: () => call<LibrarySnapshot>('scan_library'),
   getStationView: (station: string) => call<StationView>('get_station_view', { station }),
+  getStockSharing: () => call<StockSharingView>('get_stock_sharing'),
   verifyStock: (args: StockVerifyArgs) => call<StockStatus>('verify_stock', { args }),
   importAudio: (args: ImportAudioArgs) => call<ImportResult>('import_audio', { args }),
   setSongAssignments: (path: string, stations: string[]) =>

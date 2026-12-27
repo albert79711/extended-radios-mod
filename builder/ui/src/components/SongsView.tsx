@@ -24,6 +24,7 @@ import {
   stemFromFilename,
 } from '../utils';
 import { Banner, ConfirmDialog, EmptyState, Spinner } from './ui';
+import { StockSharingPanel } from './StockSharingPanel';
 
 type ToastKind = 'success' | 'error' | 'info';
 type SortKey = 'title' | 'artist' | 'duration' | 'stations' | 'status';
@@ -61,6 +62,7 @@ export function SongsView({
   onRefreshBootstrap,
   onToast,
 }: SongsViewProps) {
+  const [mode, setMode] = useState<'library' | 'stock'>('library');
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -514,6 +516,34 @@ export function SongsView({
 
   return (
     <div className="page songs-page">
+      <div className="songs-mode-bar segmented" role="tablist" aria-label="Songs view">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'library'}
+          className={mode === 'library' ? 'active' : ''}
+          onClick={() => setMode('library')}
+        >
+          My songs <span className="count-pill">{counts.all}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'stock'}
+          className={mode === 'stock' ? 'active' : ''}
+          onClick={() => setMode('stock')}
+        >
+          Stock sharing
+        </button>
+      </div>
+
+      {mode === 'stock' ? (
+        <StockSharingPanel
+          boot={boot}
+          onRefreshBootstrap={onRefreshBootstrap}
+          onToast={onToast}
+        />
+      ) : (
       <div className="card songs-card">
         <div className="library-header">
           <div className="library-title-row">
@@ -860,6 +890,7 @@ export function SongsView({
           )}
         </div>
       </div>
+      )}
 
       {editingSong ? (
         <div

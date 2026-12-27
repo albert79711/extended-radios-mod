@@ -210,6 +210,37 @@ export interface StationView {
   counts: StationViewCounts;
 }
 
+export interface SharedStockStation {
+  folder: string;
+  name: string;
+  kind: string;
+  hash: string | null;
+  known: boolean;
+}
+
+export interface SharedStockSong {
+  slotKey: string;
+  title: string;
+  artist: string;
+  bankName: string | null;
+  awc: string | null;
+  durationMs: number | null;
+  provenance: ProvenanceStatus | null;
+  provenanceLabel: string;
+  named: boolean;
+  stations: SharedStockStation[];
+}
+
+export interface StockSharingView {
+  format: string;
+  verified: boolean;
+  generatedAt: string | null;
+  songCount: number;
+  namedCount: number;
+  unnamedCount: number;
+  songs: SharedStockSong[];
+}
+
 export interface ImportIssue {
   source: string;
   reason: string;

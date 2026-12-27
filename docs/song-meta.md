@@ -1,9 +1,9 @@
 # Song metadata
 
 Per-song sidecars are `<stem>.meta` JSON files in the source or prepared tree.
-`tools/prepare_audio.py` generates them with `tools/analyze_audio.py`.
-`tools/build_bundle.py` also accepts batch metadata when it calls
-`tools/build_custom_library.py`.
+The builder app and `radios-cli prepare` generate them with the Rust analyzer
+(`radios-cli analyze`). `radios-cli build-prepared` also accepts batch metadata
+when it builds the combined native resources.
 
 ## Sidecar fields
 
@@ -83,8 +83,8 @@ terminator artifacts, not musical sections. The builder does not write them.
 
 ### Analyzer output
 
-`tools/analyze_audio.py` tracks the beat grid and compresses it into sparse
-sections. It does not write a BPM grid.
+The Rust analyzer tracks the beat grid and compresses it into sparse sections.
+It does not write a BPM grid.
 
 - It splits a section at the configured maximum (`--section-beats`, default
   64). It also splits a section when tracked beats deviate from linear spacing
@@ -97,7 +97,7 @@ sections. It does not write a BPM grid.
 
 `--no-beats` suppresses only the dense `markers.beats` grid.
 `markers.beat_sections` is still present. Use `--no-beat-sections` to suppress
-the sparse sections as well. `prepare_audio.py --reanalyze` rewrites existing
+the sparse sections as well. `radios-cli prepare --reanalyze` rewrites existing
 sidecars from the prepared audio without audio encoding.
 
 ### Current limits

@@ -108,13 +108,13 @@ format.
 
 ```text
 plugin/                 VISE C++20 plugin (extended-radios.asi)
-tools/                  offline song converter and native-resource builder
+builder/                Rust core, CLI, Tauri + React desktop app, portable exe
 catalog/                station folders and catalog metadata
 library/music/          your source music tree (audio ignored by git)
 docs/                   design, development, and reference docs
 scripts/                build, check, sample-smoke, and release helpers
-tests/                  unit tests for the offline tools
-.github/workflows/      CI and release workflows
+devtools/               developer-only research and sample tools
+.github/workflows/      CI and release workflows (not yet updated for builder)
 ```
 
 ## How to use
@@ -138,18 +138,22 @@ library/music/flash_fm/Midnight Drive.mp3
 library/music/emotion/Another Song.flac
 ```
 
-Then run the interactive builder:
+Then run the portable builder app:
 
-```sh
-python3 tools/radio_builder.py
+```text
+builder/portable/radios-builder.exe
 ```
 
-Or run the two steps directly:
+On first run it creates `data/` beside the exe. Use the Components screen to
+download or locate ffmpeg/ffprobe (no Python required), pick your music folder
+and optional game/VISE folders, and build/install from the UI. See
+[`builder/README.md`](builder/README.md) for building the exe from source.
+
+For automation, use the shared Rust CLI:
 
 ```sh
-python3 tools/prepare_audio.py library/music library-work/prepared
-python3 tools/build_bundle.py \
-  --target library-work/prepared \
+cargo run --manifest-path builder/Cargo.toml -p radios-cli -- build library/music \
+  --data-dir library-work/builder-data \
   --out library-work/dist \
   --game-dir /path/to/game
 ```
@@ -158,14 +162,13 @@ Use `--stock-dir <dir>` instead of `--game-dir` when decoded `family86.bin` and
 `family166.bin` files are available. Supported input formats are `.mp3`,
 `.flac`, `.wav`, `.ogg`, `.opus`, `.m4a`, and `.aac`.
 
-`prepare_audio.py` normalizes loudness. It writes sidecars with sparse
-`markers.beat_sections` from the tracked beats in `analyze_audio.py`. Silence
-trimming and fade-out are **off by default**. Use `--trim` (with optional
-`--silence-db` and `--silence-pad`) and `--fade-out <seconds>` only when
-needed. Use `--reanalyze` to refresh existing sidecars without audio encoding.
-The automatic beat map is best-effort. A global-tempo tracker can need manual
-correction for silent or half-time sections and for tempo octave choices. See
-[`docs/song-meta.md`](docs/song-meta.md).
+The builder normalizes loudness and writes sidecars with sparse
+`markers.beat_sections` from the Rust beat analyzer. Silence trimming and
+fade-out are **off by default**. Use `--trim` and `--fade-out <seconds>` only
+when needed. Use `--reanalyze` to refresh existing sidecars without audio
+encoding. The automatic beat map is best-effort. A global-tempo tracker can
+need manual correction for silent or half-time sections and for tempo octave
+choices. See [`docs/song-meta.md`](docs/song-meta.md).
 
 ### 3. Install into the VISE runner
 
@@ -241,9 +244,8 @@ The log also has `[verify]` patch integrity, `[config-size]`, `[config-read]`,
 - [VISE upstream](https://github.com/letilav0/VISE) with plugin hook ABI 1.10+
   on Windows x64.
 - The title, supported build 1.0.2.1.
-- Builder: Python 3.10+, `ffmpeg`, and `ffprobe`.
-- NumPy is recommended for BPM, beat, and energy analysis (`beat_sections`
-  and mood markers). Without NumPy, the builder uses a generic 120 BPM grid.
+- Builder: portable `radios-builder.exe` (no Python runtime required),
+  with ffmpeg/ffprobe downloaded on demand or located on disk.
 - Stock audio config: `audio.rpf` and a matching title binary, or decoded
   `family86.bin` and `family166.bin`.
 
@@ -256,6 +258,8 @@ The log also has `[verify]` patch integrity, `[config-size]`, `[config-read]`,
   mapping.
 - [`docs/development.md`](docs/development.md) - repository map, builds, tests,
   checks, and release workflow.
+- [`docs/builder-plan.md`](docs/builder-plan.md) - builder app plan.
+- [`builder/README.md`](builder/README.md) - portable builder build and usage.
 
 Do not commit game data, personal audio, decoded resources, or generated
 artifacts. The mod does not change `audio.rpf`. To remove it, delete

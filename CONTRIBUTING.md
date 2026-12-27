@@ -7,18 +7,18 @@ change.
 ## Repository layout
 
 - `plugin/` - C++20 source for the VISE plugin `extended-radios.asi`.
-- `scripts/` - build, check, sample-bundle, and release scripts.
-- `tools/` - end-user builder tools. The release package `radios-builder`
-  includes these tools.
-- `devtools/` - developer and research scripts. These scripts are not part of
-  the release package.
-- `tests/` - unit tests for the offline tools and release helpers.
+- `builder/` - Rust core (`radios-core`), headless CLI (`radios-cli`), Tauri +
+  React desktop app (`radios-desktop`), and docs.
+- `scripts/` - plugin, check, sample, and legacy release scripts.
+- `devtools/` - developer and research scripts. These are not part of the
+  release package.
 - `docs/` - active documentation and technical reference. `docs/development.md`
   gives the full workflows.
 - `library/music/` - user song folder skeleton. Git ignores audio files.
-- `dist/` and `release/` - generated output. Git ignores these folders. GitHub
-  Actions publishes release assets.
-- `.github/workflows/` - GitHub Actions CI and release workflows.
+- `catalog/` - station and stock catalog metadata embedded by the builder.
+- `dist/` and `release/` - generated output. Git ignores these folders.
+- `.github/workflows/` - GitHub Actions CI and release workflows (currently
+  still oriented to the former Python builder; updating them is deferred).
 
 ## Before you open a pull request
 
@@ -26,7 +26,8 @@ Run the fast checks:
 
 ```sh
 python3 scripts/check-repo.py
-python3 -m unittest discover -s tests -v
+cargo test --manifest-path builder/Cargo.toml --workspace
+cd builder/ui && npm run build
 ```
 
 Build the Windows plugin when you change C++ code or build scripts:
@@ -35,22 +36,26 @@ Build the Windows plugin when you change C++ code or build scripts:
 ./build.sh
 ```
 
+Build the portable builder app when you change Rust or UI code:
+
+```sh
+cd builder/ui && npm run build
+cd ../..
+cargo xwin build --release --target x86_64-pc-windows-msvc -p radios-desktop
+```
+
 For sample-bundle changes, run the developer smoke bundle:
 
 ```sh
 ./scripts/build-sample-bundle.sh --dist
 ```
 
-The CI workflow runs `scripts/check-repo.py`, the unit tests, the plugin build,
-an export check, and a release packaging smoke test.
-
 ## Guidelines
 
 - Document plugin behavior and data overrides in `docs/`.
-- Put new research and one-off scripts in `devtools/`, not `tools/`. Change
-  `tools/` only for functions that users need to build a library.
+- Put new research and one-off scripts in `devtools/`.
 - Do not commit title binaries, decoded stock config, audio packages, personal
-  audio, `dist/`, or `release/` artifacts.
+  audio, `dist/`, `release/`, or the portable exe.
 - Distinguish compiled, offline-validated, and live-verified behavior in docs
   and pull requests.
 - Release publishing (`scripts/build-release.py --publish`) supports the

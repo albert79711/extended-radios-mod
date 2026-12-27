@@ -84,8 +84,8 @@ and append only new records and tables. Stock songs therefore remain.
 
 ## 3. Native data model
 
-`tools/build_custom_library.py` builds each song with
-`tools/build_custom_resource.py`:
+The builder's Rust core (`builder/crates/radios-core/src/native/`) builds each
+song as a native record:
 
 ```text
 family-86:

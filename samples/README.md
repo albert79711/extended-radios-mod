@@ -36,8 +36,8 @@ prepared copy from a multi-station source tree (with trim, fade, native
 loudness match, and missing sidecars), run:
 
 ```sh
-python3 tools/prepare_audio.py samples library-work/prepared-samples \
-  --only flash_fm
+cargo run --manifest-path builder/Cargo.toml -p radios-cli -- prepare samples \
+  library-work/prepared-samples --only flash_fm
 ```
 
 `samples/native_ref/*.wav` is the default loudness reference. Supply at least

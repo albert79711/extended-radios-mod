@@ -779,7 +779,7 @@ fn station_warnings(station: &StationSummary) -> Vec<String> {
         );
     } else if station.kind == "premixed" {
         warnings.push(
-            "premixed station: adding a custom music wrapper is experimental".to_string(),
+            "premixed station: custom songs play and rotate normally. Its native pool is one long premixed bank; once reached, it plays through until the game resets radio use (after an idle timeout or save load).".to_string(),
         );
     }
     warnings

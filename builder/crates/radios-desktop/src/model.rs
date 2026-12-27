@@ -459,7 +459,7 @@ pub fn stock_readiness(ui: &UiConfig) -> StockReadiness {
     StockReadiness {
         ready: false,
         mode: "none".to_string(),
-        detail: "Set a game folder or decoded stock folder in Settings.".to_string(),
+        detail: "Set a game folder in Settings.".to_string(),
     }
 }
 

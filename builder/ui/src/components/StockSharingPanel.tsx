@@ -61,11 +61,8 @@ export function StockSharingPanel({
   }, [tick]);
 
   const verifyStock = async () => {
-    if (!boot.config.stockDir && !boot.config.gameDir) {
-      onToast(
-        'error',
-        'Set a game folder or decoded stock folder in Settings before verifying stock.',
-      );
+    if (!boot.config.gameDir) {
+      onToast('error', 'Set a game folder in Settings before verifying stock.');
       return;
     }
     setVerifyBusy(true);

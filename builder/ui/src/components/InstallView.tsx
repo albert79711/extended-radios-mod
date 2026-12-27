@@ -53,7 +53,7 @@ function viseLabel(plan: ViseIniPlan | null | undefined): { label: string; cls: 
         return {
           label: 'enable_plugin_watch = false',
           cls: 'badge green',
-          detail: 'Plugin watching is disabled. No change needed.',
+          detail: 'Default setting. No change needed.',
         };
       }
       return {
@@ -63,18 +63,13 @@ function viseLabel(plan: ViseIniPlan | null | undefined): { label: string; cls: 
           ? 'vise.ini does not set enable_plugin_watch; VISE defaults to false. No change needed.'
           : 'vise.ini is not present; VISE defaults enable_plugin_watch to false. No change needed.',
       };
-    case 'fixed':
-      return {
-        label: 'Will set enable_plugin_watch = false',
-        cls: 'badge green',
-        detail: 'The builder will set enable_plugin_watch = false in vise.ini during install.',
-      };
-    case 'enabled_requires_consent':
+    case 'warning':
       return {
         label: 'enable_plugin_watch = true',
         cls: 'badge amber',
         detail:
-          'vise.ini explicitly enables plugin watching. VISE may defer the early plugin startup hook needed by radio hooks; enable the option below to set it to false.',
+          plan.warning ??
+          'vise.ini enables enable_plugin_watch. VISE defaults this to false; consider setting it to false if custom radio audio does not load.',
       };
     default:
       return { label: plan.status, cls: 'badge slate', detail: plan.warning ?? '' };
@@ -95,7 +90,6 @@ export function InstallView({
   const [detecting, setDetecting] = useState(false);
 
   const [allowInUse, setAllowInUse] = useState(false);
-  const [fixViseIni, setFixViseIni] = useState(false);
   const [overridePrefix, setOverridePrefix] = useState(false);
   const [prefixValue, setPrefixValue] = useState('');
 
@@ -191,7 +185,6 @@ export function InstallView({
         .previewInstall({
           runnerDir: trimmed,
           allowInUse,
-          fixViseIni,
           prefixOverride: overridePrefix ? prefixValue : null,
         })
         .then((next) => {
@@ -217,7 +210,6 @@ export function InstallView({
     runnerDir,
     runnerInfo,
     allowInUse,
-    fixViseIni,
     overridePrefix,
     prefixValue,
     tick,
@@ -229,7 +221,7 @@ export function InstallView({
     try {
       const list = await api.detectRunners();
       setCandidates(list);
-      if (list.length === 0) onToast('info', 'No VISE runner folders were detected automatically.');
+      if (list.length === 0) onToast('info', 'No game runner folders were detected automatically.');
     } catch (err) {
       onToast('error', errorMessage(err));
     } finally {
@@ -239,7 +231,7 @@ export function InstallView({
 
   const browseRunner = async () => {
     try {
-      const selected = await pickDirectory('Choose VISE runner folder', runnerDir || boot.config.runnerDir);
+      const selected = await pickDirectory('Choose game runner folder', runnerDir || boot.config.runnerDir);
       if (selected) setRunnerDir(selected);
     } catch (err) {
       onToast('error', errorMessage(err));
@@ -253,7 +245,6 @@ export function InstallView({
       const report = await api.installBundle({
         runnerDir: runnerDir.trim(),
         allowInUse,
-        fixViseIni,
         prefixOverride: overridePrefix ? prefixValue : null,
       });
       setInstallReport(report);
@@ -350,7 +341,7 @@ export function InstallView({
     <div className="page install-page">
       <SectionHeader
         title="Install"
-        subtitle="Preview the bundle diff, back up runner files, install with verification, and roll back if needed."
+        subtitle="Preview the bundle diff, back up game runner files, install with verification, and roll back if needed."
         actions={
           <button type="button" className="btn" onClick={() => onNavigate('build')}>
             Go to Build
@@ -362,16 +353,16 @@ export function InstallView({
         <div className="install-column">
           <section className="card">
             <div className="card-head">
-              <h3>Target VISE runner</h3>
+              <h3>Target game runner</h3>
               {runnerChecking ? <Spinner label="Checking…" /> : null}
             </div>
             <label className="field">
-              <span>Runner folder</span>
+              <span>Game runner folder (the folder with larp.exe or vodka.exe, etc.)</span>
               <div className="input-row">
                 <input
                   type="text"
                   value={runnerDir}
-                  placeholder="Folder containing plugins/ and vise.ini"
+                  placeholder="Game runner folder with plugins/ and vise.ini"
                   onChange={(event) => {
                     setRunnerDir(event.target.value);
                     setInstallReport(null);
@@ -392,7 +383,7 @@ export function InstallView({
             </label>
 
             {runnerError ? (
-              <Banner tone="error" title="Not a valid VISE runner">
+              <Banner tone="error" title="Not a valid game runner">
                 {runnerError}
               </Banner>
             ) : null}
@@ -419,7 +410,7 @@ export function InstallView({
             {candidates.length > 0 ? (
               <div className="candidate-list">
                 <div className="section-inline-head">
-                  <strong className="small">Detected runner candidates</strong>
+                  <strong className="small">Detected game runner candidates</strong>
                   <span className="small muted">{candidates.length} found</span>
                 </div>
                 {candidates.map((candidate) => (
@@ -443,8 +434,9 @@ export function InstallView({
               </div>
             ) : (
               <p className="muted small">
-                No runner folder was detected automatically. Browse to the folder that contains
-                the runner executable, <span className="mono">plugins/</span> and{' '}
+                No game runner folder was detected automatically. Browse to the folder with{' '}
+                <span className="mono">larp.exe</span> or <span className="mono">vodka.exe</span>,
+                etc. that contains <span className="mono">plugins/</span> and{' '}
                 <span className="mono">vise.ini</span>.
               </p>
             )}
@@ -464,26 +456,10 @@ export function InstallView({
                 <strong>Allow install while target files are in use</strong>
                 <span className="small muted block">
                   Only files that will be replaced or removed are checked for locks. Unrelated
-                  launcher windows are ignored; close the game/runner if a target file is locked.
+                  launcher windows are ignored; close the game or game runner if a target file is locked.
                 </span>
               </span>
             </label>
-            {plan?.viseIni.enablePluginWatch === true ? (
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={fixViseIni}
-                  onChange={(event) => setFixViseIni(event.target.checked)}
-                />
-                <span>
-                  <strong>Set enable_plugin_watch = false in vise.ini</strong>
-                  <span className="small muted block">
-                    VISE defaults this to false. It is only needed when vise.ini explicitly enables
-                    plugin watching, which can defer the early audio-config hook.
-                  </span>
-                </span>
-              </label>
-            ) : null}
             <label className="checkbox-row">
               <input
                 type="checkbox"
@@ -517,18 +493,18 @@ export function InstallView({
                 disabled={!canInstall}
                 title={
                   lockedBlocked
-                    ? 'A target file is in use; close the game/runner or enable the in-use option.'
+                    ? 'A target file is in use; close the game or game runner or enable the in-use option.'
                     : undefined
                 }
               >
-                {installing ? <Spinner label="Installing…" /> : 'Install bundle into runner'}
+                {installing ? <Spinner label="Installing…" /> : 'Install bundle into game runner'}
               </button>
               {planLoading ? <Spinner label="Refreshing preview…" /> : null}
             </div>
             {lockedBlocked ? (
               <p className="small warn-text">
-                Target files are in use ({plan?.lockedFiles.join(', ')}). Close the game/runner
-                using them or enable the in-use option before installing.
+                Target files are in use ({plan?.lockedFiles.join(', ')}). Close the game or game
+                runner using them or enable the in-use option before installing.
               </p>
             ) : null}
           </section>
@@ -644,10 +620,6 @@ export function InstallView({
                     {state.prefix != null ? JSON.stringify(state.prefix) : '—'}
                   </span>
                 </div>
-                <div>
-                  <span className="meta-label">vise.ini changed</span>
-                  <span>{state.viseIniChanged ? 'yes' : 'no'}</span>
-                </div>
               </div>
               {state.warnings.length > 0 ? (
                 <div className="warning-box">
@@ -708,8 +680,8 @@ export function InstallView({
             </div>
 
             {!runnerDir.trim() ? (
-              <EmptyState title="Select a runner folder">
-                Choose or detect a VISE runner folder to preview the file diff and vise.ini status.
+              <EmptyState title="Select a game runner folder">
+                Choose or detect a game runner folder to preview the file diff and vise.ini status.
               </EmptyState>
             ) : !runnerInfo && !runnerChecking && !runnerError ? (
               <p className="muted small">Waiting for runner validation…</p>
@@ -781,7 +753,7 @@ export function InstallView({
                     use by another process.
                     {allowInUse
                       ? ' Installation is allowed because you enabled the in-use option; files may be partially updated.'
-                      : ' Close the game/runner using them or enable the in-use option above.'}
+                      : ' Close the game or game runner using them or enable the in-use option above.'}
                   </Banner>
                 ) : null}
 
@@ -887,7 +859,7 @@ export function InstallView({
                   className="btn"
                   onClick={() => void openPath(installReport.runnerDir)}
                 >
-                  Open runner folder
+                  Open game runner folder
                 </button>
               </div>
             </section>
@@ -975,7 +947,7 @@ export function InstallView({
           </p>
         ) : (
           <p>
-            All files installed from the latest bundle will be removed from the runner, and files
+            All files installed from the latest bundle will be removed from the game runner, and files
             that existed before the install will be restored from the backup. Backups are kept under
             the data folder.
           </p>

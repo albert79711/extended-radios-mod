@@ -608,8 +608,8 @@ export function LibraryView({
   }, [selectedPath]);
 
   const verifyStock = async (refresh: boolean) => {
-    if (!boot.config.stockDir && !boot.config.gameDir) {
-      onToast('error', 'Set a game folder or decoded stock folder in Settings before verifying stock.');
+    if (!boot.config.gameDir) {
+      onToast('error', 'Set a game folder in Settings before verifying stock.');
       return;
     }
     setVerifyRunning(true);
@@ -1076,9 +1076,9 @@ export function LibraryView({
               </>
             )}
             {stockProgress ? <span className="small accent">{stockProgress}</span> : null}
-            {!boot.config.stockDir && !boot.config.gameDir ? (
+            {!boot.config.gameDir ? (
               <span className="small warn-text">
-                Set a game or decoded stock folder in Settings to verify stock.
+                Set a game folder in Settings to verify stock.
               </span>
             ) : null}
           </div>

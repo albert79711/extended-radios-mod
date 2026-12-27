@@ -21,7 +21,6 @@ type SettingsTab = 'paths' | 'logs' | 'about';
 interface FormState {
   sourceDir: string;
   gameDir: string;
-  stockDir: string;
   runnerDir: string;
   ffmpegPath: string;
   ffprobePath: string;
@@ -43,7 +42,6 @@ function formFromConfig(config: UiConfig): FormState {
   return {
     sourceDir: config.sourceDir ?? '',
     gameDir: config.gameDir ?? '',
-    stockDir: config.stockDir ?? '',
     runnerDir: config.runnerDir ?? '',
     ffmpegPath: config.ffmpegPath ?? '',
     ffprobePath: config.ffprobePath ?? '',
@@ -157,7 +155,7 @@ export function SettingsView({
   };
 
   const browseDirectory = async (
-    key: 'sourceDir' | 'gameDir' | 'stockDir' | 'runnerDir' | 'nativeRefDir',
+    key: 'sourceDir' | 'gameDir' | 'runnerDir' | 'nativeRefDir',
     title: string,
   ) => {
     try {
@@ -181,6 +179,7 @@ export function SettingsView({
     setFormError(null);
     let config: UiConfig;
     try {
+      if (!cleanPath(form.gameDir)) throw new Error('Game folder is required.');
       const jobs = parseInteger(form.jobs, 'Parallel jobs');
       if (jobs < 0 || jobs > 64) throw new Error('Parallel jobs must be between 0 (auto) and 64.');
       const fadeOut = parseNumber(form.fadeOut, 'Fade-out');
@@ -198,7 +197,7 @@ export function SettingsView({
       config = {
         sourceDir: cleanPath(form.sourceDir),
         gameDir: cleanPath(form.gameDir),
-        stockDir: cleanPath(form.stockDir),
+        stockDir: null,
         runnerDir: cleanPath(form.runnerDir),
         ffmpegPath: cleanPath(form.ffmpegPath),
         ffprobePath: cleanPath(form.ffprobePath),
@@ -369,27 +368,18 @@ export function SettingsView({
                 </span>
               </div>
               <PathField
-                label="Game folder"
-                helper="Optional. Folder containing audio.rpf and the title executable; used to extract and cache stock resources on demand."
+                label="Game folder (required)"
+                helper="Folder containing audio.rpf and the title executable; used to extract and cache stock resources on demand."
                 value={form.gameDir}
                 onChange={(value) => update('gameDir', value)}
                 onBrowse={() => void browseDirectory('gameDir', 'Choose game folder')}
-                onClear={() => update('gameDir', '')}
               />
               <PathField
-                label="Decoded stock folder"
-                helper="Optional. Folder containing family86.bin and family166.bin. Takes precedence over the game folder."
-                value={form.stockDir}
-                onChange={(value) => update('stockDir', value)}
-                onBrowse={() => void browseDirectory('stockDir', 'Choose decoded stock folder')}
-                onClear={() => update('stockDir', '')}
-              />
-              <PathField
-                label="VISE runner folder"
-                helper="Optional. Folder containing plugins/ and vise.ini for install/rollback."
+                label="Game runner folder"
+                helper="Optional. Folder containing plugins/ and vise.ini for install/rollback (the folder with larp.exe or vodka.exe, etc.)."
                 value={form.runnerDir}
                 onChange={(value) => update('runnerDir', value)}
-                onBrowse={() => void browseDirectory('runnerDir', 'Choose VISE runner folder')}
+                onBrowse={() => void browseDirectory('runnerDir', 'Choose game runner folder')}
                 onClear={() => update('runnerDir', '')}
               />
               <PathField

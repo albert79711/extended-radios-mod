@@ -60,7 +60,7 @@ export function Onboarding({
     setConfig((previous) => ({ ...previous, [key]: value }));
   };
 
-  const browse = async (key: 'sourceDir' | 'gameDir' | 'stockDir' | 'runnerDir', title: string) => {
+  const browse = async (key: 'sourceDir' | 'gameDir' | 'runnerDir', title: string) => {
     try {
       const selected = await pickDirectory(title, config[key]);
       if (selected) {
@@ -72,12 +72,16 @@ export function Onboarding({
     }
   };
 
-  const complete = async (skip: boolean) => {
+  const complete = async () => {
+    if (!(config.gameDir ?? '').trim()) {
+      setError('Choose your game folder before continuing.');
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      await onComplete({ ...config, onboardingComplete: true });
-      onToast('info', skip ? 'Setup skipped — you can change paths in Settings.' : 'Setup saved.');
+      await onComplete({ ...config, stockDir: null, onboardingComplete: true });
+      onToast('info', 'Setup saved.');
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -108,7 +112,7 @@ export function Onboarding({
     setError(null);
     try {
       await onInitializeLibrary(path);
-      setInitNote(`Station folders are ready in ${path}.`);
+      setInitNote(`Library folder is ready at ${path}.`);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -126,8 +130,8 @@ export function Onboarding({
           <div>
             <h1>Extended Radios Builder</h1>
             <p>
-              Build and install the custom radio library as a portable Windows app. Everything is
-              optional — you can skip this checklist and configure paths later in Settings.
+              Build and install the custom radio library as a portable Windows app. The game folder
+              is required; other paths can be changed later in Settings.
             </p>
           </div>
         </header>
@@ -217,16 +221,16 @@ export function Onboarding({
           <section className="card onboarding-card">
             <div className="step-title">
               <span className="step-dot">3</span>
-              <h2>Game, stock and runner folders</h2>
+              <h2>Game and game runner folders</h2>
             </div>
             <p className="muted">
-              All optional. A game folder lets the app extract stock audio config on demand for
-              provenance verification. A decoded stock folder containing <code>family86.bin</code>{' '}
-              and <code>family166.bin</code> can be used instead. The VISE runner folder holds{' '}
-              <code>plugins/</code> and <code>vise.ini</code>.
+              Required. The game folder contains <code>audio.rpf</code> and the title executable and
+              is used to extract stock audio config for provenance verification. The game runner
+              folder (the folder with <code>larp.exe</code> or <code>vodka.exe</code>, etc.) holds{' '}
+              <code>plugins/</code> and <code>vise.ini</code> for install and rollback.
             </p>
             <label className="field">
-              <span>Game folder (optional)</span>
+              <span>Game folder (required)</span>
               <div className="input-row">
                 <input
                   type="text"
@@ -244,25 +248,10 @@ export function Onboarding({
               </div>
             </label>
             <label className="field">
-              <span>Decoded stock folder (optional, overrides game folder)</span>
-              <div className="input-row">
-                <input
-                  type="text"
-                  value={config.stockDir ?? ''}
-                  placeholder="Folder containing family86.bin and family166.bin"
-                  onChange={(event) => update('stockDir', event.target.value || null)}
-                />
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => void browse('stockDir', 'Choose decoded stock folder')}
-                >
-                  Browse…
-                </button>
-              </div>
-            </label>
-            <label className="field">
-              <span>VISE runner folder (optional)</span>
+              <span>
+                Game runner folder (the folder with <code>larp.exe</code> or{' '}
+                <code>vodka.exe</code>, etc.)
+              </span>
               <div className="input-row">
                 <input
                   type="text"
@@ -273,7 +262,7 @@ export function Onboarding({
                 <button
                   type="button"
                   className="btn"
-                  onClick={() => void browse('runnerDir', 'Choose VISE runner folder')}
+                  onClick={() => void browse('runnerDir', 'Choose game runner folder')}
                 >
                   Browse…
                 </button>
@@ -315,14 +304,11 @@ export function Onboarding({
 
         <footer className="onboarding-footer">
           <span className="muted small">
-            Every step is optional. You can revisit paths, components and build options in
+            The game folder is required. You can revisit paths, components and build options in
             Settings.
           </span>
           <div className="row-actions">
-            <button type="button" className="btn ghost" onClick={() => void complete(true)} disabled={saving}>
-              Skip setup
-            </button>
-            <button type="button" className="btn primary" onClick={() => void complete(false)} disabled={saving}>
+            <button type="button" className="btn primary" onClick={() => void complete()} disabled={saving}>
               {saving ? <Spinner label="Saving…" /> : 'Continue to builder'}
             </button>
           </div>

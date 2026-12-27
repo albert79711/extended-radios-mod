@@ -455,9 +455,7 @@ async fn verify_stock(
             arg_game.or(ui.game_dir)
         };
         if stock_dir.is_none() && game_dir.is_none() {
-            bail!(
-                "Choose a game folder or decoded stock folder in Settings before verifying stock."
-            );
+            bail!("Choose a game folder in Settings before verifying stock.");
         }
         let _ = app_for_task.emit(
             "stock-progress",
@@ -1105,7 +1103,6 @@ fn get_build_state(state: State<'_, AppState>) -> CmdResult<BuildStateView> {
 struct InstallUiOptions {
     runner_dir: Option<String>,
     allow_in_use: bool,
-    fix_vise_ini: bool,
     prefix_override: Option<String>,
 }
 
@@ -1119,7 +1116,7 @@ fn resolve_runner_dir(ui: &UiConfig, args: &InstallUiOptions) -> Result<PathBuf>
         .map(str::to_owned)
         .or_else(|| ui.runner_dir.clone())
         .ok_or_else(|| {
-            anyhow!("Runner folder is not selected. Choose a VISE runner folder in Install.")
+            anyhow!("Game runner folder is not selected. Choose a game runner folder in Install.")
         })?;
     Ok(PathBuf::from(raw))
 }
@@ -1127,7 +1124,6 @@ fn resolve_runner_dir(ui: &UiConfig, args: &InstallUiOptions) -> Result<PathBuf>
 fn install_options_from_args(args: &InstallUiOptions) -> InstallOptions {
     InstallOptions {
         allow_in_use: args.allow_in_use,
-        fix_vise_ini: args.fix_vise_ini,
         custom_song_prefix: args.prefix_override.clone(),
     }
 }

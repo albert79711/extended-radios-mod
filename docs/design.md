@@ -197,7 +197,8 @@ plugins/extended-radios/banks/<leaf>.awc
 - The mod targets only the supported title build. Hooks verify the expected
   prologues.
 - `enable_plugin_watch = true` makes VISE skip `vise_plugin_start_early`. Keep
-  it off so the startup config seam is installed in time.
+  it off so the startup config seam is installed in time. The builder scans
+  `vise.ini` and warns if it is enabled, but never changes the file.
 - Some runners rewrite function entries or code pages after early startup. The
   plugin detects changed early hooks. It then registers them again through VISE
   at init. It also redirects `FF 25` entry slots where needed.

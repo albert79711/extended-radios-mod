@@ -570,7 +570,7 @@ pub fn discover_stations(
             log_message(
                 options,
                 &format!(
-                    "  note: {folder} is premixed; testing an extra music wrapper there is experimental"
+                    "  note: {folder} is premixed; custom songs rotate normally, but its native pool is one long premixed bank that plays in full once reached until the game resets radio use (idle timeout or save load)"
                 ),
             );
         }
@@ -1881,8 +1881,8 @@ fn write_report(
     let readme = format!(
         r#"Extended Radios generated bundle (VISE plugin)
 
-Copy the contents of this folder into the VISE runner folder (the folder that
-has `plugins/` and `mods/`):
+Copy the contents of this folder into the game runner folder (the folder with
+`larp.exe` or `vodka.exe`, etc. that has `plugins/` and `mods/`):
 
   plugins/extended-radios.asi
   plugins/extended-radios.ini
@@ -1891,9 +1891,6 @@ has `plugins/` and `mods/`):
   plugins/extended-radios/index.bin
   plugins/extended-radios/manifest.json
   plugins/extended-radios/banks/<leaf>.awc
-
-Keep `enable_plugin_watch = false` in `vise.ini` so VISE calls the plugin's
-early startup export before the game reads its audio config.
 
 Stations:
 {station_lines}

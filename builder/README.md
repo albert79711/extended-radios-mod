@@ -17,12 +17,12 @@ runtime is required.
 
 The app can:
 
-- browse the embedded stock song catalog and optionally verify it against a
-  game folder (`audio.rpf` plus the title executable) or a decoded stock folder;
+- browse the embedded stock song catalog and verify it against your game folder
+  (`audio.rpf` plus the title executable);
 - manage a flat music library and import songs as in-place references (with content deduplication);
 - assign songs to one or more stations (including hidden venue stations) on the Songs page; one source song is built as one shared native slot and AWC;
 - edit sidecars, run the Rust analyzer, and build incremental bundles;
-- detect a VISE runner and install, back up, roll back, or export the bundle.
+- detect a game runner folder (the folder with `larp.exe` or `vodka.exe`, etc.) and install, back up, roll back, or export the bundle.
 
 ## Build from source
 
@@ -52,7 +52,6 @@ The CLI shares the same core:
 cargo run --manifest-path builder/Cargo.toml -p radios-cli -- build <library> \
   --data-dir <data-dir> --out <bundle-dir> --game-dir <game-folder>
 
-# or --stock-dir <folder-with-family86-and-family166>
 # other commands: prepare, analyze, build-prepared, verify-stock, components,
 # library, install, uninstall, rollback, export-zip
 ```

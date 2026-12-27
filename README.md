@@ -21,19 +21,19 @@ Supported title build: 1.0.2.1.
 1. Install VISE for title build 1.0.2.1.
 2. Extract the release zip to any folder.
 3. Run `extended-radios-builder.exe`.
-4. Follow the steps in the app. Select your music folder, add songs to
-   stations, build the bundle, and install it into the VISE runner.
+4. Follow the steps in the app. Select your game folder (`audio.rpf` and the
+   title executable), your music folder, add songs to stations, build the
+   bundle, and install it into the game runner folder (the folder with
+   `larp.exe` or `vodka.exe`, etc.).
 
 The app needs no Python runtime. It can download FFmpeg and FFprobe for you.
 
 The app writes its data to a `data` folder beside the exe. If the exe folder
-is read-only, the app uses the per-user data folder. The app can find a VISE
-runner folder, back up installed files, and roll back an install.
+is read-only, the app uses the per-user data folder. The app can find a game
+runner folder (the folder with `larp.exe` or `vodka.exe`, etc.), back up
+installed files, and roll back an install.
 
-Keep `enable_plugin_watch = false` in `vise.ini`. This is the VISE default. The
-mod uses `vise_plugin_start_early` before the title reads its audio config.
-
-To remove the mod manually, delete these items from the VISE runner folder:
+To remove the mod manually, delete these items from the game runner folder:
 
 - `plugins/extended-radios.asi`
 - `plugins/extended-radios.ini`
@@ -80,8 +80,9 @@ For hook addresses and data formats, see [`docs/design.md`](docs/design.md).
 
 ## Bundle layout
 
-The app installs the bundle into the VISE runner folder. The runner folder
-contains `plugins/` and `mods/`.
+The app installs the bundle into the game runner folder (the folder with
+`larp.exe` or `vodka.exe`, etc.). The game runner folder contains `plugins/`
+and `mods/`.
 
 ```text
 plugins/extended-radios.asi

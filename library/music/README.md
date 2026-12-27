@@ -39,15 +39,16 @@ stations. The folder is ignored by git except for this README.
    ```
 
    Use the Components screen to download or locate ffmpeg/ffprobe. Pick the
-   game folder (or a decoded stock folder), analyze/prepare your songs, build
-   the bundle, and install it into a detected VISE runner. See
+   game folder, analyze/prepare your songs, build the bundle, and install it
+   into a detected game runner folder (the folder with `larp.exe` or
+   `vodka.exe`, etc.). See
    [`builder/README.md`](../../builder/README.md) and
    [`docs/development.md`](../../docs/development.md).
 
-5. Copy the **contents** of the bundle into the VISE runner folder if you
-   install manually. This is the folder with `plugins/` and `mods/`. Keep
-   `enable_plugin_watch = false` in `vise.ini`. Then tune to the stations that
-   you filled.
+5. Copy the **contents** of the bundle into the game runner folder (the folder
+   with `larp.exe` or `vodka.exe`, etc.) if you install manually. This is the
+   folder with `plugins/` and `mods/`. Then tune to the stations that you
+   filled.
 
 ## CLI workflow
 
@@ -139,8 +140,10 @@ replace stock songs or write an archive.
 
 The station list comes from the embedded catalog in `catalog/`. It includes
 the public music, premixed, talk, and hidden venue stations. Talk stations are
-skipped by default; premixed stations are experimental. The app stores each
-song's station list in `<data-dir>/library.json`. Old libraries that still use
+skipped by default. On premixed stations, custom songs play and rotate normally,
+but the native pool is one long premixed bank; once reached it plays through
+until the game resets radio use (after an idle timeout or save load). The app
+stores each song's station list in `<data-dir>/library.json`. Old libraries that still use
 `<root>/<station>/<file>` folders are converted to the flat layout on the first
 scan.
 

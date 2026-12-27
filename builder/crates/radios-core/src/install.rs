@@ -1,4 +1,4 @@
-//! VISE runner discovery, safe bundle install/backup/verify/rollback and zip
+//! Game runner folder discovery, safe bundle install/backup/verify/rollback and zip
 //! export.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -80,14 +80,14 @@ fn lexical_absolute(path: &Path) -> PathBuf {
     }
 }
 
-/// Validate that a folder looks like a VISE runner folder.
+/// Validate that a folder looks like a game runner folder.
 pub fn validate_runner(path: &Path) -> Result<RunnerInfo> {
     let absolute = lexical_absolute(path);
     if !absolute.exists() {
-        bail!("runner folder not found: {}", absolute.display());
+        bail!("game runner folder not found: {}", absolute.display());
     }
     if !absolute.is_dir() {
-        bail!("runner path is not a folder: {}", absolute.display());
+        bail!("game runner path is not a folder: {}", absolute.display());
     }
     let root = fs::canonicalize(&absolute).unwrap_or(absolute);
     let plugins_dir = root.join("plugins");
@@ -96,7 +96,7 @@ pub fn validate_runner(path: &Path) -> Result<RunnerInfo> {
     let has_vise_ini = root.join("vise.ini").is_file();
     if !has_plugins_dir && !has_vise_ini {
         bail!(
-            "not a VISE runner folder (missing plugins/ directory and vise.ini): {}",
+            "not a game runner folder (missing plugins/ directory and vise.ini): {}",
             root.display()
         );
     }
@@ -117,7 +117,7 @@ pub fn validate_runner(path: &Path) -> Result<RunnerInfo> {
     if existing_plugin {
         parts.push("existing extended-radios plugin files found");
     }
-    let description = format!("VISE runner at {} ({})", root.display(), parts.join(", "));
+    let description = format!("Game runner at {} ({})", root.display(), parts.join(", "));
     Ok(RunnerInfo {
         root: root.to_string_lossy().into_owned(),
         plugins_dir: plugins_dir.to_string_lossy().into_owned(),
@@ -249,7 +249,7 @@ pub fn detect_runners(hints: &RunnerHints) -> Vec<RunnerCandidate> {
 pub fn pick_runner(hints: &RunnerHints) -> Result<RunnerCandidate> {
     let mut candidates = detect_runners(hints);
     if candidates.is_empty() {
-        bail!("no VISE runner folder found; pass the runner folder explicitly");
+        bail!("no game runner folder found; pass the game runner folder explicitly");
     }
     if candidates.len() > 1 {
         let list = candidates
@@ -257,7 +257,7 @@ pub fn pick_runner(hints: &RunnerHints) -> Result<RunnerCandidate> {
             .map(|candidate| format!("{} ({})", candidate.path, candidate.source))
             .collect::<Vec<_>>()
             .join(", ");
-        bail!("multiple runner folders found; choose one explicitly: {list}");
+        bail!("multiple game runner folders found; choose one explicitly: {list}");
     }
     Ok(candidates.remove(0))
 }
@@ -664,29 +664,6 @@ fn parse_vise_flag(text: &str) -> Option<bool> {
     value
 }
 
-fn set_vise_plugin_watch_false(text: &str) -> String {
-    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-    let mut changed = false;
-    for line in &mut lines {
-        if let Some((key, _)) = ini_section_key(line) {
-            if key == "enable_plugin_watch" {
-                let indent: String = line.chars().take_while(|c| c.is_whitespace()).collect();
-                *line = format!("{indent}enable_plugin_watch = false");
-                changed = true;
-                break;
-            }
-        }
-    }
-    if !changed {
-        lines.push("enable_plugin_watch = false".to_string());
-    }
-    let mut out = lines.join("\n");
-    if !out.ends_with('\n') {
-        out.push('\n');
-    }
-    out
-}
-
 // ---------------------------------------------------------------------------
 // Public preview / install types
 // ---------------------------------------------------------------------------
@@ -695,8 +672,6 @@ fn set_vise_plugin_watch_false(text: &str) -> String {
 pub struct InstallOptions {
     /// If false, refuse to install when target files are in use by another process.
     pub allow_in_use: bool,
-    /// Explicit consent to set `enable_plugin_watch = false` in vise.ini when it is true.
-    pub fix_vise_ini: bool,
     /// Explicit title prefix override. `Some("")` disables the prefix.
     /// `None` preserves the existing runner INI's prefix.
     pub custom_song_prefix: Option<String>,
@@ -708,7 +683,6 @@ pub struct ViseIniPlan {
     pub path: Option<String>,
     pub present: bool,
     pub enable_plugin_watch: Option<bool>,
-    pub will_modify: bool,
     pub status: String,
     pub warning: Option<String>,
 }
@@ -765,7 +739,6 @@ pub struct InstallState {
     pub removed: Vec<String>,
     pub prefix: Option<String>,
     pub prefix_preserved: bool,
-    pub vise_ini_changed: bool,
     pub warnings: Vec<String>,
 }
 
@@ -925,7 +898,6 @@ struct PreparedInstall {
     prefix: Option<String>,
     prefix_preserved: bool,
     vise_plan: ViseIniPlan,
-    vise_new_text: Option<String>,
     diffs: Vec<InstallFileDiff>,
     remove_files: Vec<String>,
     locked_files: Vec<String>,
@@ -937,53 +909,37 @@ fn bundle_ini_text(bundle: &BundleInfo) -> Result<String> {
     fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))
 }
 
-fn plan_vise_ini(
-    runner_root: &Path,
-    fix_vise_ini: bool,
-) -> Result<(ViseIniPlan, Option<String>)> {
+fn plan_vise_ini(runner_root: &Path) -> Result<ViseIniPlan> {
     let path = runner_root.join("vise.ini");
     if !path.is_file() {
-        let plan = ViseIniPlan {
+        return Ok(ViseIniPlan {
             path: Some(path.to_string_lossy().into_owned()),
             present: false,
             enable_plugin_watch: None,
-            will_modify: false,
             status: "ok".to_string(),
             warning: None,
-        };
-        return Ok((plan, None));
+        });
     }
     let raw = fs::read_to_string(&path)
         .with_context(|| format!("cannot read {}", path.display()))?;
     let value = parse_vise_flag(&raw);
-    let (will_modify, status, warning, new_text) = match value {
-        Some(false) => (false, "ok", None, None),
-        Some(true) if fix_vise_ini => (
-            true,
-            "fixed",
-            None,
-            Some(set_vise_plugin_watch_false(&raw)),
-        ),
+    let (status, warning) = match value {
         Some(true) => (
-            false,
-            "enabled_requires_consent",
+            "warning",
             Some(
-                "vise.ini has enable_plugin_watch = true; this can defer early plugin startup. Enable the fix option to set it to false."
+                "vise.ini has enable_plugin_watch = true. VISE defaults this to false; keep it false so the plugin's early startup hooks run before the game reads its audio config."
                     .to_string(),
             ),
-            None,
         ),
-        None => (false, "ok", None, None),
+        _ => ("ok", None),
     };
-    let plan = ViseIniPlan {
+    Ok(ViseIniPlan {
         path: Some(path.to_string_lossy().into_owned()),
         present: true,
         enable_plugin_watch: value,
-        will_modify,
         status: status.to_string(),
         warning,
-    };
-    Ok((plan, new_text))
+    })
 }
 
 fn prepare_install(
@@ -1042,7 +998,7 @@ fn prepare_install(
         }
     }
 
-    let (vise_plan, vise_new_text) = plan_vise_ini(&runner_root, options.fix_vise_ini)?;
+    let vise_plan = plan_vise_ini(&runner_root)?;
 
     let mut diffs = Vec::new();
     let bundle_rels: BTreeSet<&str> = effective_files.iter().map(|file| file.rel.as_str()).collect();
@@ -1108,14 +1064,6 @@ fn prepare_install(
             locked_files.push(diff.relative_path.clone());
         }
     }
-    if vise_plan.will_modify {
-        if let Ok(target) = safe_target(&runner_root, "vise.ini") {
-            if target.is_file() && probe_file_in_use(&target) {
-                locked_files.push("vise.ini".to_string());
-            }
-        }
-    }
-
     Ok(PreparedInstall {
         bundle,
         runner,
@@ -1126,7 +1074,6 @@ fn prepare_install(
         prefix,
         prefix_preserved,
         vise_plan,
-        vise_new_text,
         diffs,
         remove_files,
         locked_files,
@@ -1222,7 +1169,7 @@ fn restore_backups_after_failure(
 }
 
 /// Install a built bundle into a validated runner folder with backups, prefix
-/// preservation, optional vise.ini consent handling, hash verification and
+/// preservation, vise.ini warning scan, hash verification and
 /// persisted state.
 pub fn install_bundle(
     bundle_dir: &Path,
@@ -1235,7 +1182,7 @@ pub fn install_bundle(
     if !prepared.locked_files.is_empty() {
         let names = prepared.locked_files.join(", ");
         if !options.allow_in_use {
-            bail!("target files are in use ({names}); close the game or runner using them first");
+            bail!("target files are in use ({names}); close the game or game runner using them first");
         }
         warnings.push(format!(
             "installed while target files were in use ({names}); some files may be locked"
@@ -1257,19 +1204,16 @@ pub fn install_bundle(
 
     // Record every pre-existing target file so rollback/uninstall can
     // distinguish new files from files that existed before this install.
-    // Files being replaced/removed (or vise.ini being edited) are copied into
+    // Files being replaced/removed are copied into
     // the backup folder; unchanged pre-existing files only need metadata.
     let mut backup_files = Vec::new();
     let mut backup_rels: BTreeSet<String> = BTreeSet::new();
-    let mut copy_rels: BTreeSet<String> = prepared
+    let copy_rels: BTreeSet<String> = prepared
         .diffs
         .iter()
         .filter(|diff| diff.action == "replace" || diff.action == "remove")
         .map(|diff| diff.relative_path.clone())
         .collect();
-    if prepared.vise_plan.will_modify {
-        copy_rels.insert("vise.ini".to_string());
-    }
     let mut to_backup: Vec<String> = prepared
         .effective_files
         .iter()
@@ -1367,13 +1311,6 @@ pub fn install_bundle(
             }
             prune_empty_parents(&target, &prepared.runner_root);
         }
-        // Edit vise.ini only with explicit consent.
-        if prepared.vise_plan.will_modify {
-            if let Some(text) = &prepared.vise_new_text {
-                let path = prepared.runner_root.join("vise.ini");
-                atomic_write_bytes(&path, text.as_bytes())?;
-            }
-        }
         // Verify every installed file against the bundle manifest hashes.
         for file in &prepared.effective_files {
             let target = safe_target(&prepared.runner_root, &file.rel)?;
@@ -1410,7 +1347,6 @@ pub fn install_bundle(
         removed: prepared.remove_files.clone(),
         prefix: prepared.prefix.clone(),
         prefix_preserved: prepared.prefix_preserved,
-        vise_ini_changed: prepared.vise_plan.will_modify,
         warnings: warnings.clone(),
     };
     let state_path = install_state_path(data_dir);

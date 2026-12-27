@@ -278,7 +278,7 @@ pub fn plan_changes(
         }
         if station.kind == "premixed" && has_songs {
             warnings.push(format!(
-                "{}: premixed station; an extra music wrapper is experimental",
+                "{}: premixed station: custom songs play and rotate normally. Its native pool is one long premixed bank; once reached, it plays through until the game resets radio use (after an idle timeout or save load).",
                 station.folder
             ));
         }

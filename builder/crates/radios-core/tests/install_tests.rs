@@ -99,7 +99,7 @@ fn preview_prefix_backup_install_and_rollback() {
     assert!(plan.remove_count == 0);
     assert!(plan.custom_song_prefix_preserved);
     assert_eq!(plan.custom_song_prefix.as_deref(), Some("~"));
-    assert_eq!(plan.vise_ini.status, "enabled_requires_consent");
+    assert_eq!(plan.vise_ini.status, "warning");
     assert!(plan.vise_ini.warning.is_some());
     assert!(!plan.existing_install);
     for diff in &plan.files {
@@ -117,7 +117,7 @@ fn preview_prefix_backup_install_and_rollback() {
     assert!(report.added >= 1);
     assert!(report.prefix_preserved);
     assert_eq!(report.prefix.as_deref(), Some("~"));
-    assert_eq!(report.vise_ini.status, "enabled_requires_consent");
+    assert_eq!(report.vise_ini.status, "warning");
     assert_eq!(
         fs::read_to_string(runner.join("plugins/extended-radios.ini")).unwrap(),
         "[ui]\ncustom_song_prefix = ~\n"
@@ -131,7 +131,7 @@ fn preview_prefix_backup_install_and_rollback() {
         b"FAMILY86-one"
     );
     assert!(runner.join("plugins/extended-radios/banks/song1.awc").is_file());
-    // vise.ini is untouched without explicit consent.
+    // vise.ini is only scanned and warned about; never modified.
     assert_eq!(
         fs::read_to_string(runner.join("vise.ini")).unwrap(),
         "enable_plugin_watch = true\n"
@@ -204,27 +204,24 @@ fn install_prefix_override_vise_consent_remove_stale_and_second_rollback() {
 
     let options = InstallOptions {
         allow_in_use: false,
-        fix_vise_ini: true,
         custom_song_prefix: Some(">>".to_string()),
     };
     let report = install_bundle(&bundle1, &runner, &data, &options).unwrap();
     assert!(report.success);
     assert!(!report.prefix_preserved);
     assert_eq!(report.prefix.as_deref(), Some(">>"));
-    assert_eq!(report.vise_ini.status, "fixed");
+    assert_eq!(report.vise_ini.status, "warning");
     assert_eq!(
         fs::read_to_string(runner.join("plugins/extended-radios.ini")).unwrap(),
         "[ui]\ncustom_song_prefix = >>\n"
     );
+    // The warning scan never modifies vise.ini.
     assert_eq!(
         fs::read_to_string(runner.join("vise.ini")).unwrap(),
-        "[vise]\nenable_plugin_watch = false\n"
-    );
-    let backup1 = PathBuf::from(&report.backup_dir);
-    assert_eq!(
-        fs::read_to_string(backup1.join("vise.ini")).unwrap(),
         "[vise]\nenable_plugin_watch = true\n"
     );
+    let backup1 = PathBuf::from(&report.backup_dir);
+    assert!(!backup1.join("vise.ini").exists());
     assert!(backup1.join("plugins/extended-radios.ini").is_file());
     assert!(runner.join("plugins/extended-radios/banks/old.awc").is_file());
 
@@ -238,7 +235,7 @@ fn install_prefix_override_vise_consent_remove_stale_and_second_rollback() {
             && diff.action == "remove"));
     assert!(preview.custom_song_prefix_preserved);
     assert_eq!(preview.custom_song_prefix.as_deref(), Some(">>"));
-    assert_eq!(preview.vise_ini.status, "ok");
+    assert_eq!(preview.vise_ini.status, "warning");
 
     let report2 = install_bundle(&bundle2, &runner, &data, &InstallOptions::default()).unwrap();
     assert!(report2.success);
@@ -314,7 +311,7 @@ fn runner_detection_rejects_non_runners_and_ambiguity() {
     assert!(paths.contains(&fs::canonicalize(&runner_a).unwrap().to_string_lossy().into_owned()));
     assert!(paths.contains(&fs::canonicalize(&runner_b).unwrap().to_string_lossy().into_owned()));
     let err = pick_runner(&hints).unwrap_err();
-    assert!(format!("{err:#}").contains("multiple runner folders"), "{err:#}");
+    assert!(format!("{err:#}").contains("multiple game runner folders"), "{err:#}");
 
     let single = RunnerHints {
         explicit: vec![runner_a.clone()],
@@ -413,7 +410,6 @@ fn bundle_validation_path_safety_and_zip_export() {
             "removed": [],
             "prefix": null,
             "prefixPreserved": false,
-            "viseIniChanged": false,
             "warnings": []
         }))
         .unwrap(),

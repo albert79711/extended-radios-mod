@@ -567,7 +567,6 @@ export interface ViseIniPlan {
   path: string | null;
   present: boolean;
   enablePluginWatch: boolean | null;
-  willModify: boolean;
   status: string;
   warning: string | null;
 }
@@ -646,7 +645,6 @@ export interface InstallState {
   removed: string[];
   prefix: string | null;
   prefixPreserved: boolean;
-  viseIniChanged: boolean;
   warnings: string[];
 }
 
@@ -711,7 +709,6 @@ export interface ImportAudioArgs {
 export interface InstallUiOptions {
   runnerDir: string | null;
   allowInUse: boolean;
-  fixViseIni: boolean;
   prefixOverride: string | null;
 }
 

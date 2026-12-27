@@ -44,7 +44,7 @@ COMMANDS:
     components        List/download/locate/remove managed media components
     library           Scan/import/remove songs in a library tree
     build             Incremental prepare/analyze + bundle build from a library
-    install           Install a built bundle into a VISE runner with backup
+    install           Install a built bundle into a game runner with backup
     uninstall         Remove installed bundle files and restore backups
     rollback          Restore the last install backup
     export-zip        Zip a built bundle folder for sharing
@@ -162,10 +162,9 @@ build OPTIONS:
 
 install OPTIONS:
     --bundle <DIR>            Built bundle folder
-    --runner <DIR>            VISE runner folder (plugins/ / vise.ini)
+    --runner <DIR>            Game runner folder (plugins/ / vise.ini)
     --data-dir <DIR>          Builder data root for backups/state
     --prefix <TEXT>           Explicit custom title prefix override
-    --fix-vise-ini            Set enable_plugin_watch = false if it is true
     --allow-in-use            Allow install while target files are in use
     --preview                 Print the install diff without changing files
     --json                    Print JSON output
@@ -1291,7 +1290,6 @@ fn cmd_install(args: &[String]) -> Result<()> {
     let mut runner: Option<PathBuf> = None;
     let mut data_dir: Option<PathBuf> = None;
     let mut prefix: Option<String> = None;
-    let mut fix_vise_ini = false;
     let mut allow_in_use = false;
     let mut preview = false;
     let mut json = false;
@@ -1307,7 +1305,6 @@ fn cmd_install(args: &[String]) -> Result<()> {
             "--runner" => runner = Some(PathBuf::from(next_value(args, &mut index, flag)?)),
             "--data-dir" => data_dir = Some(PathBuf::from(next_value(args, &mut index, flag)?)),
             "--prefix" => prefix = Some(next_value(args, &mut index, flag)?),
-            "--fix-vise-ini" => fix_vise_ini = true,
             "--allow-in-use" | "--allow-running" => allow_in_use = true,
             "--preview" => preview = true,
             "--json" => json = true,
@@ -1320,7 +1317,6 @@ fn cmd_install(args: &[String]) -> Result<()> {
     let paths = resolve_data_paths(&data_dir)?;
     let options = InstallOptions {
         allow_in_use,
-        fix_vise_ini,
         custom_song_prefix: prefix,
     };
     if preview {

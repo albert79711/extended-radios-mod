@@ -508,14 +508,27 @@ export default function App() {
   }
 
   const ffmpeg = boot.components.find((component) => component.id === 'ffmpeg');
-  const tabs: { id: AppTab; label: string }[] = [
+  const primaryTabs: { id: AppTab; label: string }[] = [
     { id: 'songs', label: 'Songs' },
     { id: 'library', label: 'Library' },
     { id: 'build', label: 'Build' },
     { id: 'install', label: 'Install' },
+  ];
+  const utilityTabs: { id: AppTab; label: string }[] = [
     { id: 'components', label: 'Components' },
     { id: 'settings', label: 'Settings' },
   ];
+  const renderTab = (item: { id: AppTab; label: string }) => (
+    <button
+      key={item.id}
+      type="button"
+      className={tab === item.id ? 'active' : ''}
+      onClick={() => setTab(item.id)}
+    >
+      {item.label}
+      {item.id === 'build' && build.running ? <span className="tab-dot" /> : null}
+    </button>
+  );
 
   return (
     <div className="app-shell">
@@ -528,36 +541,31 @@ export default function App() {
           </div>
         </div>
         <nav className="tabs main-tabs" aria-label="Builder sections">
-          {tabs.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={tab === item.id ? 'active' : ''}
-              onClick={() => setTab(item.id)}
-            >
-              {item.label}
-              {item.id === 'build' && build.running ? <span className="tab-dot" /> : null}
-            </button>
-          ))}
+          {primaryTabs.map(renderTab)}
         </nav>
-        <div className="header-status">
-          {ffmpeg ? (
+        <div className="header-utility">
+          <div className="header-status">
+            {ffmpeg ? (
+              <span
+                className={componentStatusClass(ffmpeg.status)}
+                title={ffmpeg.statusDetail ?? undefined}
+              >
+                FFmpeg: {componentStatusLabel(ffmpeg.status)}
+              </span>
+            ) : null}
             <span
-              className={componentStatusClass(ffmpeg.status)}
-              title={ffmpeg.statusDetail ?? undefined}
+              className={boot.stock.verified ? 'badge green' : 'badge slate'}
+              title={boot.stock.generatedAt ?? 'Stock files not verified yet'}
             >
-              FFmpeg: {componentStatusLabel(ffmpeg.status)}
+              {boot.stock.verified ? 'Stock verified' : 'Stock unverified'}
             </span>
-          ) : null}
-          <span
-            className={boot.stock.verified ? 'badge green' : 'badge slate'}
-            title={boot.stock.generatedAt ?? 'Stock files not verified yet'}
-          >
-            {boot.stock.verified ? 'Stock verified' : 'Stock unverified'}
-          </span>
-          <span className="badge slate mono" title={boot.paths.root}>
-            portable data
-          </span>
+            <span className="badge slate mono" title={boot.paths.root}>
+              portable data
+            </span>
+          </div>
+          <nav className="tabs main-tabs" aria-label="Builder utilities">
+            {utilityTabs.map(renderTab)}
+          </nav>
         </div>
       </header>
 

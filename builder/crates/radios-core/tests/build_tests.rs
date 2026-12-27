@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use radios_core::build::{BuildRequest, build_library, load_last_build};
 use radios_core::jobs::{BuildEvent, BuildStage};
-use radios_core::library::save_library_assignments;
+use radios_core::library::{ImportOptions, import_audio, save_library_assignments};
 use radios_core::media::CancelToken;
 use radios_core::prepare::PrepareOptions;
 use serde_json::Value;
@@ -333,9 +333,22 @@ fn build_analyzes_unassigned_song_metadata_without_bundling_it() {
     let library = dir.path().join("music");
     fs::create_dir_all(&library).unwrap();
     fixtures::write_test_wav(&library.join("assigned.wav"), 0.4);
-    fixtures::write_test_wav(&library.join("loose.wav"), 0.4);
+    let external = dir.path().join("external");
+    fs::create_dir_all(&external).unwrap();
+    fixtures::write_test_wav(&external.join("loose.wav"), 0.55);
     let data = dir.path().join("data");
     assign(&data, "assigned.wav", &["flash_fm"]);
+    let imported = import_audio(
+        &library,
+        "",
+        &[external.join("loose.wav")],
+        &ImportOptions {
+            allow_talk: false,
+            data_dir: Some(data.clone()),
+        },
+    )
+    .unwrap();
+    assert_eq!(imported.imported.len(), 1);
     let stock = stock_fixture(dir.path());
     let (plugin, ini) = fake_runtime(dir.path());
     let request = BuildRequest {
@@ -369,10 +382,13 @@ fn build_analyzes_unassigned_song_metadata_without_bundling_it() {
     let plan = result.plan.as_ref().unwrap();
     assert_eq!(plan.unassigned.len(), 1);
     assert_eq!(plan.unassigned[0].filename, "loose.wav");
+    assert!(std::path::Path::new(&plan.unassigned[0].relative_path).is_absolute());
 
-    // Unassigned audio gets a metadata sidecar but is not prepared or bundled.
-    let unassigned_meta = library.join("loose.wav.meta.json");
+    // Unassigned referenced audio gets a metadata sidecar beside the original
+    // but is not copied, prepared, or bundled.
+    let unassigned_meta = external.join("loose.wav.meta.json");
     assert!(unassigned_meta.is_file());
+    assert!(!library.join("loose.wav").exists());
     let meta: Value =
         serde_json::from_str(&fs::read_to_string(&unassigned_meta).unwrap()).unwrap();
     assert!(meta["markers"].is_object());
@@ -392,6 +408,69 @@ fn build_analyzes_unassigned_song_metadata_without_bundling_it() {
     assert!(loose.stations.is_empty());
     assert_eq!(loose.status, radios_core::library::SongStatus::Prepared);
     assert!(loose.sidecar.as_ref().is_some_and(|sidecar| sidecar.has_analysis));
+}
+
+#[test]
+fn build_library_builds_referenced_external_source_without_copying_it() {
+    if !fixtures::ffmpeg_available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("music");
+    fs::create_dir_all(&library).unwrap();
+    let external = dir.path().join("external music");
+    fs::create_dir_all(&external).unwrap();
+    fixtures::write_test_wav(&external.join("Referenced Track.wav"), 0.45);
+    let data = dir.path().join("data");
+    let imported = import_audio(
+        &library,
+        "flash_fm",
+        &[external.join("Referenced Track.wav")],
+        &ImportOptions {
+            allow_talk: false,
+            data_dir: Some(data.clone()),
+        },
+    )
+    .unwrap();
+    assert_eq!(imported.imported.len(), 1);
+    let stock = stock_fixture(dir.path());
+    let (plugin, ini) = fake_runtime(dir.path());
+    let request = BuildRequest {
+        library_root: library.clone(),
+        data_dir: data.clone(),
+        out_dir: None,
+        stock_dir: Some(stock),
+        game_dir: None,
+        prepare: PrepareOptions {
+            jobs: 1,
+            ..Default::default()
+        },
+        build: radios_core::native::BuildOptions {
+            plugin: Some(plugin),
+            ini: Some(ini),
+            no_decode: true,
+            jobs: 1,
+            quiet: true,
+            ..Default::default()
+        },
+        keep_history: false,
+    };
+    let result = build_library(&request, None, None);
+    assert!(
+        result.success,
+        "build failed: error={:?} errors={:?}",
+        result.error, result.errors
+    );
+    assert_eq!(result.station_count, 1);
+    assert_eq!(result.song_count, 1);
+    let out_dir = std::path::PathBuf::from(result.out_dir.as_ref().unwrap());
+    let bundle = out_dir.join("plugins/extended-radios");
+    assert!(bundle.join("flash_fm/referenced_track.awc").is_file());
+    // The external source stays in place and the library folder has no copy.
+    assert!(external.join("Referenced Track.wav").is_file());
+    assert!(!library.join("Referenced Track.wav").exists());
+    assert!(external.join("Referenced Track.wav.meta.json").is_file());
+    assert!(data.join("work/prepared/referenced_track.wav").is_file());
 }
 
 #[test]

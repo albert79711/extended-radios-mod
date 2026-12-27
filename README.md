@@ -115,15 +115,20 @@ and writes more log lines. It can add work on the audio thread.
 
 ## Add and prepare songs
 
-The app stores songs as loose files in one music folder. Supported formats are
-`.mp3`, `.flac`, `.wav`, `.ogg`, `.opus`, `.m4a`, and `.aac`. The app copies
-songs into that folder. It does not overwrite existing files or change your
-originals.
+Songs can live directly in one music folder as loose files. Supported formats
+are `.mp3`, `.flac`, `.wav`, `.ogg`, `.opus`, `.m4a`, and `.aac`.
 
-Use the **Songs** page to assign songs to stations. A song can belong to one
-station or several stations at the same time. Hidden venue stations appear in
-the same station list. A shared song produces one native song record and one
-AWC file; each assigned station pool references that same slot.
+Imports on the **Songs** page reference source files in place. The app does not
+copy the audio. It stores paths and assignments in its data folder and writes
+only small metadata sidecars. Original files stay untouched and are never
+deleted when a library entry is removed. Importing identical content from
+another path or station reuses the existing library entry instead of creating
+a duplicate; a cheap cached content fingerprint identifies matches.
+
+Use **Songs** to assign songs to stations. A song can belong to one station or
+several stations at the same time. Hidden venue stations appear in the same
+station list. A shared song produces one native song record and one AWC file;
+each assigned station pool references that same slot.
 
 The **Stock sharing** view on the Songs page reads the cached native stock
 verification report and lists stock recordings that appear in more than one

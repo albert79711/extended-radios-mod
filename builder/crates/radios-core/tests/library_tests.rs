@@ -244,12 +244,12 @@ fn scan_derives_built_and_installed_from_last_build_and_install_state() {
 }
 
 #[test]
-fn import_copies_flat_without_overwrite_and_assigns_station() {
+fn import_references_audio_in_place_and_dedupes_by_content() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("music");
     let data = dir.path().join("data");
     fs::create_dir_all(&root).unwrap();
-    write_audio(&root.join("Song.wav"), b"original");
+    write_audio(&root.join("existing.wav"), b"existing-audio");
 
     let source_dir = dir.path().join("incoming");
     fs::create_dir_all(source_dir.join("nested")).unwrap();
@@ -262,14 +262,15 @@ fn import_copies_flat_without_overwrite_and_assigns_station() {
     let nested_meta = source_dir.join("nested").join("Other.meta");
     fs::write(&nested_meta, "{\"title\":\"Nested\"}").unwrap();
 
+    let options = ImportOptions {
+        allow_talk: false,
+        data_dir: Some(data.clone()),
+    };
     let result = import_audio(
         &root,
         "flash_fm",
         &[source.clone(), source_dir.clone()],
-        &ImportOptions {
-            allow_talk: false,
-            data_dir: Some(data.clone()),
-        },
+        &options,
     )
     .unwrap();
     assert!(result.errors.is_empty(), "{:?}", result.errors);
@@ -280,90 +281,103 @@ fn import_copies_flat_without_overwrite_and_assigns_station() {
         .iter()
         .find(|item| item.source.ends_with("Song.wav"))
         .unwrap();
-    assert!(first.renamed);
-    assert!(first.destination.ends_with("Song (2).wav"));
+    assert!(!first.renamed);
+    assert_eq!(first.destination, fs::canonicalize(&source).unwrap().to_string_lossy());
+    assert!(Path::new(&first.relative_path).is_absolute());
     assert_eq!(first.stations, vec!["flash_fm"]);
-    assert_eq!(fs::read(&first.destination).unwrap(), b"new-copy");
+    assert_eq!(first.sidecar.as_deref(), Some(source_dir.join("Song.meta").to_string_lossy().as_ref()));
+    // No audio or sidecar copy is created in the library folder.
     assert_eq!(fs::read(&source).unwrap(), b"new-copy");
-    assert_eq!(fs::read(root.join("Song.wav")).unwrap(), b"original");
-    let copied_meta = root.join("Song (2).wav.meta.json");
-    assert_eq!(fs::read_to_string(&copied_meta).unwrap(), sidecar_text);
-    assert_eq!(
-        fs::read_to_string(source_dir.join("Song.meta")).unwrap(),
-        sidecar_text
-    );
-
+    assert!(!root.join("Song.wav").exists());
+    assert!(!root.join("Song.wav.meta.json").exists());
     let other = result
         .imported
         .iter()
         .find(|item| item.source.ends_with("Other.mp3"))
         .unwrap();
-    assert!(root.join("Other.mp3").is_file());
-    assert!(root.join("Other.mp3.meta.json").is_file());
-    assert_eq!(
-        result
-            .imported
-            .iter()
-            .filter(|item| item.source.ends_with("Other.mp3"))
-            .count(),
-        1
-    );
-    assert_eq!(other.relative_path, "Other.mp3");
+    assert_eq!(other.relative_path, fs::canonicalize(&nested).unwrap().to_string_lossy());
     assert_eq!(other.stations, vec!["flash_fm"]);
+    assert!(!root.join("Other.mp3").exists());
 
     let assignments = load_library_assignments(&data).unwrap();
-    assert_eq!(assignments.get("Other.mp3").unwrap(), &vec!["flash_fm".to_string()]);
+    assert!(!assignments.contains_key("existing.wav"));
+    assert_eq!(
+        assignments.get(&first.relative_path).unwrap(),
+        &vec!["flash_fm".to_string()]
+    );
 
-    // A second import of the same filename gets another non-overlapping name.
-    let source2 = dir.path().join("Song.wav");
-    fs::write(&source2, b"third-copy").unwrap();
-    let second = import_audio(
-        &root,
-        "flash_fm",
-        &[source2],
-        &ImportOptions {
-            allow_talk: false,
-            data_dir: Some(data.clone()),
-        },
-    )
-    .unwrap();
+    // Importing the same source into another station shares the existing entry.
+    let second = import_audio(&root, "back_country", &[source.clone()], &options).unwrap();
     assert_eq!(second.imported.len(), 1);
-    assert!(second.imported[0].destination.ends_with("Song (3).wav"));
-    assert_eq!(fs::read(root.join("Song (3).wav")).unwrap(), b"third-copy");
+    assert_eq!(second.imported[0].relative_path, first.relative_path);
+    assert_eq!(second.imported[0].stations, vec!["flash_fm", "back_country"]);
+    let assignments = load_library_assignments(&data).unwrap();
+    assert_eq!(assignments.len(), 2);
 
-    // Loose import without a station keeps the song unassigned.
-    let loose = dir.path().join("Loose.flac");
-    fs::write(&loose, b"loose").unwrap();
-    let loose_result = import_audio(
-        &root,
-        "",
-        &[loose],
-        &ImportOptions {
-            allow_talk: false,
-            data_dir: Some(data.clone()),
-        },
+    // Different path/name with identical bytes reuses the same content entry.
+    let duplicate = dir.path().join("Clone - Same Song.wav");
+    fs::copy(&source, &duplicate).unwrap();
+    let third = import_audio(&root, "wwfm", &[duplicate.clone()], &options).unwrap();
+    assert_eq!(third.imported.len(), 1);
+    assert_eq!(third.imported[0].relative_path, first.relative_path);
+    assert!(third.imported[0].stations.contains(&"wwfm".to_string()));
+    assert_eq!(load_library_assignments(&data).unwrap().len(), 2);
+    assert!(load_library_assignments(&data)
+        .unwrap()
+        .get(&first.relative_path)
+        .unwrap()
+        .contains(&"wwfm".to_string()));
+    let fingerprints: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(data.join("library-fingerprints.json")).unwrap(),
     )
     .unwrap();
+    assert!(fingerprints["fingerprints"]
+        .as_object()
+        .unwrap()
+        .contains_key(&first.relative_path));
+
+    // Importing a root-managed song keeps its relative path and does not copy.
+    let existing = import_audio(&root, "flash_fm", &[root.join("existing.wav")], &options).unwrap();
+    assert_eq!(existing.imported.len(), 1);
+    assert_eq!(existing.imported[0].relative_path, "existing.wav");
+    assert_eq!(existing.imported[0].destination, root.join("existing.wav").to_string_lossy());
+
+    // Unassigned import keeps a reference entry with no station list.
+    let loose = dir.path().join("Loose.flac");
+    fs::write(&loose, b"loose-audio").unwrap();
+    let loose_result = import_audio(&root, "", &[loose.clone()], &options).unwrap();
     assert_eq!(loose_result.imported.len(), 1);
     assert!(loose_result.station.is_none());
     assert!(loose_result.imported[0].stations.is_empty());
-    assert!(!load_library_assignments(&data)
+    let loose_key = loose_result.imported[0].relative_path.clone();
+    assert!(load_library_assignments(&data)
         .unwrap()
-        .contains_key("Loose.flac"));
+        .get(&loose_key)
+        .unwrap()
+        .is_empty());
+    assert!(!root.join("Loose.flac").exists());
+
+    // Scanning exposes the referenced songs and their station memberships.
+    let snapshot = scan_library_with_data(&root, Some(&data)).unwrap();
+    let shared = snapshot
+        .songs
+        .iter()
+        .find(|song| song.relative_path == first.relative_path)
+        .unwrap();
+    assert_eq!(shared.title.as_deref(), Some("Imported Title"));
+    assert_eq!(shared.stations, vec!["flash_fm", "back_country", "wwfm"]);
+    assert_eq!(shared.filename, "Song.wav");
+    let loose_song = snapshot
+        .songs
+        .iter()
+        .find(|song| song.filename == "Loose.flac")
+        .unwrap();
+    assert!(loose_song.stations.is_empty());
 
     // Explicit unsupported extension is rejected in errors.
     let bad = dir.path().join("notes.txt");
     fs::write(&bad, "not audio").unwrap();
-    let rejected = import_audio(
-        &root,
-        "flash_fm",
-        &[bad],
-        &ImportOptions {
-            allow_talk: false,
-            data_dir: Some(data.clone()),
-        },
-    )
-    .unwrap();
+    let rejected = import_audio(&root, "flash_fm", &[bad], &options).unwrap();
     assert!(rejected.imported.is_empty());
     assert_eq!(rejected.errors.len(), 1);
     assert!(rejected.errors[0].reason.contains("unsupported"));

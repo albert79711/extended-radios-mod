@@ -383,8 +383,8 @@ fn prune_prepared_tree(prepared_root: &Path, planned: &[PlanSong]) -> Result<()>
         if song.action == PlanAction::Error {
             continue;
         }
-        allowed.insert(song.filename.clone());
-        let audio_path = prepared_root.join(&song.filename);
+        allowed.insert(song.prepared_filename.clone());
+        let audio_path = prepared_root.join(&song.prepared_filename);
         for candidate in sidecar::candidates(&audio_path) {
             if let Some(name) = candidate.file_name() {
                 allowed.insert(name.to_string_lossy().into_owned());
@@ -556,7 +556,7 @@ fn prepare_stage(
                         );
                     }
                     let source = root_ref.join(&song.relative_path);
-                    let destination = prepared_ref.join(&song.filename);
+                    let destination = prepared_ref.join(&song.prepared_filename);
                     let preparation = (|| -> Result<prepare::PrepareFileResult> {
                         if let Some(parent) = destination.parent() {
                             fs::create_dir_all(parent).with_context(|| {
@@ -568,10 +568,11 @@ fn prepare_stage(
                                 let _ = fs::remove_file(&candidate);
                             }
                         }
-                        prepare::process_one(
+                        prepare::process_one_named(
                             &source,
                             prepared_ref,
                             "",
+                            Some(&song.prepared_filename),
                             options_ref,
                             target_lufs,
                             target_tp,
@@ -827,7 +828,7 @@ fn analyze_song_task(
     }
 
     let source = root.join(&song.relative_path);
-    let destination = prepared_root.join(&song.filename);
+    let destination = prepared_root.join(&song.prepared_filename);
     let _ = sidecar::migrate_legacy_to_canonical(&source);
     let _ = sidecar::migrate_legacy_to_canonical(&destination);
     let meta_path = sidecar::canonical(&destination);
@@ -1035,7 +1036,7 @@ fn analyze_song_task(
             .or_else(|| song.sidecar_sha256.clone());
         let entry = PrepareCacheEntry {
             relative_path: song.relative_path.clone(),
-            filename: song.filename.clone(),
+            filename: song.prepared_filename.clone(),
             leaf: song.leaf.clone(),
             source_sha256: source_hash.clone(),
             source_size: song.source_size,
@@ -1600,7 +1601,9 @@ fn materialize_prepared_tree(
         if song.action == PlanAction::Error {
             continue;
         }
-        let entry = memberships.entry(song.filename.clone()).or_default();
+        let entry = memberships
+            .entry(song.prepared_filename.clone())
+            .or_default();
         if !entry.iter().any(|folder| folder == &song.station_folder) {
             entry.push(song.station_folder.clone());
         }

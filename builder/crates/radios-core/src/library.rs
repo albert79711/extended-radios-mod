@@ -8,12 +8,14 @@
 //! prepare/build tools: `.mp3`, `.flac`, `.wav`, `.ogg`, `.opus`, `.m4a`, `.aac`.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 
 use crate::analysis::MINIMAL_META_GENERATOR;
 use crate::catalog::{self, CatalogStation};
@@ -48,7 +50,129 @@ pub fn assignments_path(data_dir: &Path) -> PathBuf {
 }
 
 fn normalize_song_key(key: &str) -> String {
-    key.replace('\\', "/").trim_start_matches('/').to_string()
+    let replaced = key.replace('\\', "/");
+    if replaced.starts_with('/') {
+        replaced
+    } else {
+        replaced.trim_start_matches('/').to_string()
+    }
+}
+
+pub fn is_reference_key(key: &str) -> bool {
+    let path = Path::new(key);
+    path.is_absolute()
+}
+
+pub fn prepared_storage_name(filename: &str, leaf: &str) -> String {
+    let extension = Path::new(filename)
+        .extension()
+        .map(|value| value.to_string_lossy().into_owned())
+        .filter(|value| !value.is_empty());
+    match extension {
+        Some(ext) => format!("{leaf}.{ext}"),
+        None => leaf.to_string(),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileFingerprint {
+    pub size: u64,
+    pub modified_ns: Option<u64>,
+    pub hash: String,
+}
+
+fn fingerprints_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("library-fingerprints.json")
+}
+
+fn load_fingerprints(data_dir: &Path) -> BTreeMap<String, FileFingerprint> {
+    let path = fingerprints_path(data_dir);
+    let Ok(raw) = fs::read_to_string(path) else {
+        return BTreeMap::new();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&raw) else {
+        return BTreeMap::new();
+    };
+    let Some(songs) = value.get("fingerprints").and_then(Value::as_object) else {
+        return BTreeMap::new();
+    };
+    let mut out = BTreeMap::new();
+    for (key, value) in songs {
+        if let Ok(fp) = serde_json::from_value::<FileFingerprint>(value.clone()) {
+            out.insert(normalize_song_key(key), fp);
+        }
+    }
+    out
+}
+
+fn save_fingerprints(
+    data_dir: &Path,
+    fingerprints: &BTreeMap<String, FileFingerprint>,
+) -> Result<()> {
+    let path = fingerprints_path(data_dir);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let text = serde_json::to_string_pretty(&serde_json::json!({
+        "format": "extended-radios.library-fingerprints/1",
+        "fingerprints": fingerprints,
+    }))? + "\n";
+    fs::write(&path, text)
+        .with_context(|| format!("cannot write fingerprints {}", path.display()))
+}
+
+/// Cheap sampled content fingerprint used to detect duplicate imports without
+/// hashing the whole file. Files up to 192 KiB are hashed in full.
+pub fn quick_content_fingerprint(path: &Path) -> Result<FileFingerprint> {
+    const CHUNK: u64 = 64 * 1024;
+    let metadata = fs::metadata(path)
+        .with_context(|| format!("cannot stat {}", path.display()))?;
+    let size = metadata.len();
+    let mut file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    let mut hasher = Sha256::new();
+    hasher.update(size.to_le_bytes());
+    if size <= CHUNK * 3 {
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        hasher.update(&bytes);
+    } else {
+        let middle = (size / 2).saturating_sub(CHUNK / 2);
+        for offset in [0, middle, size - CHUNK] {
+            file.seek(SeekFrom::Start(offset))?;
+            let mut buffer = vec![0u8; CHUNK as usize];
+            file.read_exact(&mut buffer)?;
+            hasher.update(&buffer);
+        }
+    }
+    Ok(FileFingerprint {
+        size,
+        modified_ns: modified_ns(&metadata),
+        hash: hex::encode(hasher.finalize()),
+    })
+}
+
+fn cached_fingerprint(
+    key: &str,
+    path: &Path,
+    cache: &mut BTreeMap<String, FileFingerprint>,
+) -> Result<(FileFingerprint, bool)> {
+    let metadata = fs::metadata(path)
+        .with_context(|| format!("cannot stat {}", path.display()))?;
+    let size = metadata.len();
+    let modified = modified_ns(&metadata);
+    if let Some(existing) = cache.get(key) {
+        if existing.size == size && existing.modified_ns == modified {
+            return Ok((existing.clone(), false));
+        }
+    }
+    let fingerprint = FileFingerprint {
+        size,
+        modified_ns: modified,
+        hash: quick_content_fingerprint(path)?.hash,
+    };
+    cache.insert(normalize_song_key(key), fingerprint.clone());
+    Ok((fingerprint, true))
 }
 
 fn normalize_station_list(stations: &[String]) -> Vec<String> {
@@ -90,9 +214,7 @@ pub fn load_library_assignments(data_dir: &Path) -> Result<BTreeMap<String, Vec<
                 .map(str::to_string)
                 .collect::<Vec<_>>(),
         );
-        if !stations.is_empty() {
-            out.insert(normalize_song_key(key), stations);
-        }
+        out.insert(normalize_song_key(key), stations);
     }
     Ok(out)
 }
@@ -108,10 +230,7 @@ pub fn save_library_assignments(
     }
     let mut normalized = BTreeMap::new();
     for (key, stations) in songs {
-        let stations = normalize_station_list(stations);
-        if !stations.is_empty() {
-            normalized.insert(normalize_song_key(key), stations);
-        }
+        normalized.insert(normalize_song_key(key), normalize_station_list(stations));
     }
     let file = AssignmentsFile {
         format: ASSIGNMENTS_FORMAT.to_string(),
@@ -571,13 +690,12 @@ fn prepared_song_path(data_dir: &Path, relative_path: &str) -> PathBuf {
 fn derive_status(
     data_dir: Option<&Path>,
     relative_path: &str,
-    filename: &str,
+    prepared_name: &str,
     size: u64,
     modified_ns: Option<u64>,
     stations: &[String],
     sidecar: Option<&SidecarMeta>,
 ) -> (SongStatus, Option<String>) {
-    let _ = filename;
     if let Some(sidecar) = sidecar {
         if !sidecar.valid {
             return (
@@ -613,7 +731,7 @@ fn derive_status(
             return (SongStatus::Built, None);
         }
     }
-    let has_prepared = prepared_song_path(data, relative_path).is_file();
+    let has_prepared = prepared_song_path(data, prepared_name).is_file();
     match sidecar {
         None => {
             if has_prepared {
@@ -820,21 +938,40 @@ pub fn scan_library_with_data(
         None => BTreeMap::new(),
     };
 
-    let mut audio_files: Vec<PathBuf> = Vec::new();
+    let mut audio_files: Vec<(String, PathBuf)> = Vec::new();
     for entry in fs::read_dir(&root)
         .with_context(|| format!("cannot read library root {}", root.display()))?
         .flatten()
     {
         let path = entry.path();
         if path.is_file() && is_supported_audio(&path) {
-            audio_files.push(path);
+            let key = relative_unix(&path, &root);
+            audio_files.push((key, path));
         }
     }
-    audio_files.sort_by(|a, b| lower_name(a).cmp(&lower_name(b)));
+    // Reference imports keep their source audio outside the library root; the
+    // assignment store records their absolute paths.
+    for key in assignments.keys() {
+        if !is_reference_key(key) {
+            continue;
+        }
+        let path = PathBuf::from(key);
+        if path.is_file()
+            && is_supported_audio(&path)
+            && !audio_files.iter().any(|(existing, _)| existing == key)
+        {
+            audio_files.push((key.clone(), path));
+        }
+    }
+    audio_files.sort_by(|a, b| {
+        lower_name(&a.1)
+            .cmp(&lower_name(&b.1))
+            .then_with(|| a.0.cmp(&b.0))
+    });
 
     let mut taken: HashSet<String> = HashSet::new();
     let mut songs: Vec<LibrarySong> = Vec::new();
-    for audio in audio_files {
+    for (relative_path, audio) in audio_files {
         let filename = audio
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -858,7 +995,7 @@ pub fn scan_library_with_data(
             fs::metadata(&audio).with_context(|| format!("cannot stat {}", audio.display()))?;
         let size = metadata.len();
         let modified = modified_ns(&metadata);
-        let relative_path = relative_unix(&audio, &root);
+        let prepared_name = prepared_storage_name(&filename, &leaf);
         let stations = assignments
             .get(&relative_path)
             .cloned()
@@ -870,7 +1007,7 @@ pub fn scan_library_with_data(
         let (status, status_detail) = derive_status(
             data_dir,
             &relative_path,
-            &filename,
+            &prepared_name,
             size,
             modified,
             &stations,
@@ -1642,7 +1779,11 @@ pub fn set_song_assignments(
     }
     let mut assignments = load_library_assignments(data_dir)?;
     if resolved.is_empty() {
-        assignments.remove(&relative);
+        if relative.starts_with('/') || Path::new(&relative).is_absolute() {
+            assignments.insert(relative, Vec::new());
+        } else {
+            assignments.remove(&relative);
+        }
     } else {
         assignments.insert(relative, resolved.clone());
     }
@@ -1691,7 +1832,7 @@ pub fn update_song_assignments(
                 remove_key = entry.is_empty();
             }
         }
-        if remove_key {
+        if remove_key && !is_reference_key(&relative) {
             assignments.remove(&relative);
         }
         outcome.updated_songs += 1;
@@ -1724,7 +1865,13 @@ pub fn clear_song_assignments(
             }
         };
         let relative = song_relative_path(library_root, &audio);
-        if assignments.remove(&relative).is_some() {
+        if is_reference_key(&relative) {
+            if assignments.contains_key(&relative) {
+                assignments.insert(relative, Vec::new());
+                outcome.updated_songs += 1;
+                changed = true;
+            }
+        } else if assignments.remove(&relative).is_some() {
             outcome.updated_songs += 1;
             changed = true;
         }
@@ -1735,10 +1882,19 @@ pub fn clear_song_assignments(
     Ok(outcome)
 }
 
-/// Copy audio files (and matching sidecars) into the flat library root
-/// without overwriting. Folder sources are scanned recursively; source files
-/// are never modified or removed. When a station is given, the imported songs
-/// are assigned to that station. Talk stations are rejected by default.
+fn library_song_path(root: &Path, key: &str) -> PathBuf {
+    if is_reference_key(key) {
+        PathBuf::from(key)
+    } else {
+        root.join(key)
+    }
+}
+
+/// Reference audio files in place without copying them. Folder sources are
+/// scanned recursively; source files are never modified or removed. Duplicate
+/// content (detected with a cheap sampled fingerprint) reuses the existing
+/// library entry. When a station is given, the song is assigned there. Talk
+/// stations are rejected by default.
 pub fn import_audio(
     library_root: &Path,
     station_query: &str,
@@ -1799,11 +1955,10 @@ pub fn import_audio(
             continue;
         }
         if source.is_dir() {
-            let before = tasks.len();
             let mut collected = Vec::new();
             let mut skipped = Vec::new();
             collect_folder_audio(source, &mut collected, &mut skipped)?;
-            if collected.is_empty() && before == tasks.len() {
+            if collected.is_empty() {
                 result.skipped.push(ImportIssue {
                     source: source.to_string_lossy().into_owned(),
                     reason: "no supported audio files found in folder".to_string(),
@@ -1831,11 +1986,28 @@ pub fn import_audio(
         }
     }
 
-    let mut assignments = match (&options.data_dir, &station) {
-        (Some(data_dir), Some(_)) => Some(load_library_assignments(data_dir)?),
-        _ => None,
+    let mut assignments = match &options.data_dir {
+        Some(data_dir) => load_library_assignments(data_dir)?,
+        None => BTreeMap::new(),
+    };
+    let mut fingerprints = match &options.data_dir {
+        Some(data_dir) => load_fingerprints(data_dir),
+        None => BTreeMap::new(),
     };
     let mut assignments_changed = false;
+    let mut fingerprints_changed = false;
+    let mut known_keys: Vec<String> = assignments.keys().cloned().collect();
+    if let Ok(entries) = fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() && is_supported_audio(&path) {
+                let key = relative_unix(&path, &root);
+                if !known_keys.contains(&key) {
+                    known_keys.push(key);
+                }
+            }
+        }
+    }
 
     for source in tasks {
         let canonical_source = fs::canonicalize(&source).unwrap_or_else(|_| source.clone());
@@ -1846,64 +2018,96 @@ pub fn import_audio(
             });
             continue;
         }
-        let filename = source
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let (destination, renamed) = unique_destination(&root, &filename);
-        if let (Ok(a), Ok(b)) = (fs::canonicalize(&source), fs::canonicalize(&destination)) {
-            if a == b {
-                result.skipped.push(ImportIssue {
-                    source: source.to_string_lossy().into_owned(),
-                    reason: "source is already the destination file".to_string(),
-                });
-                continue;
-            }
+        let source_key = if canonical_source.starts_with(&root) {
+            relative_unix(&canonical_source, &root)
+        } else {
+            normalize_song_key(&canonical_source.to_string_lossy())
+        };
+        let (source_fp, source_fp_changed) =
+            match cached_fingerprint(&source_key, &canonical_source, &mut fingerprints) {
+                Ok(value) => value,
+                Err(err) => {
+                    result.errors.push(ImportIssue {
+                        source: source.to_string_lossy().into_owned(),
+                        reason: format!("cannot read audio content: {err:#}"),
+                    });
+                    continue;
+                }
+            };
+        if source_fp_changed {
+            fingerprints_changed = true;
         }
-        if let Err(err) = fs::copy(&source, &destination) {
-            result.errors.push(ImportIssue {
-                source: source.to_string_lossy().into_owned(),
-                reason: format!("copy failed: {err}"),
-            });
-            continue;
-        }
-        let mut sidecar_dest: Option<PathBuf> = None;
-        if let Some(source_sidecar) = sidecar::find(&source) {
-            let target_meta = sidecar::canonical(&destination);
-            if !target_meta.exists() {
-                match fs::copy(&source_sidecar, &target_meta) {
-                    Ok(_) => sidecar_dest = Some(target_meta),
-                    Err(err) => {
-                        result.errors.push(ImportIssue {
-                            source: source_sidecar.to_string_lossy().into_owned(),
-                            reason: format!("sidecar copy failed: {err}"),
-                        });
-                    }
+
+        let mut target_key: Option<String> = None;
+        if assignments.contains_key(&source_key)
+            || (!is_reference_key(&source_key) && root.join(&source_key).is_file())
+        {
+            target_key = Some(source_key.clone());
+        } else {
+            for key in &known_keys {
+                if key == &source_key {
+                    continue;
+                }
+                let candidate = library_song_path(&root, key);
+                if !candidate.is_file() || !is_supported_audio(&candidate) {
+                    continue;
+                }
+                let Ok((candidate_fp, changed)) =
+                    cached_fingerprint(key, &candidate, &mut fingerprints)
+                else {
+                    continue;
+                };
+                if changed {
+                    fingerprints_changed = true;
+                }
+                if candidate_fp.size == source_fp.size && candidate_fp.hash == source_fp.hash {
+                    target_key = Some(key.clone());
+                    break;
                 }
             }
         }
-        let relative_path = relative_unix(&destination, &root);
+        let key = match target_key {
+            Some(key) => key,
+            None => {
+                let key = source_key;
+                assignments.entry(key.clone()).or_default();
+                known_keys.push(key.clone());
+                fingerprints.insert(key.clone(), source_fp.clone());
+                assignments_changed = true;
+                fingerprints_changed = true;
+                key
+            }
+        };
+        let destination = library_song_path(&root, &key);
         let mut imported_stations: Vec<String> = Vec::new();
-        if let (Some(station), Some(map)) = (&station, assignments.as_mut()) {
-            let entry = map.entry(relative_path.clone()).or_default();
+        if let Some(station) = &station {
+            let entry = assignments.entry(key.clone()).or_default();
             if !entry.iter().any(|item| item == &station.folder) {
                 entry.push(station.folder.clone());
                 assignments_changed = true;
             }
             imported_stations = entry.clone();
+        } else if !assignments.contains_key(&key) {
+            assignments.insert(key.clone(), Vec::new());
+            assignments_changed = true;
         }
+        let sidecar = sidecar::find(&destination)
+            .map(|path| path.to_string_lossy().into_owned());
         result.imported.push(ImportedFile {
             source: source.to_string_lossy().into_owned(),
             destination: destination.to_string_lossy().into_owned(),
-            relative_path,
-            sidecar: sidecar_dest.map(|path| path.to_string_lossy().into_owned()),
-            renamed,
+            relative_path: key,
+            sidecar,
+            renamed: false,
             stations: imported_stations,
         });
     }
-    if assignments_changed {
-        if let (Some(data_dir), Some(map)) = (&options.data_dir, &assignments) {
-            save_library_assignments(data_dir, map)?;
+    if let Some(data_dir) = &options.data_dir {
+        if assignments_changed {
+            save_library_assignments(data_dir, &assignments)?;
+        }
+        if fingerprints_changed {
+            save_fingerprints(data_dir, &fingerprints)?;
         }
     }
     Ok(result)
@@ -2111,9 +2315,6 @@ pub fn find_song_in_library(library_root: &Path, query: &str) -> Result<PathBuf>
     };
     if direct.is_file() && is_supported_audio(&direct) {
         let canonical = fs::canonicalize(&direct).unwrap_or(direct);
-        if !canonical.starts_with(&root) {
-            bail!("song path escapes library root: {}", canonical.display());
-        }
         return Ok(canonical);
     }
     let wanted_name = query.replace('\\', "/");
@@ -2291,9 +2492,6 @@ pub fn remove_song(
         bail!("song not found: {}", absolute.display());
     }
     let canonical = fs::canonicalize(&absolute).unwrap_or(absolute);
-    if !canonical.starts_with(&root) {
-        bail!("song path escapes library root: {}", canonical.display());
-    }
     let relative = canonical
         .strip_prefix(&root)
         .map(|path| path.to_path_buf())
@@ -2312,6 +2510,27 @@ pub fn remove_song(
         Some(dir) => Some(dir),
         None => DataPaths::resolve().ok().map(|paths| paths.root),
     };
+    if !canonical.starts_with(&root) {
+        // External reference import: remove only the library reference. Do not
+        // delete the user's source audio or sidecar.
+        if let Some(data_dir) = &data_dir {
+            let key = normalize_song_key(&canonical.to_string_lossy());
+            let mut map = load_library_assignments(data_dir).unwrap_or_default();
+            if map.remove(&key).is_some() || map.remove(&song_relative).is_some() {
+                let _ = save_library_assignments(data_dir, &map);
+            }
+            let mut fingerprints = load_fingerprints(data_dir);
+            if fingerprints.remove(&key).is_some() {
+                let _ = save_fingerprints(data_dir, &fingerprints);
+            }
+        }
+        return Ok(RemoveOutcome {
+            song: normalize_song_key(&canonical.to_string_lossy()),
+            permanent: false,
+            removed: Vec::new(),
+            trash_dir: None,
+        });
+    }
     let mut removed = Vec::new();
     if options.permanent {
         for file in &files {
@@ -2374,6 +2593,10 @@ fn remove_assignment_for_song(data_dir: &Path, song_relative: &str) {
     }
     if changed {
         let _ = save_library_assignments(data_dir, &map);
+    }
+    let mut fingerprints = load_fingerprints(data_dir);
+    if fingerprints.remove(song_relative).is_some() {
+        let _ = save_fingerprints(data_dir, &fingerprints);
     }
 }
 

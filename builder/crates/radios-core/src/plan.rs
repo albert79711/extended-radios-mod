@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::library::{LibrarySnapshot, scan_library_with_data};
+use crate::library::{LibrarySnapshot, prepared_storage_name, scan_library_with_data};
 use crate::prepare::{PrepareOptions, TargetValue, is_minimal_meta, meta_candidates};
 
 pub const PLAN_FORMAT: &str = "extended-radios.build-plan/1";
@@ -42,6 +42,8 @@ pub struct PlanSong {
     pub station_name: String,
     pub relative_path: String,
     pub filename: String,
+    #[serde(default)]
+    pub prepared_filename: String,
     pub leaf: String,
     pub source_size: u64,
     pub source_modified_ns: Option<u64>,
@@ -282,7 +284,8 @@ pub fn plan_changes(
         }
         for song in &station.songs {
             let source = root.join(&song.relative_path);
-            let prepared_audio = prepared_root.join(&song.filename);
+            let prepared_name = prepared_storage_name(&song.filename, &song.leaf);
+            let prepared_audio = prepared_root.join(&prepared_name);
             let prepared_audio_exists = prepared_audio.is_file();
             let prepared_meta = crate::sidecar::find(&prepared_audio)
                 .unwrap_or_else(|| crate::sidecar::canonical(&prepared_audio));
@@ -310,6 +313,7 @@ pub fn plan_changes(
                             station_name: station.name.clone(),
                             relative_path: song.relative_path.clone(),
                             filename: song.filename.clone(),
+                            prepared_filename: prepared_name.clone(),
                             leaf: song.leaf.clone(),
                             source_size: song.size,
                             source_modified_ns: song.modified_ns,
@@ -336,6 +340,7 @@ pub fn plan_changes(
                             station_name: station.name.clone(),
                             relative_path: song.relative_path.clone(),
                             filename: song.filename.clone(),
+                            prepared_filename: prepared_name.clone(),
                             leaf: song.leaf.clone(),
                             source_size: song.size,
                             source_modified_ns: song.modified_ns,
@@ -414,6 +419,7 @@ pub fn plan_changes(
                 station_name: station.name.clone(),
                 relative_path: song.relative_path.clone(),
                 filename: song.filename.clone(),
+                prepared_filename: prepared_name.clone(),
                 leaf: song.leaf.clone(),
                 source_size: song.size,
                 source_modified_ns: song.modified_ns,

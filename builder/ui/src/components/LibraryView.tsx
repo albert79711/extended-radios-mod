@@ -833,8 +833,9 @@ export function LibraryView({
         const trash = outcome.trashDirs[0];
         onToast(
           'success',
-          `Moved ${outcome.removedSongs} song${outcome.removedSongs === 1 ? '' : 's'} to trash` +
-            (trash ? `: ${trash}` : '.'),
+          trash
+            ? `Moved ${outcome.removedSongs} song${outcome.removedSongs === 1 ? '' : 's'} to trash: ${trash}`
+            : `Removed ${outcome.removedSongs} referenced song${outcome.removedSongs === 1 ? '' : 's'} from the library.`,
         );
       }
       if (outcome.errors.length > 0) {
@@ -1433,9 +1434,9 @@ export function LibraryView({
                           <>
                             <p>This station has no stock rows or custom songs yet.</p>
                             <p className="muted small">
-                              Drag audio files here or use “Add music…” to copy files into{' '}
-                              <span className="mono">{view.station.folder}</span>. Originals are
-                              never moved or overwritten.
+                              Drag audio files here or use “Add music…” to reference them for{' '}
+                              <span className="mono">{view.station.folder}</span>. Original files
+                              stay in place and are never moved or overwritten.
                             </p>
                           </>
                         ) : unknownNativeCount > 0 && !showUnknownNative && filter !== 'custom' ? (
@@ -1794,8 +1795,9 @@ export function LibraryView({
           onConfirm={() => void removeSelected()}
         >
           <p>
-            <span className="mono">{selectedPath}</span> and its matching sidecar will be moved to
-            the data folder&apos;s trash. Nothing is permanently deleted.
+            <span className="mono">{selectedPath}</span> will be removed from the library. Managed
+            files move to the data folder&apos;s trash; imported source references are detached
+            only and original files are never deleted.
           </p>
         </ConfirmDialog>
       </main>

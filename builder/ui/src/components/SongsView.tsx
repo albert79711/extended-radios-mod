@@ -437,8 +437,9 @@ export function SongsView({
         const trash = outcome.trashDirs[0];
         onToast(
           'success',
-          `Moved ${outcome.removedSongs} song${outcome.removedSongs === 1 ? '' : 's'} to trash` +
-            (trash ? `: ${trash}` : '.'),
+          trash
+            ? `Moved ${outcome.removedSongs} song${outcome.removedSongs === 1 ? '' : 's'} to trash: ${trash}`
+            : `Removed ${outcome.removedSongs} referenced song${outcome.removedSongs === 1 ? '' : 's'} from the library.`,
         );
       }
       if (outcome.errors.length > 0) {
@@ -598,8 +599,8 @@ export function SongsView({
                 ) : null}
               </div>
               <div className="muted small">
-                Loose songs in <span className="mono">{boot.config.sourceDir}</span>. Assign each
-                song to one or more stations; the game plays it from each assigned station.
+                Songs in <span className="mono">{boot.config.sourceDir}</span> and imported source
+                references. Original files stay in place; assign each song to one or more stations.
               </div>
             </div>
             <div className="library-header-actions">
@@ -838,8 +839,8 @@ export function SongsView({
                 </button>
               }
             >
-              Add loose audio files here, then assign them to one or more stations. A single song
-              can be shared by several stations.
+              Add audio files or a folder. Files are referenced in place without copying, then
+              assigned to one or more stations. Identical content reuses the same library entry.
             </EmptyState>
           ) : (
             <table className="data-table songs-table">
@@ -1051,8 +1052,9 @@ export function SongsView({
         onConfirm={() => void bulkRemoveSelected()}
       >
         <p>
-          The selected audio files, metadata sidecars, and station assignments will be removed.
-          Files go to the data folder&apos;s trash; they are not permanently deleted.
+          Station assignments and library entries are removed. Managed files in the library folder
+          move to the data folder&apos;s trash. Imported source references are detached only; your
+          original files are never deleted.
         </p>
       </ConfirmDialog>
 

@@ -19,7 +19,7 @@ The app can:
 
 - browse the embedded stock song catalog and optionally verify it against a
   game folder (`audio.rpf` plus the title executable) or a decoded stock folder;
-- manage a flat music library and import songs by copy;
+- manage a flat music library and import songs as in-place references (with content deduplication);
 - assign songs to one or more stations (including hidden venue stations) on the Songs page; one source song is built as one shared native slot and AWC;
 - edit sidecars, run the Rust analyzer, and build incremental bundles;
 - detect a VISE runner and install, back up, roll back, or export the bundle.

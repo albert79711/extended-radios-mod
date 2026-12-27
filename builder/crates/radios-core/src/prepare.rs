@@ -802,14 +802,42 @@ pub fn process_one(
     tools: &MediaTools,
     cancel: Option<&CancelToken>,
 ) -> Result<PrepareFileResult> {
+    process_one_named(
+        source,
+        target_root,
+        station,
+        None,
+        options,
+        target_lufs,
+        target_tp,
+        tools,
+        cancel,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn process_one_named(
+    source: &Path,
+    target_root: &Path,
+    station: &str,
+    output_name: Option<&str>,
+    options: &PrepareOptions,
+    target_lufs: f64,
+    target_tp: f64,
+    tools: &MediaTools,
+    cancel: Option<&CancelToken>,
+) -> Result<PrepareFileResult> {
     if let Some(token) = cancel {
         if token.is_cancelled() {
             return Err(media::cancelled_error());
         }
     }
-    let file_name = source
-        .file_name()
-        .ok_or_else(|| anyhow!("source audio has no filename: {}", source.display()))?;
+    let file_name = match output_name.filter(|value| !value.is_empty()) {
+        Some(name) => std::ffi::OsStr::new(name),
+        None => source
+            .file_name()
+            .ok_or_else(|| anyhow!("source audio has no filename: {}", source.display()))?,
+    };
     let relative = Path::new(station).join(file_name);
     let destination = target_root.join(&relative);
     if let Some(parent) = destination.parent() {

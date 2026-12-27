@@ -1,22 +1,23 @@
 # Extended Radios music library
 
-This folder is the source tree for the offline radio-library builder. Songs
-are stored as loose audio files directly in this folder. Station membership is
-saved by the builder app, so one song can be assigned to one or several
+This folder is an optional local song folder for the radio-library builder.
+Loose audio files placed here are picked up by the builder app. Station
+membership is saved by the app, so one song can be assigned to one or several
 stations. The folder is ignored by git except for this README.
 
 ## Quick start
 
-1. Add loose audio files to this folder:
+1. Add songs from the builder app's Songs page with Add songs or Add folder, or
+   place loose audio files directly in this folder:
 
    ```text
    library/music/Midnight Drive.mp3
    library/music/Mariposas.mp3
    ```
 
-   In the builder app, open the Songs page and use Add songs. The app copies
-   files into the library root without overwriting existing files. Your
-   originals stay untouched.
+   Imported source files are referenced in place, not copied. Original files
+   stay untouched and are never deleted when a library entry is removed.
+   Identical content imported from another path reuses the existing entry.
 
 2. Assign songs to stations on the Songs page. Select one song and edit its
    stations, or select several songs and add them to or remove them from a

@@ -143,6 +143,7 @@ pub fn run() {
             analyze_song,
             set_song_assignments,
             update_song_assignments,
+            clear_song_assignments,
             remove_song,
             remove_songs,
             delete_song_meta,
@@ -733,6 +734,19 @@ async fn remove_songs(
                 permanent: false,
             },
         ))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn clear_song_assignments(
+    state: State<'_, AppState>,
+    args: BulkPathsArgs,
+) -> CmdResult<library::AssignmentOutcome> {
+    let paths = state.paths.clone();
+    blocking(move || {
+        let root = library_root(&paths)?;
+        library::clear_song_assignments(&root, &paths.root, &args.paths)
     })
     .await
 }

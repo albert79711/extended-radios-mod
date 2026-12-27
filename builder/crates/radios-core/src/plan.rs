@@ -56,6 +56,16 @@ pub struct PlanSong {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct UnassignedSong {
+    pub relative_path: String,
+    pub filename: String,
+    pub leaf: String,
+    pub size: u64,
+    pub modified_ns: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BuildPlan {
     pub format: String,
     pub library_root: String,
@@ -67,6 +77,8 @@ pub struct BuildPlan {
     pub reuse_count: usize,
     pub error_count: usize,
     pub songs: Vec<PlanSong>,
+    #[serde(default)]
+    pub unassigned: Vec<UnassignedSong>,
     pub warnings: Vec<String>,
 }
 
@@ -220,14 +232,22 @@ pub fn plan_changes(
     let mut reuse_count = 0usize;
     let mut error_count = 0usize;
 
-    let unassigned = snapshot
+    let unassigned_songs: Vec<UnassignedSong> = snapshot
         .songs
         .iter()
         .filter(|song| song.stations.is_empty())
-        .count();
-    if unassigned > 0 {
+        .map(|song| UnassignedSong {
+            relative_path: song.relative_path.clone(),
+            filename: song.filename.clone(),
+            leaf: song.leaf.clone(),
+            size: song.size,
+            modified_ns: song.modified_ns,
+        })
+        .collect();
+    if !unassigned_songs.is_empty() {
         warnings.push(format!(
-            "{unassigned} unassigned song(s) skipped; assign them to a station in the Songs view"
+            "{} unassigned song(s) skipped in bundle; metadata is analyzed only",
+            unassigned_songs.len()
         ));
     }
 
@@ -419,6 +439,7 @@ pub fn plan_changes(
         reuse_count,
         error_count,
         songs,
+        unassigned: unassigned_songs,
         warnings,
     })
 }

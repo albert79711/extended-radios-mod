@@ -324,6 +324,77 @@ fn build_library_shares_one_source_song_between_multiple_stations() {
 }
 
 #[test]
+fn build_analyzes_unassigned_song_metadata_without_bundling_it() {
+    if !fixtures::ffmpeg_available() {
+        eprintln!("skipping unassigned analysis smoke: ffmpeg not available");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("music");
+    fs::create_dir_all(&library).unwrap();
+    fixtures::write_test_wav(&library.join("assigned.wav"), 0.4);
+    fixtures::write_test_wav(&library.join("loose.wav"), 0.4);
+    let data = dir.path().join("data");
+    assign(&data, "assigned.wav", &["flash_fm"]);
+    let stock = stock_fixture(dir.path());
+    let (plugin, ini) = fake_runtime(dir.path());
+    let request = BuildRequest {
+        library_root: library.clone(),
+        data_dir: data.clone(),
+        out_dir: None,
+        stock_dir: Some(stock),
+        game_dir: None,
+        prepare: PrepareOptions {
+            jobs: 1,
+            ..Default::default()
+        },
+        build: radios_core::native::BuildOptions {
+            plugin: Some(plugin),
+            ini: Some(ini),
+            no_decode: true,
+            jobs: 1,
+            quiet: true,
+            ..Default::default()
+        },
+        keep_history: false,
+    };
+    let result = build_library(&request, None, None);
+    assert!(
+        result.success,
+        "build failed: error={:?} errors={:?}",
+        result.error, result.errors
+    );
+    assert_eq!(result.station_count, 1);
+    assert_eq!(result.song_count, 1);
+    let plan = result.plan.as_ref().unwrap();
+    assert_eq!(plan.unassigned.len(), 1);
+    assert_eq!(plan.unassigned[0].filename, "loose.wav");
+
+    // Unassigned audio gets a metadata sidecar but is not prepared or bundled.
+    let unassigned_meta = library.join("loose.wav.meta.json");
+    assert!(unassigned_meta.is_file());
+    let meta: Value =
+        serde_json::from_str(&fs::read_to_string(&unassigned_meta).unwrap()).unwrap();
+    assert!(meta["markers"].is_object());
+    assert!(!data.join("work/prepared/loose.wav").exists());
+    assert!(!data.join("work/prepared-tree/flash_fm/loose.wav").exists());
+    let out_dir = std::path::PathBuf::from(result.out_dir.as_ref().unwrap());
+    let bundle = out_dir.join("plugins/extended-radios");
+    assert!(bundle.join("flash_fm/assigned.awc").is_file());
+    assert!(!bundle.join("flash_fm/loose.awc").exists());
+
+    let scanned = radios_core::library::scan_library_with_data(&library, Some(&data)).unwrap();
+    let loose = scanned
+        .songs
+        .iter()
+        .find(|song| song.filename == "loose.wav")
+        .unwrap();
+    assert!(loose.stations.is_empty());
+    assert_eq!(loose.status, radios_core::library::SongStatus::Prepared);
+    assert!(loose.sidecar.as_ref().is_some_and(|sidecar| sidecar.has_analysis));
+}
+
+#[test]
 fn build_library_reports_cancellation_and_writes_summary() {
     let dir = tempfile::tempdir().unwrap();
     let library = dir.path().join("music");

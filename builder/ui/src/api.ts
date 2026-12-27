@@ -62,6 +62,8 @@ export const api = {
     call<string[]>('set_song_assignments', { args: { path, stations } }),
   updateSongAssignments: (paths: string[], station: string, add: boolean) =>
     call<AssignmentOutcome>('update_song_assignments', { args: { paths, station, add } }),
+  clearSongAssignments: (paths: string[]) =>
+    call<AssignmentOutcome>('clear_song_assignments', { args: { paths } }),
   readSongSidecar: (path: string) => call<SongSidecarView>('read_song_sidecar', { path }),
   saveSongSidecar: (path: string, value: unknown) =>
     call<SidecarEdit>('save_song_sidecar', { args: { path, value } }),

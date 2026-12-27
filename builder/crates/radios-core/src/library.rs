@@ -1702,6 +1702,39 @@ pub fn update_song_assignments(
     Ok(outcome)
 }
 
+/// Remove all station assignments from several songs while keeping their audio
+/// and metadata sidecars.
+pub fn clear_song_assignments(
+    library_root: &Path,
+    data_dir: &Path,
+    songs: &[String],
+) -> Result<AssignmentOutcome> {
+    let mut assignments = load_library_assignments(data_dir)?;
+    let mut outcome = AssignmentOutcome::default();
+    let mut changed = false;
+    for query in songs {
+        let audio = match find_song_in_library(library_root, query) {
+            Ok(audio) => audio,
+            Err(err) => {
+                outcome.errors.push(BulkActionIssue {
+                    path: query.clone(),
+                    error: format!("{err:#}"),
+                });
+                continue;
+            }
+        };
+        let relative = song_relative_path(library_root, &audio);
+        if assignments.remove(&relative).is_some() {
+            outcome.updated_songs += 1;
+            changed = true;
+        }
+    }
+    if changed {
+        save_library_assignments(data_dir, &assignments)?;
+    }
+    Ok(outcome)
+}
+
 /// Copy audio files (and matching sidecars) into the flat library root
 /// without overwriting. Folder sources are scanned recursively; source files
 /// are never modified or removed. When a station is given, the imported songs

@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::analysis::{
-    write_analyzed_meta_with_cancel, write_minimal_meta_with_cancel,
+    AnalysisOptions, analyze_file_with_media, analyzed_meta_value, write_analyzed_meta_with_cancel,
+    write_minimal_meta_with_cancel,
 };
 use crate::components;
 use crate::config::{BuilderConfig, DataPaths};
@@ -1259,6 +1260,267 @@ fn analyze_stage(
     Ok(())
 }
 
+fn unassigned_needs_analysis(source: &Path, reanalyze: bool) -> bool {
+    if reanalyze {
+        return true;
+    }
+    let Some(path) = sidecar::find(source) else {
+        return true;
+    };
+    if is_minimal_meta(&path) {
+        return true;
+    }
+    let Ok(Some((_, value))) = crate::library::read_song_sidecar(source) else {
+        return true;
+    };
+    let Some(markers) = value.get("markers").and_then(Value::as_object) else {
+        return true;
+    };
+    let has_beat_map = markers
+        .get("beat_sections")
+        .and_then(Value::as_array)
+        .is_some_and(|items| !items.is_empty())
+        || markers
+            .get("beats")
+            .and_then(Value::as_array)
+            .is_some_and(|items| !items.is_empty())
+        || markers
+            .get("bpm")
+            .and_then(Value::as_f64)
+            .is_some_and(|value| value > 0.0);
+    let has_analysis = value
+        .get("analysis")
+        .and_then(Value::as_object)
+        .is_some_and(|analysis| {
+            analysis
+                .get("bpm_candidates")
+                .and_then(Value::as_array)
+                .is_some_and(|items| !items.is_empty())
+                || analysis
+                    .get("beats_tracked")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|beats| beats > 0)
+        });
+    !(has_beat_map || has_analysis)
+}
+
+/// Analyze metadata for songs that have no station assignment. These songs are
+/// not prepared or included in the bundle.
+fn analyze_unassigned_stage(
+    plan: &BuildPlan,
+    tools: &MediaTools,
+    prepare_opts: &PrepareOptions,
+    sink: Option<&dyn BuildEventSink>,
+    log: &EventLog,
+    cancel: Option<&CancelToken>,
+    acc: &mut Accumulator,
+) -> Result<()> {
+    if !prepare_opts.analyze || plan.unassigned.is_empty() {
+        return Ok(());
+    }
+    let root = PathBuf::from(&plan.library_root);
+    let work: Vec<usize> = plan
+        .unassigned
+        .iter()
+        .enumerate()
+        .filter_map(|(index, song)| {
+            let source = root.join(&song.relative_path);
+            (source.is_file() && unassigned_needs_analysis(&source, prepare_opts.reanalyze))
+                .then_some(index)
+        })
+        .collect();
+    if work.is_empty() {
+        return Ok(());
+    }
+    let total = work.len();
+    let jobs = effective_jobs(prepare_opts.jobs, total);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let completed = std::sync::atomic::AtomicUsize::new(0);
+    let outcomes: Mutex<Vec<(usize, Result<String>)>> = Mutex::new(Vec::new());
+    let work_ref = &work;
+    let root_ref = root.as_path();
+    let next_ref = &next;
+    let completed_ref = &completed;
+    let outcomes_ref = &outcomes;
+    std::thread::scope(|scope| {
+        for _ in 0..jobs {
+            scope.spawn(move || loop {
+                if cancel.is_some_and(CancelToken::is_cancelled) {
+                    break;
+                }
+                let position = next_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if position >= work_ref.len() {
+                    break;
+                }
+                let index = work_ref[position];
+                let song = &plan.unassigned[index];
+                emit(
+                    sink,
+                    log,
+                    BuildEvent::song(
+                        BuildStage::Analyze,
+                        Some("unassigned".to_string()),
+                        song.filename.clone(),
+                        "active",
+                        Some("analyzing metadata".to_string()),
+                        position + 1,
+                        total,
+                    ),
+                );
+                let source = root_ref.join(&song.relative_path);
+                let result = (|| -> Result<String> {
+                    if cancel.is_some_and(CancelToken::is_cancelled) {
+                        bail!("cancelled");
+                    }
+                    let analyzed = analyze_file_with_media(
+                        &source,
+                        &AnalysisOptions::sidecar(),
+                        tools,
+                        cancel,
+                    )?;
+                    let tags = tools.probe_tags_lossy(&source);
+                    let fresh = analyzed_meta_value(&source, &analyzed, &tags);
+                    let edit = crate::library::write_analyzed_sidecar(&source, &fresh)?;
+                    Ok(edit.path)
+                })();
+                let done = completed_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                emit(
+                    sink,
+                    log,
+                    BuildEvent::progress(
+                        BuildStage::Analyze,
+                        done,
+                        total,
+                        Some(song.filename.clone()),
+                    ),
+                );
+                outcomes_ref
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .push((position, result));
+                if cancel.is_some_and(CancelToken::is_cancelled) {
+                    break;
+                }
+            });
+        }
+    });
+    let mut collected = outcomes
+        .into_inner()
+        .unwrap_or_else(|poison| poison.into_inner());
+    collected.sort_by_key(|(position, _)| *position);
+    if cancel.is_some_and(CancelToken::is_cancelled)
+        || collected.iter().any(|(_, result)| {
+            result
+                .as_ref()
+                .is_err_and(|err| is_cancelled(err) || is_cancelled_error(err))
+        })
+    {
+        return Err(crate::media::cancelled_error());
+    }
+    for (position, result) in collected {
+        let index = work[position];
+        let song = &plan.unassigned[index];
+        match result {
+            Ok(path) => {
+                acc.analyzed += 1;
+                acc.sidecars_refreshed += 1;
+                emit(
+                    sink,
+                    log,
+                    BuildEvent::log(
+                        BuildStage::Analyze,
+                        format!("unassigned {}: analyzed metadata ({path})", song.filename),
+                    ),
+                );
+                emit(
+                    sink,
+                    log,
+                    BuildEvent::song(
+                        BuildStage::Analyze,
+                        Some("unassigned".to_string()),
+                        song.filename.clone(),
+                        "analyzed",
+                        Some("unassigned metadata sidecar written".to_string()),
+                        position + 1,
+                        total,
+                    ),
+                );
+            }
+            Err(err) => {
+                let note = format!("analyzer failed: {err:#}");
+                let source = root.join(&song.relative_path);
+                match write_minimal_meta_with_cancel(tools, &source, &source, &note, cancel) {
+                    Ok(path) => {
+                        acc.sidecars_refreshed += 1;
+                        acc.warnings.push(format!(
+                            "unassigned {}: {note}; minimal sidecar written ({})",
+                            song.filename,
+                            path.display()
+                        ));
+                        emit(
+                            sink,
+                            log,
+                            BuildEvent::warning(
+                                BuildStage::Analyze,
+                                note,
+                                Some(song.relative_path.clone()),
+                            ),
+                        );
+                        emit(
+                            sink,
+                            log,
+                            BuildEvent::song(
+                                BuildStage::Analyze,
+                                Some("unassigned".to_string()),
+                                song.filename.clone(),
+                                "minimal",
+                                Some("unassigned minimal sidecar written".to_string()),
+                                position + 1,
+                                total,
+                            ),
+                        );
+                    }
+                    Err(fallback_err)
+                        if is_cancelled(&fallback_err) || is_cancelled_error(&fallback_err) =>
+                    {
+                        return Err(crate::media::cancelled_error());
+                    }
+                    Err(fallback_err) => {
+                        let message = format!("{note}; minimal sidecar failed: {fallback_err:#}");
+                        acc.warnings.push(format!(
+                            "unassigned {}: {message}",
+                            song.filename
+                        ));
+                        emit(
+                            sink,
+                            log,
+                            BuildEvent::warning(
+                                BuildStage::Analyze,
+                                message.clone(),
+                                Some(song.relative_path.clone()),
+                            ),
+                        );
+                        emit(
+                            sink,
+                            log,
+                            BuildEvent::song(
+                                BuildStage::Analyze,
+                                Some("unassigned".to_string()),
+                                song.filename.clone(),
+                                "error",
+                                Some(message),
+                                position + 1,
+                                total,
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn resolve_build_stock(
     request: &BuildRequest,
     data_paths: &DataPaths,
@@ -1656,6 +1918,15 @@ fn run_build(
         cancel,
         acc,
         &failed,
+    )?;
+    analyze_unassigned_stage(
+        &plan,
+        &tools,
+        &prepare_opts,
+        sink,
+        log,
+        cancel,
+        acc,
     )?;
     check_cancel(cancel)?;
     if !acc.errors.is_empty() {

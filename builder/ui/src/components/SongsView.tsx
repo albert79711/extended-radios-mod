@@ -74,7 +74,7 @@ export function SongsView({
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
   const [bulkStation, setBulkStation] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [confirmBulk, setConfirmBulk] = useState<'remove' | 'meta' | null>(null);
+  const [confirmBulk, setConfirmBulk] = useState<'remove' | 'meta' | 'clear' | null>(null);
   const [editingSong, setEditingSong] = useState<LibrarySong | null>(null);
   const [editStations, setEditStations] = useState<Set<string>>(() => new Set());
   const [editBusy, setEditBusy] = useState(false);
@@ -396,6 +396,37 @@ export function SongsView({
     }
   };
 
+  const bulkClearAssignments = async () => {
+    const paths = Array.from(selectedPaths);
+    if (paths.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const outcome = await api.clearSongAssignments(paths);
+      if (outcome.updatedSongs > 0) {
+        onToast(
+          'success',
+          `Removed station assignments from ${outcome.updatedSongs} song${
+            outcome.updatedSongs === 1 ? '' : 's'
+          }.`,
+        );
+      } else {
+        onToast('info', 'Selected songs had no station assignments.');
+      }
+      if (outcome.errors.length > 0) {
+        const first = outcome.errors[0];
+        onToast('error', `${outcome.errors.length} failed: ${first.path}: ${first.error}`);
+      }
+      setConfirmBulk(null);
+      setSelectedPaths(new Set());
+      setBulkStation('');
+      await refresh();
+    } catch (err) {
+      onToast('error', errorMessage(err));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
   const bulkRemoveSelected = async () => {
     const paths = Array.from(selectedPaths);
     if (paths.length === 0) return;
@@ -482,6 +513,21 @@ export function SongsView({
           ? `Saved ${updated.length} station assignment${updated.length === 1 ? '' : 's'}.`
           : 'Song is now unassigned.',
       );
+      setEditingSong(null);
+      await refresh();
+    } catch (err) {
+      onToast('error', errorMessage(err));
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
+  const removeAllStations = async () => {
+    if (!editingSong) return;
+    setEditBusy(true);
+    try {
+      await api.clearSongAssignments([editingSong.relativePath]);
+      onToast('success', `${songTitle(editingSong)} is now unassigned.`);
       setEditingSong(null);
       await refresh();
     } catch (err) {
@@ -676,6 +722,14 @@ export function SongsView({
                 }
               >
                 Remove from station
+              </button>
+              <button
+                type="button"
+                className="btn small danger ghost"
+                onClick={() => setConfirmBulk('clear')}
+                disabled={bulkBusy}
+              >
+                Remove from all stations
               </button>
               <button
                 type="button"
@@ -952,11 +1006,12 @@ export function SongsView({
             <div className="modal-actions">
               <button
                 type="button"
-                className="btn ghost"
-                onClick={() => setEditStations(new Set())}
-                disabled={editBusy}
+                className="btn danger ghost"
+                onClick={() => void removeAllStations()}
+                disabled={editBusy || editingSong.stations.length === 0}
+                title="Remove this song from every assigned station"
               >
-                Clear all
+                Remove from all stations
               </button>
               <button
                 type="button"
@@ -970,6 +1025,21 @@ export function SongsView({
           </div>
         </div>
       ) : null}
+
+      <ConfirmDialog
+        open={confirmBulk === 'clear'}
+        title={`Remove station assignments from ${selectedPaths.size} song${selectedPaths.size === 1 ? '' : 's'}?`}
+        confirmLabel="Remove assignments"
+        danger
+        busy={bulkBusy}
+        onCancel={() => setConfirmBulk(null)}
+        onConfirm={() => void bulkClearAssignments()}
+      >
+        <p>
+          The selected songs stay in the library and keep their metadata, but they will no longer
+          be assigned to any station or included in builds until assigned again.
+        </p>
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={confirmBulk === 'remove'}

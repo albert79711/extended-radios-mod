@@ -55,6 +55,8 @@ fn plan_warns_for_nonempty_talk_and_unknown_folders_and_unassigned_songs() {
 
     let plan = plan_changes(&library, &work, &PrepareOptions::default(), false).unwrap();
     assert_eq!(plan.total_songs, 0);
+    assert_eq!(plan.unassigned.len(), 1);
+    assert_eq!(plan.unassigned[0].filename, "loose.mp3");
     assert_eq!(plan.warnings.len(), 3, "{:?}", plan.warnings);
     assert!(plan
         .warnings

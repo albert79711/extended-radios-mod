@@ -130,6 +130,10 @@ verification report and lists stock recordings that appear in more than one
 station pool, including hidden venue stations. Use **Verify stock** there to
 create or refresh that cache.
 
+Songs can stay unassigned. A build skips unassigned songs when it makes the
+bundle, but it still analyzes their metadata sidecars so titles, artists, and
+markers are ready when you assign them later.
+
 The builder does these steps for each changed song:
 
 1. It converts the audio to 48 kHz stereo.

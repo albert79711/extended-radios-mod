@@ -4,10 +4,10 @@ use std::path::Path;
 
 use radios_core::library::{
     ImportOptions, LibrarySnapshot, RemoveOptions, SongStatus, build_station_view,
-    delete_song_meta, edit_song_meta, find_song_in_library, import_audio, load_library_assignments,
-    read_song_sidecar, remove_song, remove_songs, resolve_library_station,
-    save_library_assignments, scan_library, scan_library_with_data, set_song_assignments,
-    update_song_assignments,
+    clear_song_assignments, delete_song_meta, edit_song_meta, find_song_in_library, import_audio,
+    load_library_assignments, read_song_sidecar, remove_song, remove_songs,
+    resolve_library_station, save_library_assignments, scan_library, scan_library_with_data,
+    set_song_assignments, update_song_assignments,
 };
 
 fn write_audio(path: &Path, bytes: &[u8]) {
@@ -481,6 +481,11 @@ fn assignment_operations_replace_add_remove_and_share_songs() {
     assert!(!load_library_assignments(&data)
         .unwrap()
         .contains_key("shared.mp3"));
+
+    let outcome = clear_song_assignments(&root, &data, &["other.mp3".to_string()]).unwrap();
+    assert_eq!(outcome.updated_songs, 1);
+    assert!(outcome.errors.is_empty());
+    assert!(load_library_assignments(&data).unwrap().is_empty());
 }
 
 #[test]

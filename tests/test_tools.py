@@ -387,6 +387,42 @@ class ReleaseScriptTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.script.github_coordinates()
 
+    def test_forgejo_coordinates_and_backend_detection(self):
+        env = {
+            "FORGEJO_URL": "https://forgejo.example/",
+            "FORGEJO_REPO": "owner/repo.git",
+        }
+        with mock.patch.dict(os.environ, env, clear=True):
+            with mock.patch.object(
+                self.script,
+                "git_output",
+                return_value="ssh://git@ssh.forgejo.example/owner/repo.git",
+            ):
+                self.assertEqual(
+                    self.script.detect_backend("auto"),
+                    "forgejo",
+                )
+            self.assertEqual(
+                self.script.forgejo_coordinates(),
+                ("https://forgejo.example", "owner/repo"),
+            )
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with mock.patch.object(
+                self.script,
+                "git_output",
+                return_value="ssh://git@ssh.forgejo.example/owner/repo.git",
+            ):
+                self.assertEqual(
+                    self.script.detect_backend("auto"),
+                    "forgejo",
+                )
+                self.assertEqual(
+                    self.script.forgejo_coordinates(),
+                    ("https://git.forgejo.example", "owner/repo"),
+                )
+            self.assertEqual(self.script.detect_backend("github"), "github")
+            self.assertEqual(self.script.detect_backend("forgejo"), "forgejo")
+
     def test_publish_release_uses_github_endpoints(self):
         requests = []
 
@@ -437,6 +473,62 @@ class ReleaseScriptTests(unittest.TestCase):
         self.assertTrue(
             uploaded[0].startswith(
                 "https://uploads.github.com/repos/owner/repo/releases/7/assets?"
+            )
+        )
+        self.assertIn("name=asset.zip", uploaded[0])
+
+    def test_publish_forgejo_release_uses_forgejo_endpoints(self):
+        requests = []
+
+        def fake_api_json(method, url, token, payload=None, allow_not_found=False):
+            requests.append((method, url))
+            if method == "GET":
+                return None
+            return {"id": 9, "html_url": "https://git.example/owner/repo/releases/tag/v1"}
+
+        uploaded = []
+
+        def fake_upload(url, token, path):
+            uploaded.append(url)
+            return {"browser_download_url": "https://git.example/asset.zip"}
+
+        def fake_api_request(method, url, token, **kwargs):
+            requests.append((method, url))
+            return b""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            asset = Path(tmp) / "asset.zip"
+            asset.write_bytes(b"zip")
+            with mock.patch.dict(os.environ, {}, clear=True):
+                with mock.patch.object(
+                    self.script, "forgejo_api_json", side_effect=fake_api_json
+                ):
+                    with mock.patch.object(
+                        self.script, "forgejo_api_request", side_effect=fake_api_request
+                    ):
+                        with mock.patch.object(
+                            self.script, "forgejo_upload_asset", side_effect=fake_upload
+                        ):
+                            with mock.patch.object(
+                                self.script, "git_output", return_value="abc123"
+                            ):
+                                self.script.publish_forgejo_release(
+                                    "https://git.example",
+                                    "owner/repo",
+                                    "token",
+                                    "1.0.0",
+                                    "v1.0.0",
+                                    [asset],
+                                    None,
+                                )
+        self.assertIn(
+            ("POST", "https://git.example/api/v1/repos/owner/repo/releases"),
+            requests,
+        )
+        self.assertEqual(len(uploaded), 1)
+        self.assertTrue(
+            uploaded[0].startswith(
+                "https://git.example/api/v1/repos/owner/repo/releases/9/assets?"
             )
         )
         self.assertIn("name=asset.zip", uploaded[0])

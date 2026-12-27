@@ -53,10 +53,13 @@ an export check, and a release packaging smoke test.
   audio, `dist/`, or `release/` artifacts.
 - Distinguish compiled, offline-validated, and live-verified behavior in docs
   and pull requests.
-- `scripts/build-release.py --publish` uses the GitHub Releases API. It reads
-  `GITHUB_TOKEN`, `GH_TOKEN`, or `EXTENDED_RADIOS_RELEASE_TOKEN` from the
-  environment. It can also read a mode-600
-  `~/.config/extended-radios/release-token` file. Do not commit or log tokens.
+- Release publishing (`scripts/build-release.py --publish`) supports the
+  GitHub Releases API and the Forgejo API. `--backend auto` selects from the
+  origin remote and environment; use `--backend github` or
+  `--backend forgejo` to select one explicitly. It reads `GITHUB_TOKEN`,
+  `GH_TOKEN`, `FORGEJO_TOKEN`, or `EXTENDED_RADIOS_RELEASE_TOKEN` from the
+  environment, or a mode-600 `~/.config/extended-radios/release-token` file.
+  Never commit or log tokens.
 - State the title build and the test conditions for each plugin behavior
   change.
 

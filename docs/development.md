@@ -181,17 +181,26 @@ To publish a release, use `--publish`:
 python3 scripts/build-release.py --build-dll --publish
 ```
 
-`--publish` uses the GitHub Releases API. It reads `GITHUB_TOKEN`, `GH_TOKEN`,
-or `EXTENDED_RADIOS_RELEASE_TOKEN` from the environment. It can also read a
-mode-600 `~/.config/extended-radios/release-token` file. Set
+`--publish` supports the GitHub Releases API and the Forgejo API. The default
+`--backend auto` selects GitHub when `GITHUB_ACTIONS` or `GITHUB_REPOSITORY` is
+set or when the origin remote is on GitHub. It selects Forgejo for other origin
+remotes. You can also use `--backend github` or `--backend forgejo`.
+
+The script reads `FORGEJO_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN`, or
+`EXTENDED_RADIOS_RELEASE_TOKEN` from the environment. It can also read a
+mode-600 `~/.config/extended-radios/release-token` file. For GitHub, set
 `GITHUB_REPOSITORY` to `owner/repo` or let the script derive it from the origin
 remote. Set `GITHUB_API_URL` and `GITHUB_UPLOAD_URL` only for a GitHub
-Enterprise host.
+Enterprise host. For Forgejo, set `FORGEJO_URL` and `FORGEJO_REPO` or let the
+script derive them from the origin remote.
 
 The GitHub Actions release workflow `.github/workflows/release.yml` runs on
 `v*` tags and on manual dispatch. It runs the checks and tests, builds the
-plugin, runs `scripts/build-release.py --build-dll --publish`, and uploads
-both zip files as release assets.
+plugin, runs
+`scripts/build-release.py --backend github --build-dll --publish`, and uploads
+both zip files as release assets. For a Forgejo release, run the same command
+with `--backend forgejo` from a checkout whose origin remote points to the
+Forgejo repository.
 
 ## Guidelines
 

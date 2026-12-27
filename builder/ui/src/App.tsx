@@ -510,7 +510,7 @@ export default function App() {
   const ffmpeg = boot.components.find((component) => component.id === 'ffmpeg');
   const primaryTabs: { id: AppTab; label: string }[] = [
     { id: 'songs', label: 'Songs' },
-    { id: 'library', label: 'Library' },
+    { id: 'library', label: 'Stations' },
     { id: 'build', label: 'Build' },
     { id: 'install', label: 'Install' },
   ];

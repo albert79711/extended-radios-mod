@@ -1517,9 +1517,18 @@ export function LibraryView({
         </div>
 
         {selectedPath ? (
-          <>
-            <div className="drawer-backdrop" onClick={() => setSelectedPath(null)} />
-            <aside className="song-drawer" aria-label="Song details">
+          <div
+            className="modal-backdrop"
+            role="presentation"
+            onMouseDown={() => setSelectedPath(null)}
+          >
+            <aside
+              className="modal song-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Song details"
+              onMouseDown={(event) => event.stopPropagation()}
+            >
               <div className="drawer-head">
                 <div>
                   <h2>{selectedSong ? songTitle(selectedSong) : basename(selectedPath)}</h2>
@@ -1791,7 +1800,7 @@ export function LibraryView({
                 )}
               </div>
             </aside>
-          </>
+          </div>
         ) : null}
 
         <ConfirmDialog

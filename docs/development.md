@@ -173,7 +173,7 @@ The zip has one top-level folder with these files:
 
 The release snippet and `README.txt` contain the same instructions. Do not add
 `--publish` for a local check. The release workflow runs the same steps with
-`--build-dll --build-builder --publish`. `scripts/build-builder.sh` needs npm
+`--build-plugin --build-builder --publish`. `scripts/build-builder.sh` needs npm
 and Rust. On Linux or macOS, it also needs `cargo-xwin`.
 
 ## Guidelines

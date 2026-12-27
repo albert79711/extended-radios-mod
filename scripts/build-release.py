@@ -5,7 +5,7 @@ Run after building the plugin (``./build.sh``) and the portable builder
 (``./scripts/build-builder.sh``):
 
     python3 scripts/build-release.py
-    python3 scripts/build-release.py --build-dll --build-builder
+    python3 scripts/build-release.py --build-plugin --build-builder
     python3 scripts/build-release.py --out-dir release
 
 Publishing uses the GitHub Releases API or the Forgejo API. Authentication
@@ -565,7 +565,14 @@ def publish_forgejo_release(
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out-dir", default=str(ROOT / "release"), help="output folder (default: release/)")
-    ap.add_argument("--build-dll", action="store_true", help="run ./build.sh before packaging")
+    ap.add_argument(
+        "--build-plugin",
+        dest="build_plugin",
+        action="store_true",
+        help="run ./build.sh before packaging",
+    )
+    # Backwards-compatible alias for older scripts.
+    ap.add_argument("--build-dll", dest="build_plugin", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument(
         "--build-builder",
         action="store_true",
@@ -601,7 +608,7 @@ def main(argv: list[str] | None = None) -> int:
             base_url, repo = forgejo_coordinates()
         publish_target = (backend, base_url, repo, token)
 
-    if args.build_dll:
+    if args.build_plugin:
         build_script = ROOT / "build.sh"
         if not build_script.is_file():
             raise SystemExit(f"missing {build_script}")

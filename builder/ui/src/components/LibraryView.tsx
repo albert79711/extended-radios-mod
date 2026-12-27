@@ -366,6 +366,8 @@ export function LibraryView({
   const selectStation = (folder: string) => {
     if (folder === selectedFolder) return;
     setSelectedFolder(folder);
+    setView(null);
+    setViewError(null);
     setSelectedPath(null);
     setSidecarView(null);
     setSidecarError(null);
@@ -949,7 +951,10 @@ export function LibraryView({
               </thead>
               <tbody>
                 {stockRowsFiltered.map((row, index) => (
-                  <tr key={`stock-${row.slotHash ?? row.awc ?? index}`} className="stock-row">
+                  <tr
+                    key={`stock-${row.provenance}-${row.slotHash ?? row.awc ?? row.nativeName ?? 'row'}-${index}`}
+                    className="stock-row"
+                  >
                     <td>
                       <span className="badge slate">Stock</span>
                     </td>

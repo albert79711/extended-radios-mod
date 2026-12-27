@@ -866,6 +866,52 @@ fn stock_row_from_catalog(song: &crate::catalog::CatalogSong) -> StockRowView {
     }
 }
 
+fn stock_row_rank(row: &StockRowView) -> u8 {
+    match row.provenance {
+        ProvenanceStatus::NativeSlotVerified => 5,
+        ProvenanceStatus::NativeMember => 4,
+        ProvenanceStatus::PublicCredit => 3,
+        ProvenanceStatus::CatalogOnly => 2,
+        ProvenanceStatus::NativeUnknown => 1,
+    }
+}
+
+fn stock_row_identity(row: &StockRowView) -> Option<String> {
+    if let Some(slot) = row.slot_hash.as_deref().filter(|value| !value.trim().is_empty()) {
+        return Some(format!("slot:{}", slot.to_ascii_lowercase()));
+    }
+    if let Some(awc) = row.awc.as_deref().filter(|value| !value.trim().is_empty()) {
+        return Some(format!("awc:{}", awc.to_ascii_lowercase()));
+    }
+    row.native_name
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .map(|name| format!("name:{}", name.to_ascii_lowercase()))
+}
+
+/// Collapse credit/artist variants for the same native recording while
+/// keeping the strongest verification row.
+fn dedupe_stock_rows(rows: Vec<StockRowView>) -> Vec<StockRowView> {
+    let mut out: Vec<StockRowView> = Vec::new();
+    let mut positions: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    for row in rows {
+        let Some(identity) = stock_row_identity(&row) else {
+            out.push(row);
+            continue;
+        };
+        if let Some(&position) = positions.get(&identity) {
+            if stock_row_rank(&row) > stock_row_rank(&out[position]) {
+                out[position] = row;
+            }
+        } else {
+            positions.insert(identity, out.len());
+            out.push(row);
+        }
+    }
+    out
+}
+
 /// Combine catalog stock rows, an optional verification report and library
 /// custom rows into a UI-friendly station view.
 pub fn build_station_view(
@@ -955,6 +1001,8 @@ pub fn build_station_view(
             }
         }
     }
+
+    let stock_rows = dedupe_stock_rows(stock_rows);
 
     let custom_rows: Vec<LibrarySong> = snapshot_station
         .map(|station| station.songs.clone())

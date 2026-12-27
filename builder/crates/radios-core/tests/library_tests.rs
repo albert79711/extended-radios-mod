@@ -380,11 +380,18 @@ fn station_view_combines_catalog_stock_and_custom_rows() {
     assert_eq!(view.format, "extended-radios.station-view/1");
     assert_eq!(view.station.folder, "flash_fm");
     assert!(!view.stock_verified);
-    assert_eq!(view.stock_rows.len(), 102);
+    // Duplicate public-credit variants for the same recording are collapsed.
+    assert_eq!(view.stock_rows.len(), 95);
     assert!(view
         .stock_rows
         .iter()
         .all(|row| row.status == "CatalogOnly" && row.provenance_label == "Catalog only"));
+    let mut seen_awc = std::collections::HashSet::new();
+    for row in &view.stock_rows {
+        if let Some(awc) = row.awc.as_deref() {
+            assert!(seen_awc.insert(awc.to_ascii_lowercase()), "duplicate stock row {awc}");
+        }
+    }
     assert_eq!(view.custom_rows.len(), 3);
     assert_eq!(view.counts.custom_new, 1);
     assert_eq!(view.counts.custom_needs_analysis, 1);

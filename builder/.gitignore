@@ -3,3 +3,11 @@
 # keep the Rust stock module (the root ignore rule covers local stock data)
 !crates/radios-core/src/stock/
 !crates/radios-core/src/stock/**
+
+# desktop UI dependencies and build output
+/ui/node_modules/
+/ui/dist/
+/portable/
+
+# generated Tauri permission schemas
+/crates/radios-desktop/gen/

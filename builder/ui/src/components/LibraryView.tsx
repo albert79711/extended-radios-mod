@@ -1,0 +1,1215 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AUDIO_EXTENSIONS,
+  api,
+  errorMessage,
+  listenDragDrop,
+  listenStockProgress,
+  pickDirectory,
+  pickFiles,
+} from '../api';
+import type {
+  AppTab,
+  BootstrapInfo,
+  ImportResult,
+  JsonValue,
+  LibrarySnapshot,
+  LibrarySong,
+  SongSidecarView,
+  StationView,
+} from '../types';
+import {
+  basename,
+  durationSecondsFromMs,
+  formatBytes,
+  formatDate,
+  formatDuration,
+  kindGroup,
+  kindOrder,
+  provenanceClass,
+  songStatusClass,
+  songStatusLabel,
+  stemFromFilename,
+  titleCaseKind,
+} from '../utils';
+import { Banner, ConfirmDialog, EmptyState, Spinner } from './ui';
+
+type ToastKind = 'success' | 'error' | 'info';
+
+interface SidebarStation {
+  folder: string;
+  name: string;
+  kind: string;
+  hash: string | null;
+  namespace: string | null;
+  stockCount: number;
+  customCount: number;
+}
+
+interface LibraryViewProps {
+  boot: BootstrapInfo;
+  onNavigate: (tab: AppTab) => void;
+  onRefreshBootstrap: () => Promise<void>;
+  onToast: (kind: ToastKind, message: string) => void;
+}
+
+function stringField(value: Record<string, JsonValue>, key: string): string | null {
+  const raw = value[key];
+  if (typeof raw === 'string') return raw;
+  if (Array.isArray(raw)) {
+    const joined = raw.filter((item): item is string => typeof item === 'string').join(', ');
+    return joined || null;
+  }
+  return null;
+}
+
+function songTitle(song: LibrarySong): string {
+  return song.title || song.sidecar?.title || stemFromFilename(song.filename);
+}
+
+function songArtist(song: LibrarySong): string {
+  return song.artist || song.sidecar?.artist || 'Unknown';
+}
+
+function songDuration(song: LibrarySong): number | null {
+  return durationSecondsFromMs(song.durationMs ?? song.sidecar?.durationMs ?? null);
+}
+
+export function LibraryView({
+  boot,
+  onNavigate,
+  onRefreshBootstrap,
+  onToast,
+}: LibraryViewProps) {
+  const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
+  const [scanLoading, setScanLoading] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [selectedFolder, setSelectedFolder] = useState<string>(() => {
+    return (
+      boot.catalog.find((station) => station.kind === 'music')?.folder ??
+      boot.catalog[0]?.folder ??
+      ''
+    );
+  });
+  const [view, setView] = useState<StationView | null>(null);
+  const [viewLoading, setViewLoading] = useState(false);
+  const [viewError, setViewError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
+  const [sidebarSearch, setSidebarSearch] = useState('');
+  const [tableSearch, setTableSearch] = useState('');
+  const [filter, setFilter] = useState<'all' | 'stock' | 'custom'>('all');
+
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [sidecarView, setSidecarView] = useState<SongSidecarView | null>(null);
+  const [sidecarLoading, setSidecarLoading] = useState(false);
+  const [sidecarError, setSidecarError] = useState<string | null>(null);
+  const [jsonText, setJsonText] = useState('');
+  const [jsonError, setJsonError] = useState<string | null>(null);
+  const [savingJson, setSavingJson] = useState(false);
+  const [metaTitle, setMetaTitle] = useState('');
+  const [metaArtist, setMetaArtist] = useState('');
+  const [metaAlbum, setMetaAlbum] = useState('');
+  const [savingMeta, setSavingMeta] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analyzeNotes, setAnalyzeNotes] = useState<string[]>([]);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [removing, setRemoving] = useState(false);
+
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<ImportResult | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [allowTalk, setAllowTalk] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+
+  const [verifyRunning, setVerifyRunning] = useState(false);
+  const [stockProgress, setStockProgress] = useState<string | null>(null);
+
+  const viewRef = useRef<StationView | null>(null);
+  viewRef.current = view;
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!boot.config.sourceDir) {
+      setSnapshot(null);
+      setScanError(null);
+      setScanLoading(false);
+      return;
+    }
+    setScanLoading(true);
+    api
+      .scanLibrary()
+      .then((result) => {
+        if (cancelled) return;
+        setSnapshot(result);
+        setScanError(null);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setScanError(errorMessage(err));
+        setSnapshot(null);
+      })
+      .finally(() => {
+        if (!cancelled) setScanLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [boot.config.sourceDir, reloadTick]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!selectedFolder || !boot.config.sourceDir) {
+      setView(null);
+      return;
+    }
+    setViewLoading(true);
+    api
+      .getStationView(selectedFolder)
+      .then((result) => {
+        if (cancelled) return;
+        setView(result);
+        setViewError(null);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setViewError(errorMessage(err));
+        setView(null);
+      })
+      .finally(() => {
+        if (!cancelled) setViewLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedFolder, boot.config.sourceDir, reloadTick]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let dispose: (() => void) | null = null;
+    listenStockProgress((event) => {
+      if (!cancelled) setStockProgress(event.message);
+    })
+      .then((unlisten) => {
+        if (cancelled) unlisten();
+        else dispose = unlisten;
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      if (dispose) dispose();
+    };
+  }, []);
+
+  const stations = useMemo<SidebarStation[]>(() => {
+    const customCounts = new Map<string, number>();
+    for (const station of snapshot?.stations ?? []) {
+      customCounts.set(station.folder, station.songs.length);
+    }
+    const byFolder = new Map<string, SidebarStation>();
+    for (const catalogStation of boot.catalog) {
+      byFolder.set(catalogStation.folder, {
+        folder: catalogStation.folder,
+        name: catalogStation.name,
+        kind: catalogStation.kind,
+        hash: catalogStation.hash,
+        namespace: catalogStation.namespace,
+        stockCount: catalogStation.stockSongCount,
+        customCount: customCounts.get(catalogStation.folder) ?? 0,
+      });
+    }
+    for (const station of snapshot?.stations ?? []) {
+      if (!byFolder.has(station.folder)) {
+        byFolder.set(station.folder, {
+          folder: station.folder,
+          name: station.name,
+          kind: station.kind || 'unknown',
+          hash: station.hash,
+          namespace: station.namespace,
+          stockCount: 0,
+          customCount: station.songs.length,
+        });
+      }
+    }
+    return Array.from(byFolder.values());
+  }, [boot.catalog, snapshot]);
+
+  const groupedStations = useMemo(() => {
+    const query = sidebarSearch.trim().toLowerCase();
+    const filtered = stations.filter((station) => {
+      if (!query) return true;
+      return (
+        station.name.toLowerCase().includes(query) ||
+        station.folder.toLowerCase().includes(query) ||
+        station.kind.toLowerCase().includes(query)
+      );
+    });
+    const groups = new Map<string, SidebarStation[]>();
+    for (const station of filtered) {
+      const label = kindGroup(station.kind);
+      const list = groups.get(label) ?? [];
+      list.push(station);
+      groups.set(label, list);
+    }
+    return Array.from(groups.entries())
+      .map(([label, items]) => {
+        const sorted = [...items].sort((a, b) => a.name.localeCompare(b.name));
+        return {
+          label,
+          order: kindOrder(sorted[0]?.kind ?? ''),
+          items: sorted,
+        };
+      })
+      .sort((a, b) => a.order - b.order);
+  }, [stations, sidebarSearch]);
+
+  const selectedSong = useMemo(
+    () => view?.customRows.find((song) => song.relativePath === selectedPath) ?? null,
+    [view, selectedPath],
+  );
+
+  const stockRowsFiltered = useMemo(() => {
+    if (filter === 'custom') return [];
+    const rows = view?.stockRows ?? [];
+    const query = tableSearch.trim().toLowerCase();
+    if (!query) return rows;
+    return rows.filter((row) =>
+      [
+        row.title,
+        row.artist,
+        row.source ?? '',
+        row.provenanceLabel,
+        row.nativeName ?? '',
+        row.awc ?? '',
+        row.note ?? '',
+      ].some((text) => text.toLowerCase().includes(query)),
+    );
+  }, [view, filter, tableSearch]);
+
+  const customRowsFiltered = useMemo(() => {
+    if (filter === 'stock') return [];
+    const rows = view?.customRows ?? [];
+    const query = tableSearch.trim().toLowerCase();
+    if (!query) return rows;
+    return rows.filter((song) =>
+      [
+        songTitle(song),
+        songArtist(song),
+        song.filename,
+        song.relativePath,
+        songStatusLabel(song.status),
+      ].some((text) => text.toLowerCase().includes(query)),
+    );
+  }, [view, filter, tableSearch]);
+
+  const selectStation = (folder: string) => {
+    if (folder === selectedFolder) return;
+    setSelectedFolder(folder);
+    setSelectedPath(null);
+    setSidecarView(null);
+    setSidecarError(null);
+    setAnalyzeNotes([]);
+    setImportResult(null);
+    setImportError(null);
+    setAllowTalk(false);
+    setFilter('all');
+    setTableSearch('');
+  };
+
+  const loadSidecar = async (path: string) => {
+    setSidecarLoading(true);
+    setSidecarError(null);
+    setJsonError(null);
+    setAnalyzeNotes([]);
+    try {
+      const result = await api.readSongSidecar(path);
+      setSidecarView(result);
+      const fallbackSong = viewRef.current?.customRows.find((song) => song.relativePath === path);
+      let value: Record<string, JsonValue> = {};
+      if (result.value && typeof result.value === 'object' && !Array.isArray(result.value)) {
+        value = result.value as Record<string, JsonValue>;
+      } else if (!result.exists) {
+        value = {
+          title: fallbackSong?.title ?? (fallbackSong ? stemFromFilename(fallbackSong.filename) : ''),
+          artist: fallbackSong?.artist ?? '',
+          album: fallbackSong?.sidecar?.album ?? '',
+        };
+      }
+      setJsonText(JSON.stringify(value, null, 2));
+      setMetaTitle(stringField(value, 'title') ?? fallbackSong?.title ??'');
+      setMetaArtist(stringField(value, 'artist') ?? fallbackSong?.artist ?? '');
+      setMetaAlbum(stringField(value, 'album') ?? fallbackSong?.sidecar?.album ?? '');
+    } catch (err) {
+      setSidecarView(null);
+      setSidecarError(errorMessage(err));
+      setJsonText('');
+    } finally {
+      setSidecarLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!selectedPath) {
+      setSidecarView(null);
+      setSidecarError(null);
+      setAnalyzeNotes([]);
+      return;
+    }
+    void loadSidecar(selectedPath);
+    // Only reload when a different song is selected; explicit actions reload directly.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPath]);
+
+  const verifyStock = async (refresh: boolean) => {
+    if (!boot.config.stockDir && !boot.config.gameDir) {
+      onToast('error', 'Set a game folder or decoded stock folder in Settings before verifying stock.');
+      return;
+    }
+    setVerifyRunning(true);
+    setStockProgress('Resolving stock audio configuration…');
+    try {
+      const status = await api.verifyStock({ refresh });
+      const summary = status.summary;
+      if (summary) {
+        onToast(
+          'success',
+          `Stock verified: ${summary.nativeSlotVerifiedCount} native slots verified, ${summary.nativeMemberCount} native members, ${summary.catalogOnlyCount} catalog only, ${summary.unmatchedCatalogRowCount} unmatched catalog rows.`,
+        );
+      } else {
+        onToast('success', 'Stock verification complete.');
+      }
+      setReloadTick((tick) => tick + 1);
+      await onRefreshBootstrap();
+    } catch (err) {
+      onToast('error', errorMessage(err));
+    } finally {
+      setVerifyRunning(false);
+      setStockProgress(null);
+    }
+  };
+
+  const importSources = async (sources: string[], talkAllowed = allowTalk) => {
+    if (!selectedFolder || sources.length === 0) return;
+    if (view?.station.kind === 'talk' && !talkAllowed) {
+      onToast(
+        'error',
+        'Talk station imports are disabled unless you enable the experimental checkbox.',
+      );
+      return;
+    }
+    setImporting(true);
+    setImportError(null);
+    setImportResult(null);
+    try {
+      const result = await api.importAudio({
+        station: selectedFolder,
+        sources,
+        allowTalk: talkAllowed,
+      });
+      setImportResult(result);
+      if (result.imported.length === 0 && result.errors.length > 0) {
+        setImportError(result.errors[0]?.reason ?? 'Import failed.');
+        onToast('error', result.errors[0]?.reason ?? 'Import failed.');
+      } else {
+        onToast(
+          'success',
+          `Imported ${result.imported.length} file(s) into ${result.station.name}${
+            result.skipped.length ? ` · ${result.skipped.length} skipped` : ''
+          }.`,
+        );
+      }
+      setReloadTick((tick) => tick + 1);
+    } catch (err) {
+      const message = errorMessage(err);
+      setImportError(message);
+      onToast('error', message);
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const dropHandlerRef = useRef<(paths: string[]) => void>(() => undefined);
+  dropHandlerRef.current = (paths: string[]) => {
+    if (importing) return;
+    void importSources(paths);
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    let dispose: (() => void) | null = null;
+    listenDragDrop(setDragActive, (paths) => dropHandlerRef.current(paths))
+      .then((unlisten) => {
+        if (!unlisten) return;
+        if (cancelled) unlisten();
+        else dispose = unlisten;
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      if (dispose) dispose();
+    };
+  }, []);
+
+  const addFiles = async () => {
+    try {
+      const files = await pickFiles(
+        'Add music files',
+        [{ name: 'Audio', extensions: AUDIO_EXTENSIONS }],
+        boot.config.sourceDir,
+      );
+      if (files.length > 0) await importSources(files);
+    } catch (err) {
+      onToast('error', errorMessage(err));
+    }
+  };
+
+  const addFolder = async () => {
+    try {
+      const folder = await pickDirectory('Add music folder', boot.config.sourceDir);
+      if (folder) await importSources([folder]);
+    } catch (err) {
+      onToast('error', errorMessage(err));
+    }
+  };
+
+  const saveMeta = async () => {
+    if (!selectedPath) return;
+    setSavingMeta(true);
+    try {
+      const edit = await api.patchSongMeta(selectedPath, {
+        title: metaTitle.trim(),
+        artist: metaArtist.trim(),
+        album: metaAlbum.trim(),
+      });
+      onToast('success', edit.created ? 'Sidecar created and metadata saved.' : 'Metadata saved.');
+      setReloadTick((tick) => tick + 1);
+      await loadSidecar(selectedPath);
+      await onRefreshBootstrap();
+    } catch (err) {
+      onToast('error', errorMessage(err));
+    } finally {
+      setSavingMeta(false);
+    }
+  };
+
+  const saveJson = async () => {
+    if (!selectedPath) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch (err) {
+      setJsonError(`Invalid JSON: ${errorMessage(err)}`);
+      return;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      setJsonError('Sidecar JSON must be an object.');
+      return;
+    }
+    setSavingJson(true);
+    setJsonError(null);
+    try {
+      const edit = await api.saveSongSidecar(selectedPath, parsed);
+      onToast('success', edit.created ? 'Sidecar created.' : 'Sidecar saved.');
+      setReloadTick((tick) => tick + 1);
+      await loadSidecar(selectedPath);
+      await onRefreshBootstrap();
+    } catch (err) {
+      setJsonError(errorMessage(err));
+    } finally {
+      setSavingJson(false);
+    }
+  };
+
+  const formatJson = () => {
+    try {
+      const parsed = JSON.parse(jsonText);
+      setJsonText(JSON.stringify(parsed, null, 2));
+      setJsonError(null);
+    } catch (err) {
+      setJsonError(`Invalid JSON: ${errorMessage(err)}`);
+    }
+  };
+
+  const analyzeSong = async () => {
+    if (!selectedPath) return;
+    setAnalyzing(true);
+    setAnalyzeNotes([]);
+    try {
+      const result = await api.analyzeSong(selectedPath);
+      setAnalyzeNotes(result.notes ?? []);
+      onToast(
+        'success',
+        `Analyzed ${basename(result.audioPath)}: ${result.bpm.toFixed(1)} BPM, ${formatDuration(
+          result.durationS,
+        )}.`,
+      );
+      setReloadTick((tick) => tick + 1);
+      await loadSidecar(selectedPath);
+      await onRefreshBootstrap();
+    } catch (err) {
+      onToast('error', errorMessage(err));
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const removeSelected = async () => {
+    if (!selectedPath) return;
+    setRemoving(true);
+    try {
+      const outcome = await api.removeSong(selectedPath);
+      onToast(
+        'success',
+        outcome.trashDir
+          ? `Moved to trash: ${outcome.trashDir}`
+          : `Removed ${outcome.song}.`,
+      );
+      setConfirmRemove(false);
+      setSelectedPath(null);
+      setSidecarView(null);
+      setReloadTick((tick) => tick + 1);
+      await onRefreshBootstrap();
+    } catch (err) {
+      onToast('error', errorMessage(err));
+    } finally {
+      setRemoving(false);
+    }
+  };
+
+  if (!boot.config.sourceDir) {
+    return (
+      <div className="page">
+        <EmptyState
+          title="No music library configured"
+          actions={
+            <button type="button" className="btn primary" onClick={() => onNavigate('settings')}>
+              Open Settings
+            </button>
+          }
+        >
+          Choose a library folder in Settings (or complete setup) to browse stations and import
+          custom songs. Stock catalog metadata is still available once a library folder exists.
+        </EmptyState>
+      </div>
+    );
+  }
+
+  const stockSummary = boot.stock.summary;
+  const customCount = view?.customRows.length ?? 0;
+  const stockCount = view?.stockRows.length ?? 0;
+  const allCount = stockCount + customCount;
+
+  return (
+    <div className="page library-page">
+      <aside className="library-sidebar card">
+        <div className="sidebar-head">
+          <div>
+            <h2>Stations</h2>
+            <p className="muted small">{stations.length} station folders</p>
+          </div>
+          {scanLoading ? <Spinner /> : null}
+        </div>
+        <input
+          className="search-input"
+          type="search"
+          placeholder="Search stations…"
+          value={sidebarSearch}
+          onChange={(event) => setSidebarSearch(event.target.value)}
+        />
+        <div className="sidebar-list">
+          {scanError ? (
+            <Banner tone="error" title="Library scan failed">
+              {scanError}
+            </Banner>
+          ) : null}
+          {groupedStations.map((group) => (
+            <div key={group.label} className="station-group">
+              <div className="station-group-title">
+                <span>{group.label}</span>
+                <span className="count-pill">{group.items.length}</span>
+              </div>
+              {group.items.map((station) => (
+                <button
+                  key={station.folder}
+                  type="button"
+                  className={`station-item ${station.folder === selectedFolder ? 'active' : ''}`}
+                  onClick={() => selectStation(station.folder)}
+                >
+                  <div className="station-item-top">
+                    <span className="station-name">{station.name}</span>
+                    <span className={`kind-dot kind-${station.kind}`} title={titleCaseKind(station.kind)} />
+                  </div>
+                  <div className="station-item-meta">
+                    <span className="mono tiny">{station.folder}</span>
+                  </div>
+                  <div className="station-item-counts">
+                    <span>{station.stockCount} stock</span>
+                    <span>{station.customCount} custom</span>
+                    {station.kind === 'talk' ? <span className="warn-text">talk</span> : null}
+                    {station.kind === 'premixed' ? <span className="warn-text">premixed</span> : null}
+                  </div>
+                </button>
+              ))}
+            </div>
+          ))}
+          {!scanLoading && groupedStations.length === 0 ? (
+            <p className="muted small">No stations match that search.</p>
+          ) : null}
+        </div>
+        <div className="sidebar-foot">
+          <span className="small muted break">{boot.config.sourceDir}</span>
+          <button
+            type="button"
+            className="btn small ghost"
+            onClick={() => void onRefreshBootstrap()}
+          >
+            Refresh
+          </button>
+        </div>
+      </aside>
+
+      <main className="library-main card">
+        {dragActive ? (
+          <div className="drop-overlay">
+            <div>Drop audio files to import into {view?.station.name ?? 'the selected station'}</div>
+          </div>
+        ) : null}
+
+        <div className="library-header">
+          <div className="library-title-row">
+            <div>
+              <div className="title-row">
+                <h1>{view?.station.name ?? 'Select a station'}</h1>
+                {view ? (
+                  <span className={`kind-badge kind-${view.station.kind}`}>
+                    {titleCaseKind(view.station.kind)}
+                  </span>
+                ) : null}
+                {view?.station.hash ? (
+                  <span className="chip mono">{view.station.hash}</span>
+                ) : null}
+              </div>
+              <div className="muted small">
+                {view?.station.folder ? (
+                  <>
+                    <span className="mono">{view.station.folder}</span>
+                    {view.station.namespace ? ` · ${view.station.namespace}` : ''}
+                  </>
+                ) : (
+                  'Choose a station from the sidebar.'
+                )}
+              </div>
+            </div>
+            <div className="library-header-actions">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void verifyStock(Boolean(boot.stock.verified))}
+                disabled={verifyRunning}
+              >
+                {verifyRunning ? (
+                  <Spinner label="Verifying…" />
+                ) : boot.stock.verified ? (
+                  'Refresh stock verification'
+                ) : (
+                  'Verify stock'
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div className="stock-bar">
+            {boot.stock.verified && stockSummary ? (
+              <>
+                <span className="badge green">Stock verified</span>
+                <span className="small muted">
+                  {formatDate(boot.stock.generatedAt)} · {stockSummary.nativeSlotVerifiedCount}{' '}
+                  verified slots · {stockSummary.nativeMemberCount} native members ·{' '}
+                  {stockSummary.publicCreditCount} public credits · {stockSummary.catalogOnlyCount}{' '}
+                  catalog only · {stockSummary.nativeUnknownCount} unknown native
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="badge slate">Catalog only</span>
+                <span className="small muted">
+                  Stock resources are not verified yet. Showing embedded catalog metadata.
+                </span>
+              </>
+            )}
+            {stockProgress ? <span className="small accent">{stockProgress}</span> : null}
+            {!boot.config.stockDir && !boot.config.gameDir ? (
+              <span className="small warn-text">
+                Set a game or decoded stock folder in Settings to verify stock.
+              </span>
+            ) : null}
+          </div>
+
+          {view?.stockNote ? (
+            <Banner tone="warning">{view.stockNote}</Banner>
+          ) : null}
+          {view && view.station.warnings.length > 0 ? (
+            <div className="warning-stack">
+              {view.station.warnings.map((warning) => (
+                <Banner key={warning} tone={view.station.kind === 'talk' ? 'error' : 'warning'}>
+                  {warning}
+                  {view.station.kind === 'talk' ? (
+                    <label className="inline-check">
+                      <input
+                        type="checkbox"
+                        checked={allowTalk}
+                        onChange={(event) => setAllowTalk(event.target.checked)}
+                      />
+                      Allow experimental import/build for this talk station
+                    </label>
+                  ) : null}
+                </Banner>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="library-toolbar">
+          <div className="segmented">
+            <button
+              type="button"
+              className={filter === 'all' ? 'active' : ''}
+              onClick={() => setFilter('all')}
+            >
+              All <span className="count-pill">{allCount}</span>
+            </button>
+            <button
+              type="button"
+              className={filter === 'stock' ? 'active' : ''}
+              onClick={() => setFilter('stock')}
+            >
+              Stock <span className="count-pill">{stockCount}</span>
+            </button>
+            <button
+              type="button"
+              className={filter === 'custom' ? 'active' : ''}
+              onClick={() => setFilter('custom')}
+            >
+              Custom <span className="count-pill">{customCount}</span>
+            </button>
+          </div>
+          <input
+            className="search-input table-search"
+            type="search"
+            placeholder="Filter by title, artist, source or status…"
+            value={tableSearch}
+            onChange={(event) => setTableSearch(event.target.value)}
+          />
+          <div className="row-actions">
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => void addFiles()}
+              disabled={importing || !selectedFolder}
+            >
+              {importing ? <Spinner label="Importing…" /> : 'Add music…'}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void addFolder()}
+              disabled={importing || !selectedFolder}
+            >
+              Add folder…
+            </button>
+          </div>
+        </div>
+
+        {importError ? (
+          <Banner tone="error" title="Import problem">
+            {importError}
+          </Banner>
+        ) : null}
+
+        {importResult ? (
+          <div className="import-summary">
+            <div className="import-summary-head">
+              <strong>
+                Last import into {importResult.station.name}: {importResult.imported.length} added,{' '}
+                {importResult.skipped.length} skipped, {importResult.errors.length} error(s)
+              </strong>
+              <button
+                type="button"
+                className="btn small ghost"
+                onClick={() => setImportResult(null)}
+              >
+                Dismiss
+              </button>
+            </div>
+            {importResult.warnings.map((warning) => (
+              <div key={warning} className="small warn-text">
+                {warning}
+              </div>
+            ))}
+            {importResult.imported.map((item) => (
+              <div key={item.relativePath} className="small">
+                <span className="badge green">added</span> <span className="mono">{item.relativePath}</span>
+                {item.renamed ? ' (renamed to avoid overwrite)' : ''}
+                {item.sidecar ? ' + sidecar' : ''}
+              </div>
+            ))}
+            {importResult.skipped.map((item, index) => (
+              <div key={`skip-${index}`} className="small muted">
+                skipped {basename(item.source)}: {item.reason}
+              </div>
+            ))}
+            {importResult.errors.map((item, index) => (
+              <div key={`error-${index}`} className="small danger-text">
+                error {basename(item.source)}: {item.reason}
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        <div className="library-table-wrap">
+          {viewLoading && !view ? (
+            <div className="loading-block">
+              <Spinner label="Loading station view…" />
+            </div>
+          ) : viewError ? (
+            <Banner tone="error" title="Cannot load station">
+              {viewError}
+            </Banner>
+          ) : (
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Source</th>
+                  <th>Title</th>
+                  <th>Artist</th>
+                  <th className="num">Duration</th>
+                  <th>Provenance / status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stockRowsFiltered.map((row, index) => (
+                  <tr key={`stock-${row.slotHash ?? row.awc ?? index}`} className="stock-row">
+                    <td>
+                      <span className="badge slate">Stock</span>
+                    </td>
+                    <td>
+                      <div className="cell-title">{row.title}</div>
+                      {row.nativeName || row.awc ? (
+                        <div className="cell-sub mono tiny">
+                          {row.nativeName ?? row.awc}
+                          {row.inStationMembers ? ' · station member' : ''}
+                        </div>
+                      ) : null}
+                    </td>
+                    <td>{row.artist}</td>
+                    <td className="num">{formatDuration(row.durationS)}</td>
+                    <td>
+                      <span className={provenanceClass(row.provenance)} title={row.note ?? undefined}>
+                        {row.provenanceLabel}
+                      </span>
+                      {row.matchBasis.length > 0 ? (
+                        <div className="cell-sub tiny muted">{row.matchBasis.join(' · ')}</div>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+                {customRowsFiltered.map((song) => (
+                  <tr
+                    key={`custom-${song.relativePath}`}
+                    className={`custom-row clickable ${song.relativePath === selectedPath ? 'selected' : ''}`}
+                    onClick={() => setSelectedPath(song.relativePath)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setSelectedPath(song.relativePath);
+                      }
+                    }}
+                    tabIndex={0}
+                    role="button"
+                  >
+                    <td>
+                      <span className="badge teal">Custom</span>
+                    </td>
+                    <td>
+                      <div className="cell-title">{songTitle(song)}</div>
+                      <div className="cell-sub mono tiny">{song.filename}</div>
+                    </td>
+                    <td>{songArtist(song)}</td>
+                    <td className="num">{formatDuration(songDuration(song))}</td>
+                    <td>
+                      <span className={songStatusClass(song.status)}>
+                        {songStatusLabel(song.status)}
+                      </span>
+                      {song.warnings.length > 0 ? (
+                        <div className="cell-sub tiny warn-text">{song.warnings.join(' · ')}</div>
+                      ) : null}
+                      {song.statusDetail && song.status !== 'error' ? (
+                        <div className="cell-sub tiny muted">{song.statusDetail}</div>
+                      ) : null}
+                      {song.statusDetail && song.status === 'error' ? (
+                        <div className="cell-sub tiny danger-text">{song.statusDetail}</div>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+                {stockRowsFiltered.length === 0 && customRowsFiltered.length === 0 ? (
+                  <tr>
+                    <td colSpan={5}>
+                      <div className="table-empty">
+                        {view && view.stockRows.length === 0 && view.customRows.length === 0 ? (
+                          <>
+                            <p>This station has no stock rows or custom songs yet.</p>
+                            <p className="muted small">
+                              Drag audio files here or use “Add music…” to copy files into{' '}
+                              <span className="mono">{view.station.folder}</span>. Originals are
+                              never moved or overwritten.
+                            </p>
+                          </>
+                        ) : (
+                          <p>No rows match the current filter.</p>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        {selectedPath ? (
+          <>
+            <div className="drawer-backdrop" onClick={() => setSelectedPath(null)} />
+            <aside className="song-drawer" aria-label="Song details">
+              <div className="drawer-head">
+                <div>
+                  <h2>{selectedSong ? songTitle(selectedSong) : basename(selectedPath)}</h2>
+                  <div className="mono tiny muted break">{selectedPath}</div>
+                </div>
+                <button
+                  type="button"
+                  className="btn small ghost"
+                  onClick={() => setSelectedPath(null)}
+                >
+                  Close
+                </button>
+              </div>
+              <div className="drawer-body">
+                {selectedSong ? (
+                  <div className="song-facts">
+                    <div>
+                      <span className="meta-label">Status</span>
+                      <span className={songStatusClass(selectedSong.status)}>
+                        {songStatusLabel(selectedSong.status)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="meta-label">File</span>
+                      <span>{formatBytes(selectedSong.size)}</span>
+                    </div>
+                    <div>
+                      <span className="meta-label">Modified</span>
+                      <span>
+                        {selectedSong.modifiedNs != null
+                          ? new Date(selectedSong.modifiedNs / 1_000_000).toLocaleString()
+                          : '—'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="meta-label">Leaf name</span>
+                      <span className="mono small">{selectedSong.leaf}</span>
+                    </div>
+                  </div>
+                ) : null}
+
+                {sidecarLoading ? (
+                  <Spinner label="Reading sidecar…" />
+                ) : sidecarError ? (
+                  <Banner tone="error" title="Sidecar could not be read">
+                    <p>{sidecarError}</p>
+                    <p className="small muted">
+                      You can still run Re-analyze to replace an invalid sidecar with fresh
+                      analysis output.
+                    </p>
+                  </Banner>
+                ) : (
+                  <>
+                    <div className="sidecar-status">
+                      {sidecarView?.exists ? (
+                        <>
+                          <span
+                            className={
+                              selectedSong?.sidecar && !selectedSong.sidecar.valid
+                                ? 'badge red'
+                                : selectedSong?.sidecar?.minimal
+                                  ? 'badge amber'
+                                  : selectedSong?.sidecar?.hasAnalysis
+                                    ? 'badge green'
+                                    : 'badge slate'
+                            }
+                          >
+                            {selectedSong?.sidecar?.minimal
+                              ? 'Minimal sidecar'
+                              : selectedSong?.sidecar?.hasAnalysis
+                                ? 'Analysis present'
+                                : 'Sidecar present'}
+                          </span>
+                          {selectedSong?.sidecar?.bpm != null ? (
+                            <span className="small muted">
+                              {selectedSong.sidecar.bpm.toFixed(1)} BPM
+                            </span>
+                          ) : null}
+                        </>
+                      ) : (
+                        <span className="badge slate">No sidecar yet</span>
+                      )}
+                      <span className="mono tiny muted break">{sidecarView?.sidecarPath ?? ''}</span>
+                    </div>
+
+                    <section className="drawer-section">
+                      <h3>Metadata</h3>
+                      <label className="field">
+                        <span>Title</span>
+                        <input
+                          type="text"
+                          value={metaTitle}
+                          onChange={(event) => setMetaTitle(event.target.value)}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Artist</span>
+                        <input
+                          type="text"
+                          value={metaArtist}
+                          onChange={(event) => setMetaArtist(event.target.value)}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Album</span>
+                        <input
+                          type="text"
+                          value={metaAlbum}
+                          onChange={(event) => setMetaAlbum(event.target.value)}
+                        />
+                      </label>
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          className="btn primary"
+                          onClick={() => void saveMeta()}
+                          disabled={savingMeta || sidecarLoading}
+                        >
+                          {savingMeta ? <Spinner label="Saving…" /> : 'Save metadata'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => void loadSidecar(selectedPath)}
+                          disabled={sidecarLoading}
+                        >
+                          Reload sidecar
+                        </button>
+                      </div>
+                    </section>
+
+                    <section className="drawer-section">
+                      <div className="section-inline-head">
+                        <h3>Sidecar JSON</h3>
+                        <button type="button" className="btn small ghost" onClick={formatJson}>
+                          Format
+                        </button>
+                      </div>
+                      <textarea
+                        className="json-editor mono"
+                        spellCheck={false}
+                        rows={14}
+                        value={jsonText}
+                        onChange={(event) => setJsonText(event.target.value)}
+                      />
+                      {jsonError ? <div className="inline-error">{jsonError}</div> : null}
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          className="btn primary"
+                          onClick={() => void saveJson()}
+                          disabled={savingJson || !jsonText.trim()}
+                        >
+                          {savingJson ? <Spinner label="Validating…" /> : 'Save JSON'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => void loadSidecar(selectedPath)}
+                          disabled={savingJson}
+                        >
+                          Discard changes
+                        </button>
+                      </div>
+                      <p className="muted tiny">
+                        JSON is validated through the song metadata schema before writing; unknown
+                        fields are preserved.
+                      </p>
+                    </section>
+
+                    <section className="drawer-section">
+                      <h3>Analysis</h3>
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => void analyzeSong()}
+                          disabled={analyzing}
+                        >
+                          {analyzing ? <Spinner label="Analyzing…" /> : 'Re-analyze song'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn danger ghost"
+                          onClick={() => setConfirmRemove(true)}
+                          disabled={removing}
+                        >
+                          Remove song…
+                        </button>
+                      </div>
+                      <p className="muted tiny">
+                        Re-analyze decodes with FFmpeg, refreshes BPM/beat/energy markers in the
+                        sidecar and keeps your title, artist and album edits.
+                      </p>
+                      {analyzeNotes.length > 0 ? (
+                        <div className="analysis-notes">
+                          <strong className="small">Analyzer notes</strong>
+                          <ul>
+                            {analyzeNotes.map((note, index) => (
+                              <li key={index} className="small muted">
+                                {note}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : null}
+                    </section>
+                  </>
+                )}
+              </div>
+            </aside>
+          </>
+        ) : null}
+
+        <ConfirmDialog
+          open={confirmRemove}
+          title="Remove this song from the library?"
+          confirmLabel="Move to trash"
+          danger
+          busy={removing}
+          onCancel={() => setConfirmRemove(false)}
+          onConfirm={() => void removeSelected()}
+        >
+          <p>
+            <span className="mono">{selectedPath}</span> and its matching sidecar will be moved to
+            the data folder&apos;s trash. Nothing is permanently deleted.
+          </p>
+        </ConfirmDialog>
+      </main>
+
+    </div>
+  );
+}

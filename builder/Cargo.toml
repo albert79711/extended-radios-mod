@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/radios-core",
     "crates/radios-cli",
+    "crates/radios-desktop",
 ]
 
 [workspace.package]

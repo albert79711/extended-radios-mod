@@ -116,12 +116,6 @@ export function SongsView({
   }, [stationOptions]);
 
   useEffect(() => {
-    if (!bulkStation && stationOptions.length > 0) {
-      setBulkStation(stationOptions[0].folder);
-    }
-  }, [bulkStation, stationOptions]);
-
-  useEffect(() => {
     let cancelled = false;
     if (!boot.config.sourceDir) {
       setSnapshot(null);
@@ -393,6 +387,7 @@ export function SongsView({
         onToast('error', `${outcome.errors.length} failed: ${first.path}: ${first.error}`);
       }
       setSelectedPaths(new Set());
+      setBulkStation('');
       await refresh();
     } catch (err) {
       onToast('error', errorMessage(err));
@@ -633,12 +628,14 @@ export function SongsView({
               {selectedPaths.size === 1 ? '' : 's'} selected
             </span>
             <label className="inline-check bulk-station-picker">
-              <span className="small muted">Station</span>
+              <span className="small muted">Target station</span>
               <select
                 value={bulkStation}
                 onChange={(event) => setBulkStation(event.target.value)}
                 disabled={bulkBusy || stationOptions.length === 0}
+                aria-label="Target station"
               >
+                <option value="">Choose a station…</option>
                 {stationOptions.map((station) => (
                   <option key={station.folder} value={station.folder}>
                     {station.name}
@@ -659,6 +656,11 @@ export function SongsView({
                 className="btn small primary"
                 onClick={() => void applyBulkStation(true)}
                 disabled={bulkBusy || !bulkStation}
+                title={
+                  bulkStation
+                    ? `Assign selected songs to ${stationNames.get(bulkStation) ?? bulkStation}`
+                    : 'Choose a target station first'
+                }
               >
                 Assign
               </button>
@@ -667,6 +669,11 @@ export function SongsView({
                 className="btn small"
                 onClick={() => void applyBulkStation(false)}
                 disabled={bulkBusy || !bulkStation}
+                title={
+                  bulkStation
+                    ? `Remove selected songs from ${stationNames.get(bulkStation) ?? bulkStation}`
+                    : 'Choose a target station first'
+                }
               >
                 Remove from station
               </button>

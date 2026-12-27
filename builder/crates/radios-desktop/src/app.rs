@@ -507,9 +507,6 @@ async fn import_audio(
     blocking(move || {
         let root = library_root(&paths)?;
         let station = args.station.trim();
-        if station.is_empty() {
-            bail!("No station selected for import.");
-        }
         if args.sources.is_empty() {
             bail!("No audio files or folders were selected.");
         }

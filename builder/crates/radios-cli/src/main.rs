@@ -897,34 +897,30 @@ fn cmd_library(args: &[String]) -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&snapshot)?);
             } else {
                 println!(
-                    "library: {} station folder(s) under {}",
-                    snapshot.stations.len(),
+                    "library: {} song(s) under {}",
+                    snapshot.songs.len(),
                     snapshot.library_root
                 );
-                for station in &snapshot.stations {
+                for song in &snapshot.songs {
+                    let status = serde_json::to_value(song.status)
+                        .ok()
+                        .and_then(|value| value.as_str().map(str::to_string))
+                        .unwrap_or_default();
+                    let stations = if song.stations.is_empty() {
+                        "(unassigned)".to_string()
+                    } else {
+                        song.stations.join(", ")
+                    };
                     println!(
-                        "{:<24} {:<10} {:<12} {} song(s){}",
-                        station.folder,
-                        station.kind,
-                        station.hash.as_deref().unwrap_or("-"),
-                        station.songs.len(),
-                        if station.recognized { "" } else { " (unrecognized)" }
+                        "  {:<48} {:>10} bytes  {:<14} title={} stations={}",
+                        song.filename,
+                        song.size,
+                        status,
+                        song.title.as_deref().unwrap_or("-"),
+                        stations
                     );
-                    for warning in &station.warnings {
-                        println!("  warning: {warning}");
-                    }
-                    for song in &station.songs {
-                        let status = serde_json::to_value(song.status)
-                            .ok()
-                            .and_then(|value| value.as_str().map(str::to_string))
-                            .unwrap_or_default();
-                        println!(
-                            "  {:<48} {:>10} bytes  {:<14} title={}",
-                            song.filename,
-                            song.size,
-                            status,
-                            song.title.as_deref().unwrap_or("-")
-                        );
+                    for warning in &song.warnings {
+                        println!("    warning: {warning}");
                     }
                 }
             }
@@ -933,6 +929,7 @@ fn cmd_library(args: &[String]) -> Result<()> {
         "import" => {
             let mut positional = Vec::new();
             let mut allow_talk = false;
+            let mut data_dir: Option<PathBuf> = None;
             let mut index = 1usize;
             while index < args.len() {
                 let flag = args[index].as_str();
@@ -942,6 +939,9 @@ fn cmd_library(args: &[String]) -> Result<()> {
                         return Ok(());
                     }
                     "--allow-talk" => allow_talk = true,
+                    "--data-dir" => {
+                        data_dir = Some(PathBuf::from(next_value(args, &mut index, flag)?));
+                    }
                     value if value.starts_with('-') => {
                         bail!("unknown library import option {value:?}");
                     }
@@ -955,11 +955,15 @@ fn cmd_library(args: &[String]) -> Result<()> {
             let root = PathBuf::from(&positional[0]);
             let station = &positional[1];
             let sources: Vec<PathBuf> = positional[2..].iter().map(PathBuf::from).collect();
+            let data_paths = resolve_data_paths(&data_dir)?;
             let result = library::import_audio(
                 &root,
                 station,
                 &sources,
-                &library::ImportOptions { allow_talk },
+                &library::ImportOptions {
+                    allow_talk,
+                    data_dir: Some(data_paths.root.clone()),
+                },
             )?;
             for warning in &result.warnings {
                 println!("warning: {warning}");
@@ -981,14 +985,22 @@ fn cmd_library(args: &[String]) -> Result<()> {
             for error in &result.errors {
                 eprintln!("error {}: {}", error.source, error.reason);
             }
-            println!(
-                "{} imported, {} skipped, {} error(s) into {} ({})",
-                result.imported.len(),
-                result.skipped.len(),
-                result.errors.len(),
-                result.station.name,
-                result.station.folder
-            );
+            match &result.station {
+                Some(station) => println!(
+                    "{} imported, {} skipped, {} error(s) into {} ({})",
+                    result.imported.len(),
+                    result.skipped.len(),
+                    result.errors.len(),
+                    station.name,
+                    station.folder
+                ),
+                None => println!(
+                    "{} imported, {} skipped, {} error(s) unassigned",
+                    result.imported.len(),
+                    result.skipped.len(),
+                    result.errors.len()
+                ),
+            }
             if !result.errors.is_empty() {
                 bail!("import completed with {} error(s)", result.errors.len());
             }

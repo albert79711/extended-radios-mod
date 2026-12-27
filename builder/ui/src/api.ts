@@ -4,6 +4,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import type {
   AnalyzeResult,
+  AssignmentOutcome,
   BootstrapInfo,
   BuildEvent,
   BuildPlanView,
@@ -49,15 +50,16 @@ export const api = {
   importLegacyConfig: (path: string | null) =>
     call<BootstrapInfo>('import_legacy_config', { args: { path } }),
   initializeLibrary: (path: string | null) =>
-    call<{ path: string; createdStations: number; existingStations: number; totalStations: number }>(
-      'initialize_library',
-      { path },
-    ),
+    call<{ path: string }>('initialize_library', { path }),
 
   scanLibrary: () => call<LibrarySnapshot>('scan_library'),
   getStationView: (station: string) => call<StationView>('get_station_view', { station }),
   verifyStock: (args: StockVerifyArgs) => call<StockStatus>('verify_stock', { args }),
   importAudio: (args: ImportAudioArgs) => call<ImportResult>('import_audio', { args }),
+  setSongAssignments: (path: string, stations: string[]) =>
+    call<string[]>('set_song_assignments', { args: { path, stations } }),
+  updateSongAssignments: (paths: string[], station: string, add: boolean) =>
+    call<AssignmentOutcome>('update_song_assignments', { args: { paths, station, add } }),
   readSongSidecar: (path: string) => call<SongSidecarView>('read_song_sidecar', { path }),
   saveSongSidecar: (path: string, value: unknown) =>
     call<SidecarEdit>('save_song_sidecar', { args: { path, value } }),

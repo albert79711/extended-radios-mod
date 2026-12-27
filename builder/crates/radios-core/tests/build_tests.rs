@@ -1,10 +1,12 @@
 mod fixtures;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::sync::{Arc, Mutex};
 
 use radios_core::build::{BuildRequest, build_library, load_last_build};
 use radios_core::jobs::{BuildEvent, BuildStage};
+use radios_core::library::save_library_assignments;
 use radios_core::media::CancelToken;
 use radios_core::prepare::PrepareOptions;
 use serde_json::Value;
@@ -21,8 +23,21 @@ fn stock_fixture(dir: &std::path::Path) -> std::path::PathBuf {
     let stock = dir.join("stock");
     fs::create_dir_all(&stock).unwrap();
     fs::write(stock.join("family86.bin"), fixtures::make_family86_baseline()).unwrap();
-    fs::write(stock.join("family166.bin"), fixtures::make_family166_baseline()).unwrap();
+    fs::write(
+        stock.join("family166.bin"),
+        fixtures::make_family166_baseline(),
+    )
+    .unwrap();
     stock
+}
+
+fn assign(data: &std::path::Path, song: &str, stations: &[&str]) {
+    let mut map = BTreeMap::new();
+    map.insert(
+        song.to_string(),
+        stations.iter().map(|item| item.to_string()).collect(),
+    );
+    save_library_assignments(data, &map).unwrap();
 }
 
 #[test]
@@ -33,11 +48,11 @@ fn build_library_end_to_end_prepares_analyzes_builds_and_reuses() {
     }
     let dir = tempfile::tempdir().unwrap();
     let library = dir.path().join("music");
-    let station = library.join("flash_fm");
-    fs::create_dir_all(&station).unwrap();
-    let wav = station.join("tiny.wav");
+    fs::create_dir_all(&library).unwrap();
+    let wav = library.join("tiny.wav");
     fixtures::write_test_wav(&wav, 0.4);
     let data = dir.path().join("data");
+    assign(&data, "tiny.wav", &["flash_fm"]);
     let stock = stock_fixture(dir.path());
     let (plugin, ini) = fake_runtime(dir.path());
 
@@ -67,7 +82,11 @@ fn build_library_end_to_end_prepares_analyzes_builds_and_reuses() {
         sink_events.lock().unwrap().push(event);
     };
     let result = build_library(&request, Some(&sink), None);
-    assert!(result.success, "build failed: error={:?} errors={:?}", result.error, result.errors);
+    assert!(
+        result.success,
+        "build failed: error={:?} errors={:?}",
+        result.error, result.errors
+    );
     assert!(!result.cancelled);
     assert_eq!(result.station_count, 1);
     assert_eq!(result.song_count, 1);
@@ -94,25 +113,26 @@ fn build_library_end_to_end_prepares_analyzes_builds_and_reuses() {
     assert_eq!(manifest["songs"].as_array().unwrap().len(), 1);
     assert_eq!(manifest["songs"][0]["name"], "tiny");
 
-    // Prepared tree and cache exist outside the source library. Analysis also
-    // writes metadata back beside the source song using the canonical name.
-    assert!(data.join("work/prepared/flash_fm/tiny.wav").is_file());
-    assert!(
-        data.join("work/prepared/flash_fm/tiny.wav.meta.json")
-            .is_file()
-    );
-    assert!(station.join("tiny.wav.meta.json").is_file());
+    // Prepared files are flat; the station tree is materialized for the
+    // bundle builder. Analysis writes metadata beside the source song.
+    assert!(data.join("work/prepared/tiny.wav").is_file());
+    assert!(data.join("work/prepared/tiny.wav.meta.json").is_file());
+    assert!(data.join("work/prepared-tree/flash_fm/tiny.wav").is_file());
+    assert!(wav.with_file_name("tiny.wav.meta.json").is_file());
     let source_meta: Value = serde_json::from_str(
-        &fs::read_to_string(station.join("tiny.wav.meta.json")).unwrap(),
+        &fs::read_to_string(library.join("tiny.wav.meta.json")).unwrap(),
     )
     .unwrap();
     assert!(source_meta["title"].is_string());
     assert!(source_meta["artist"].is_string());
     assert!(source_meta["markers"].is_object());
-    let scanned = radios_core::library::scan_library(&library).unwrap();
-    let scanned_song = &scanned.stations[0].songs[0];
+    let scanned = radios_core::library::scan_library_with_data(&library, Some(&data)).unwrap();
+    let scanned_song = &scanned.songs[0];
     assert_eq!(scanned_song.title.as_deref(), source_meta["title"].as_str());
-    assert_eq!(scanned_song.artist.as_deref(), source_meta["artist"].as_str());
+    assert_eq!(
+        scanned_song.artist.as_deref(),
+        source_meta["artist"].as_str()
+    );
     let reuse_plan = radios_core::plan::plan_changes(
         &library,
         &data.join("work"),
@@ -138,7 +158,8 @@ fn build_library_end_to_end_prepares_analyzes_builds_and_reuses() {
     let summary = load_last_build(&data).unwrap().unwrap();
     assert!(summary.success);
     assert_eq!(summary.songs.len(), 1);
-    assert_eq!(summary.songs[0].relative_path, "flash_fm/tiny.wav");
+    assert_eq!(summary.songs[0].relative_path, "tiny.wav");
+    assert_eq!(summary.songs[0].station_folder, "flash_fm");
     assert_eq!(summary.songs[0].status, "built");
 
     let observed: Vec<BuildEvent> = events.lock().unwrap().clone();
@@ -154,6 +175,7 @@ fn build_library_end_to_end_prepares_analyzes_builds_and_reuses() {
         BuildStage::Prepare,
         BuildStage::Analyze,
         BuildStage::Encode,
+        BuildStage::NativeMerge,
         BuildStage::Bundle,
         BuildStage::Done,
     ] {
@@ -173,10 +195,10 @@ fn build_library_end_to_end_prepares_analyzes_builds_and_reuses() {
 
     // Second run: unchanged audio is reused, a changed legacy source sidecar
     // triggers a metadata refresh (audio still reused), migrates to the
-    // canonical name, and the new title reaches bundle.
-    fs::remove_file(station.join("tiny.wav.meta.json")).unwrap();
+    // canonical name, and the new title reaches the bundle.
+    fs::remove_file(library.join("tiny.wav.meta.json")).unwrap();
     fs::write(
-        station.join("tiny.meta"),
+        library.join("tiny.meta"),
         serde_json::to_string_pretty(&serde_json::json!({
             "title": "Changed Title",
             "artist": "Tester",
@@ -201,8 +223,8 @@ fn build_library_end_to_end_prepares_analyzes_builds_and_reuses() {
     let manifest2: Value =
         serde_json::from_str(&fs::read_to_string(out_dir.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest2["songs"][0]["title"], "Changed Title");
-    assert!(station.join("tiny.wav.meta.json").is_file());
-    assert!(!station.join("tiny.meta").exists());
+    assert!(library.join("tiny.wav.meta.json").is_file());
+    assert!(!library.join("tiny.meta").exists());
 
     // Third run with no source changes reuses everything.
     let third = build_library(&request, None, None);
@@ -214,10 +236,98 @@ fn build_library_end_to_end_prepares_analyzes_builds_and_reuses() {
 }
 
 #[test]
+fn build_library_shares_one_source_song_between_multiple_stations() {
+    if !fixtures::ffmpeg_available() {
+        eprintln!("skipping shared-song build smoke: ffmpeg not available");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("music");
+    fs::create_dir_all(&library).unwrap();
+    fixtures::write_test_wav(&library.join("shared.wav"), 0.4);
+    let data = dir.path().join("data");
+    assign(&data, "shared.wav", &["flash_fm", "back_country"]);
+    let stock = stock_fixture(dir.path());
+    let (plugin, ini) = fake_runtime(dir.path());
+    let request = BuildRequest {
+        library_root: library.clone(),
+        data_dir: data.clone(),
+        out_dir: None,
+        stock_dir: Some(stock),
+        game_dir: None,
+        prepare: PrepareOptions {
+            jobs: 2,
+            ..Default::default()
+        },
+        build: radios_core::native::BuildOptions {
+            plugin: Some(plugin),
+            ini: Some(ini),
+            no_decode: true,
+            jobs: 1,
+            quiet: true,
+            ..Default::default()
+        },
+        keep_history: false,
+    };
+    let result = build_library(&request, None, None);
+    assert!(
+        result.success,
+        "shared build failed: error={:?} errors={:?}",
+        result.error, result.errors
+    );
+    assert_eq!(result.station_count, 2);
+    // One unique song output shared by both stations.
+    assert_eq!(result.song_count, 1);
+    // The source audio is prepared and analyzed only once.
+    assert_eq!(result.prepared_audio_updated, 1);
+    assert_eq!(result.analyzed, 1);
+    let out_dir = std::path::PathBuf::from(result.out_dir.as_ref().unwrap());
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(out_dir.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["stations"].as_array().unwrap().len(), 2);
+    assert!(manifest["stations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|station| station["songs"].as_u64() == Some(1)));
+    assert_eq!(manifest["songs"].as_array().unwrap().len(), 1);
+    let song = &manifest["songs"][0];
+    let members: Vec<&str> = song["stations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(members.contains(&"0xf2082835"));
+    assert!(members.contains(&"0x89290e4e"));
+    assert_eq!(song["station_folder"], "back_country");
+    let bundle = out_dir.join("plugins/extended-radios");
+    assert!(bundle.join("back_country/shared.awc").is_file());
+    assert!(!bundle.join("flash_fm/shared_custom.awc").exists());
+    let awc_count = ["back_country", "flash_fm"]
+        .iter()
+        .flat_map(|folder| fs::read_dir(bundle.join(folder)).into_iter().flatten())
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".awc"))
+        .count();
+    assert_eq!(awc_count, 1);
+    let native: Value = serde_json::from_str(
+        &fs::read_to_string(bundle.join("manifest.json")).unwrap(),
+    )
+    .unwrap();
+    let family86 = &native["songs"][0]["family86"];
+    assert_eq!(family86["stations"].as_array().unwrap().len(), 2);
+    let scanned = radios_core::library::scan_library_with_data(&library, Some(&data)).unwrap();
+    assert_eq!(scanned.songs.len(), 1);
+    assert_eq!(scanned.songs[0].status, radios_core::library::SongStatus::Built);
+    assert_eq!(scanned.stations.len(), 2);
+}
+
+#[test]
 fn build_library_reports_cancellation_and_writes_summary() {
     let dir = tempfile::tempdir().unwrap();
     let library = dir.path().join("music");
-    fs::create_dir_all(library.join("flash_fm")).unwrap();
+    fs::create_dir_all(&library).unwrap();
     let data = dir.path().join("data");
     let request = BuildRequest::new(&library, &data);
     let token = CancelToken::new();
@@ -260,10 +370,10 @@ fn build_library_keep_history_and_stock_game_validation_errors() {
     }
     let dir = tempfile::tempdir().unwrap();
     let library = dir.path().join("music");
-    let station = library.join("flash_fm");
-    fs::create_dir_all(&station).unwrap();
-    fixtures::write_test_wav(&station.join("hist.wav"), 0.6);
+    fs::create_dir_all(&library).unwrap();
+    fixtures::write_test_wav(&library.join("hist.wav"), 0.6);
     let data = dir.path().join("data");
+    assign(&data, "hist.wav", &["flash_fm"]);
     let (plugin, ini) = fake_runtime(dir.path());
     // Missing stock source is a clear error and still persists a failed summary.
     let bad_request = BuildRequest {
@@ -277,8 +387,8 @@ fn build_library_keep_history_and_stock_game_validation_errors() {
             ..Default::default()
         },
         build: radios_core::native::BuildOptions {
-            plugin: Some(plugin.clone()),
-            ini: Some(ini.clone()),
+            plugin: Some(plugin),
+            ini: Some(ini),
             no_decode: true,
             jobs: 1,
             quiet: true,

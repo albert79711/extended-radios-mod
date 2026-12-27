@@ -20,6 +20,7 @@ import type {
 import { basename, componentStatusClass, componentStatusLabel } from './utils';
 import { BrandMark, Onboarding } from './components/Onboarding';
 import { LibraryView } from './components/LibraryView';
+import { SongsView } from './components/SongsView';
 import { BuildView } from './components/BuildView';
 import { InstallView } from './components/InstallView';
 import { ComponentsView } from './components/ComponentsView';
@@ -73,7 +74,7 @@ export default function App() {
   const [boot, setBoot] = useState<BootstrapInfo | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<AppTab>('library');
+  const [tab, setTab] = useState<AppTab>('songs');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastIdRef = useRef(0);
   const toastTimers = useRef<number[]>([]);
@@ -273,10 +274,7 @@ export default function App() {
   const initializeLibrary = useCallback(
     async (path: string) => {
       const result = await api.initializeLibrary(path);
-      pushToast(
-        'success',
-        `Library ready at ${result.path}: ${result.createdStations} station folder(s) created, ${result.existingStations} already existed.`,
-      );
+      pushToast('success', `Library folder ready at ${result.path}.`);
     },
     [pushToast],
   );
@@ -480,6 +478,7 @@ export default function App() {
 
   const ffmpeg = boot.components.find((component) => component.id === 'ffmpeg');
   const tabs: { id: AppTab; label: string }[] = [
+    { id: 'songs', label: 'Songs' },
     { id: 'library', label: 'Library' },
     { id: 'build', label: 'Build' },
     { id: 'install', label: 'Install' },
@@ -532,6 +531,14 @@ export default function App() {
       </header>
 
       <main className="app-content">
+        {tab === 'songs' ? (
+          <SongsView
+            boot={boot}
+            onNavigate={setTab}
+            onRefreshBootstrap={refreshBootstrap}
+            onToast={pushToast}
+          />
+        ) : null}
         {tab === 'library' ? (
           <LibraryView
             boot={boot}

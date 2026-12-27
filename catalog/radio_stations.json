@@ -8730,7 +8730,7 @@
   },
   {
    "name": "Mud Club",
-   "kind": "music",
+   "kind": "venue",
    "hash": "0xfd094486",
    "metadataRecordBytes": 104,
    "poolEntryCount": 1,
@@ -16242,6 +16242,30 @@
      "source": "public_credits"
     }
    ],
+   "observedPlays": [],
+   "awcRequests": []
+  },
+  {
+   "name": "Nine1Nine Club",
+   "kind": "venue",
+   "hash": "0x131e8287",
+   "metadataRecordBytes": null,
+   "poolEntryCount": 0,
+   "poolEntries": [],
+   "publicCreditCount": 0,
+   "songs": [],
+   "observedPlays": [],
+   "awcRequests": []
+  },
+  {
+   "name": "Hidden Jazz Venue",
+   "kind": "venue",
+   "hash": "0x9aa7edd0",
+   "metadataRecordBytes": null,
+   "poolEntryCount": 0,
+   "poolEntries": [],
+   "publicCreditCount": 0,
+   "songs": [],
    "observedPlays": [],
    "awcRequests": []
   }

@@ -1,24 +1,29 @@
 # Extended Radios music library
 
-This folder is the source tree for the offline radio-library builder. Put your
-audio in the station folder that you want. The folder is ignored by git except
-for the station `.gitkeep` files and this README.
+This folder is the source tree for the offline radio-library builder. Songs
+are stored as loose audio files directly in this folder. Station membership is
+saved by the builder app, so one song can be assigned to one or several
+stations. The folder is ignored by git except for this README.
 
 ## Quick start
 
-1. Add audio to one or more station folders:
+1. Add loose audio files to this folder:
 
    ```text
-   library/music/flash_fm/Midnight Drive.mp3
-   library/music/cocoteo_fm/Mariposas.mp3
-   library/music/gloriana_blues/...
+   library/music/Midnight Drive.mp3
+   library/music/Mariposas.mp3
    ```
 
-   In the builder app, pick this folder as the music library, select a station,
-   and drag/drop or use Add music. The app copies files into the station folder
-   without overwriting existing files; your originals stay untouched.
+   In the builder app, open the Songs page and use Add songs. The app copies
+   files into the library root without overwriting existing files. Your
+   originals stay untouched.
 
-2. If you work from source, build the plugin first:
+2. Assign songs to stations on the Songs page. Select one song and edit its
+   stations, or select several songs and add them to or remove them from a
+   station. A song can be shared by multiple stations, including hidden venue
+   stations.
+
+3. If you work from source, build the plugin first:
 
    ```sh
    ./build.sh
@@ -26,7 +31,7 @@ for the station `.gitkeep` files and this README.
 
    This writes `dist/extended-radios.asi`.
 
-3. Run the portable builder app:
+4. Run the portable builder app:
 
    ```text
    builder/portable/radios-builder.exe
@@ -38,7 +43,7 @@ for the station `.gitkeep` files and this README.
    [`builder/README.md`](../../builder/README.md) and
    [`docs/development.md`](../../docs/development.md).
 
-4. Copy the **contents** of the bundle into the VISE runner folder if you
+5. Copy the **contents** of the bundle into the VISE runner folder if you
    install manually. This is the folder with `plugins/` and `mods/`. Keep
    `enable_plugin_watch = false` in `vise.ini`. Then tune to the stations that
    you filled.
@@ -55,8 +60,10 @@ cargo run --manifest-path builder/Cargo.toml -p radios-cli -- build library/musi
 ```
 
 Use `--game-dir /path/to/game` instead of `--stock-dir` to extract the stock
-config from `audio.rpf` using the title executable. The builder needs
-`dist/extended-radios.asi` from `./build.sh` or an embedded/`--plugin` copy.
+config from `audio.rpf` using the title executable. Station assignments are
+read from `<data-dir>/library.json`, which the app writes when you edit station
+membership on the Songs page. The builder needs `dist/extended-radios.asi` from
+`./build.sh` or an embedded/`--plugin` copy.
 
 ## Requirements
 
@@ -69,7 +76,7 @@ config from `audio.rpf` using the title executable. The builder needs
 
 ## What preparation does
 
-The builder does not change the source tree. For each file it does these
+The builder does not change the source tree. For each song it does these
 steps:
 
 - It keeps source timing intact by default. Leading/trailing silence trimming
@@ -103,7 +110,9 @@ mapping.
 ## Output layout
 
 The built bundle is a VISE overlay: one complete patched family-86 and
-family-166 resource pair, an index, and loose AWCs per station.
+family-166 resource pair, an index, and loose AWCs. A song assigned to several
+stations emits one shared bank, slot, provider, wave, and AWC; each assigned
+station pool references that same slot.
 
 ```text
 library-work/dist/
@@ -125,23 +134,17 @@ The plugin serves the patched audio-config resources at the title's decoded
 read seam and redirects only custom AWC opens to loose files. It does not
 replace stock songs or write an archive.
 
-## Station folders
+## Stations and assignments
 
-Station folders include the supported music and premixed stations; talk
-stations are skipped by default. The built-in map is
-`catalog/station_folders.json`. For a folder not in the map, add
-`<folder>/station.json`:
-
-```json
-{
-  "hash": "0x...",
-  "namespace": "Core.RadioStation.<folder>",
-  "name": "Display Name"
-}
-```
+The station list comes from the embedded catalog in `catalog/`. It includes
+the public music, premixed, talk, and hidden venue stations. Talk stations are
+skipped by default; premixed stations are experimental. The app stores each
+song's station list in `<data-dir>/library.json`. Old libraries that still use
+`<root>/<station>/<file>` folders are converted to the flat layout on the first
+scan.
 
 The builder sanitizes filenames into stable AWC leaves. Leaves must be unique
-across all stations. Keep names short and ASCII-safe for predictable leaves.
+across unique songs. Keep names short and ASCII-safe for predictable leaves.
 
 ## Limits
 
@@ -152,7 +155,6 @@ across all stations. Keep names short and ASCII-safe for predictable leaves.
 
 ## Licensing and data hygiene
 
-Do not commit copyrighted audio, sidecars, or title data. Git tracks only
-`.gitkeep` files in the station folders. Put prepared audio, sidecars, and
-built bundles in ignored working folders: `library-work/`, `dist/`, and
-`plugin/build/`.
+Do not commit copyrighted audio, sidecars, or title data. Git tracks only this
+README. Put prepared audio, sidecars, and built bundles in ignored working
+folders: `library-work/`, `dist/`, and `plugin/build/`.

@@ -149,6 +149,15 @@ descriptor, `0xBD` markers, then `0x55` audio data. The title reads that
 leading metadata region before the audio data. Audio data before the block
 table leaves the runtime block table zeroed and selects only the final block.
 
+### 3.1 Shared custom songs
+
+A custom song can belong to several stations. The builder emits one bank,
+slot, wrapper, provider, wave, and AWC for that song. Each assigned station
+record gets the same wrapper row in its pool, so the native station sets share
+the slot in the same way as stock shared recordings. The ERIX index has one
+song record for the shared slot; the plugin serves its owner-namespace AWC and
+uses the slot key for labels and markers.
+
 ## 4. Bundle layout and ERIX index
 
 The `extended-radios/` data folder is directly beside `extended-radios.asi`

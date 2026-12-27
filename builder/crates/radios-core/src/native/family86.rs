@@ -23,6 +23,45 @@ pub fn build_family86(
     bank_name: Option<&str>,
     tag_names: Option<&[String]>,
 ) -> Result<(Vec<u8>, Value)> {
+    build_family86_multi(
+        data,
+        &[station_key],
+        name,
+        provider_key,
+        group_key,
+        bank_key,
+        slot_key,
+        wrapper_key,
+        bank_name,
+        tag_names,
+    )
+}
+
+/// Build one custom bank/slot/wrapper and add the same wrapper to every
+/// station pool in `station_keys`. This is the shared-song path: one bank,
+/// slot, provider, and AWC can serve several stations.
+#[allow(clippy::too_many_arguments)]
+pub fn build_family86_multi(
+    data: &[u8],
+    station_keys: &[u32],
+    name: &str,
+    provider_key: u32,
+    group_key: u32,
+    bank_key: u32,
+    slot_key: u32,
+    wrapper_key: u32,
+    bank_name: Option<&str>,
+    tag_names: Option<&[String]>,
+) -> Result<(Vec<u8>, Value)> {
+    if station_keys.is_empty() {
+        bail!("{name}: at least one station is required");
+    }
+    let mut unique_stations: Vec<u32> = Vec::new();
+    for key in station_keys {
+        if !unique_stations.contains(key) {
+            unique_stations.push(*key);
+        }
+    }
     let res = Resource::parse(data)?;
     let (donor_bank_key, bank_at, bank_len) = find_bank(&res, "cooties")?;
     let (_donor_slot_key, slot_at, slot_len, _donor_provider) = find_slot(&res, donor_bank_key)?;
@@ -161,34 +200,59 @@ pub fn build_family86(
     new_bank.extend_from_slice(&tag_table);
     let bank = new_bank;
 
-    let (station_at, station_count) = find_station(&res, station_key)?;
-    let station_src_len = station_len(&res, station_at)?;
-    let station_src = data
-        .get(station_at..station_at + station_src_len)
-        .ok_or_else(|| anyhow!("station record is truncated"))?
-        .to_vec();
-    let station_used = 64 + station_count as usize * 12;
-    let mut station = vec![0u8; station_src.len() + 12];
-    if station_used <= station_src.len() && station_used + 12 <= station.len() {
-        station[..station_used].copy_from_slice(&station_src[..station_used]);
-        station[station_used..station_used + 4]
-            .copy_from_slice(&(wrapper_row as u32).to_le_bytes());
-        station[station_used + 4..station_used + 8].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
-        station[station_used + 8..station_used + 12].copy_from_slice(&0u32.to_le_bytes());
-        let tail = &station_src[station_used..];
-        station[station_used + 12..station_used + 12 + tail.len()].copy_from_slice(tail);
+    struct MovedStation {
+        key: u32,
+        old_at: usize,
+        old_len: usize,
+        used: usize,
+        entries: u32,
+        offset: usize,
+        bytes: Vec<u8>,
     }
-    station[60..64].copy_from_slice(&(station_count + 1).to_le_bytes());
-
     let pad = (4 - (res.data_size % 4)) % 4;
     let bank_off = res.data_size + pad;
     let slot_off = bank_off + bank.len();
     let wrapper_off = slot_off + slot.len();
-    let station_off = wrapper_off + wrapper.len();
+    let mut cursor = wrapper_off + wrapper.len();
+    let mut moved_stations: Vec<MovedStation> = Vec::new();
+    for &station_key in &unique_stations {
+        let (station_at, station_count) = find_station(&res, station_key)?;
+        let station_src_len = station_len(&res, station_at)?;
+        let station_src = data
+            .get(station_at..station_at + station_src_len)
+            .ok_or_else(|| anyhow!("station record is truncated"))?
+            .to_vec();
+        let station_used = 64 + station_count as usize * 12;
+        let mut station = vec![0u8; station_src.len() + 12];
+        if station_used <= station_src.len() && station_used + 12 <= station.len() {
+            station[..station_used].copy_from_slice(&station_src[..station_used]);
+            station[station_used..station_used + 4]
+                .copy_from_slice(&(wrapper_row as u32).to_le_bytes());
+            station[station_used + 4..station_used + 8]
+                .copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+            station[station_used + 8..station_used + 12].copy_from_slice(&0u32.to_le_bytes());
+            let tail = &station_src[station_used..];
+            station[station_used + 12..station_used + 12 + tail.len()].copy_from_slice(tail);
+        }
+        station[60..64].copy_from_slice(&(station_count + 1).to_le_bytes());
+        let station_off = cursor;
+        cursor += station.len();
+        moved_stations.push(MovedStation {
+            key: station_key,
+            old_at: station_at,
+            old_len: station_src_len,
+            used: station_used,
+            entries: station_count + 1,
+            offset: station_off,
+            bytes: station,
+        });
+    }
+    let station_base = wrapper_off + wrapper.len();
+    let _ = station_base;
     let mut tag_offsets = Vec::new();
     let mut tag_bytes = Vec::new();
     for tag in &tag_records {
-        tag_offsets.push(station_off + station.len() + tag_bytes.len());
+        tag_offsets.push(cursor + tag_bytes.len());
         tag_bytes.extend_from_slice(tag);
     }
     let mut region = res.data_region.clone();
@@ -196,27 +260,32 @@ pub fn build_family86(
     region.extend_from_slice(&bank);
     region.extend_from_slice(&slot);
     region.extend_from_slice(&wrapper);
-    region.extend_from_slice(&station);
+    for moved in &moved_stations {
+        region.extend_from_slice(&moved.bytes);
+    }
     region.extend_from_slice(&tag_bytes);
 
-    let old_station_off = station_at - 8;
     let mut dummy_key: u32 = 0xFFFF_0001;
     let existing: HashSet<u32> = res.pairs.iter().map(|(key, _)| *key).collect();
-    while existing.contains(&dummy_key) {
-        dummy_key = dummy_key.wrapping_add(1);
-    }
     let mut pairs: Vec<(u32, usize)> = res
         .pairs
         .iter()
         .map(|(key, offset)| {
-            if *key == station_key {
-                (*key, station_off)
+            if let Some(moved) = moved_stations.iter().find(|item| item.key == *key) {
+                (*key, moved.offset)
             } else {
                 (*key, *offset)
             }
         })
         .collect();
-    pairs.push((dummy_key, old_station_off));
+    for moved in &moved_stations {
+        while existing.contains(&dummy_key)
+            || pairs.iter().any(|(key, _)| *key == dummy_key)
+        {
+            dummy_key = dummy_key.wrapping_add(1);
+        }
+        pairs.push((dummy_key, moved.old_at - 8));
+    }
     pairs.push((bank_key, bank_off));
     pairs.push((slot_key, slot_off));
     pairs.push((wrapper_key, wrapper_off));
@@ -225,24 +294,24 @@ pub fn build_family86(
     }
     pairs.sort_by_key(|item| (item.0 & 0xFF, item.0));
 
-    let station_end = station_at + station_src.len();
-    let mut relocated = Vec::new();
-    for location in &res.locations {
-        if station_at <= *location && *location < station_end {
-            let mut relative = *location - station_at;
-            if relative >= station_used {
-                relative += 12;
-            }
-            relocated.push(8 + station_off + relative);
-        }
-    }
     let mut location_set: BTreeSet<usize> = res.locations.iter().copied().collect();
-    location_set.extend(relocated);
+    for moved in &moved_stations {
+        let station_end = moved.old_at + moved.old_len;
+        for location in &res.locations {
+            if moved.old_at <= *location && *location < station_end {
+                let mut relative = *location - moved.old_at;
+                if relative >= moved.used {
+                    relative += 12;
+                }
+                location_set.insert(8 + moved.offset + relative);
+            }
+        }
+        location_set.insert(8 + moved.offset + moved.used);
+    }
     location_set.insert(8 + slot_off + 12);
     location_set.insert(8 + slot_off + 16);
     location_set.insert(8 + wrapper_off + 8);
     location_set.insert(8 + wrapper_off + 76);
-    location_set.insert(8 + station_off + station_used);
     for i in 0..tag_rows.len() {
         location_set.insert(8 + bank_off + 0x64 + i * 8);
     }
@@ -295,14 +364,26 @@ pub fn build_family86(
             }
         })
         .collect();
+    let first = &moved_stations[0];
+    let station_infos: Vec<Value> = moved_stations
+        .iter()
+        .map(|moved| {
+            json!({
+                "station": format!("0x{:08x}", moved.key),
+                "station_offset": moved.offset,
+                "station_entries": moved.entries,
+            })
+        })
+        .collect();
     let info = json!({
         "handle": format!("0x{handle:08x}"),
         "wrapper_row": wrapper_row,
         "wrapper_offset": wrapper_off,
         "bank_offset": bank_off,
         "slot_offset": slot_off,
-        "station_offset": station_off,
-        "station_entries": station_count + 1,
+        "station_offset": first.offset,
+        "station_entries": first.entries,
+        "stations": station_infos,
         "group_key": format!("0x{group_key:08x}"),
         "group_row": group_row,
         "bank_key": format!("0x{bank_key:08x}"),

@@ -382,12 +382,11 @@ fn prune_prepared_tree(prepared_root: &Path, planned: &[PlanSong]) -> Result<()>
         if song.action == PlanAction::Error {
             continue;
         }
-        let audio_rel = format!("{}/{}", song.station_folder, song.filename);
-        allowed.insert(audio_rel);
-        let audio_path = prepared_root.join(&song.station_folder).join(&song.filename);
+        allowed.insert(song.filename.clone());
+        let audio_path = prepared_root.join(&song.filename);
         for candidate in sidecar::candidates(&audio_path) {
             if let Some(name) = candidate.file_name() {
-                allowed.insert(format!("{}/{}", song.station_folder, name.to_string_lossy()));
+                allowed.insert(name.to_string_lossy().into_owned());
             }
         }
     }
@@ -398,30 +397,18 @@ fn prune_prepared_tree(prepared_root: &Path, planned: &[PlanSong]) -> Result<()>
         .with_context(|| format!("cannot read prepared folder {}", prepared_root.display()))?;
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_dir() {
-            // Root-level helper files (for example prepare-report.json) are kept.
+        if path.is_dir() {
+            // Remove legacy station-folder prepared trees.
+            fs::remove_dir_all(&path).with_context(|| {
+                format!("cannot prune stale prepared folder {}", path.display())
+            })?;
             continue;
         }
-        let folder = entry.file_name().to_string_lossy().into_owned();
-        let mut remove_dir = true;
-        for child in fs::read_dir(&path)?.flatten() {
-            let child_path = child.path();
-            if child_path.is_dir() {
-                remove_dir = false;
-                continue;
-            }
-            let file_name = child.file_name().to_string_lossy().into_owned();
-            let rel = format!("{folder}/{file_name}");
-            if allowed.contains(&rel) {
-                remove_dir = false;
-            } else {
-                fs::remove_file(&child_path).with_context(|| {
-                    format!("cannot prune stale prepared file {}", child_path.display())
-                })?;
-            }
-        }
-        if remove_dir {
-            let _ = fs::remove_dir(&path);
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !allowed.contains(&name) && !name.starts_with("prepare-report") {
+            fs::remove_file(&path).with_context(|| {
+                format!("cannot prune stale prepared file {}", path.display())
+            })?;
         }
     }
     Ok(())
@@ -443,11 +430,9 @@ fn effective_jobs(requested: usize, task_count: usize) -> usize {
 
 #[derive(Debug)]
 struct PrepareTaskOutcome {
-    index: usize,
+    plan_indices: Vec<usize>,
     relative_path: String,
-    station_folder: String,
     filename: String,
-    reason: String,
     outcome: Option<std::result::Result<prepare::PrepareFileResult, String>>,
     cancelled: bool,
 }
@@ -480,8 +465,11 @@ fn prepare_stage(
             continue;
         }
         let message = song.reason.clone();
-        acc.errors
-            .push(format!("{}/{}: {message}", song.station_folder, song.filename));
+        if !failed.contains_key(&song.relative_path) {
+            acc.errors
+                .push(format!("{}: {message}", song.relative_path));
+            failed.insert(song.relative_path.clone(), message.clone());
+        }
         emit(
             sink,
             log,
@@ -500,28 +488,33 @@ fn prepare_stage(
                 Some(song.station_folder.clone()),
                 song.filename.clone(),
                 "error",
-                Some(message.clone()),
+                Some(message),
                 index + 1,
                 plan_total.max(1),
             ),
         );
-        failed.insert(song.relative_path.clone(), message);
     }
 
-    let work_indices: Vec<usize> = plan
-        .songs
-        .iter()
-        .enumerate()
-        .filter(|(_, song)| song.action == PlanAction::Prepare)
-        .map(|(index, _)| index)
-        .collect();
-    let prepare_total = work_indices.len();
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut group_by_source: HashMap<String, usize> = HashMap::new();
+    for (index, song) in plan.songs.iter().enumerate() {
+        if song.action != PlanAction::Prepare {
+            continue;
+        }
+        let group_index = *group_by_source.entry(song.relative_path.clone()).or_insert_with(|| {
+            let new_index = groups.len();
+            groups.push(Vec::new());
+            new_index
+        });
+        groups[group_index].push(index);
+    }
+    let prepare_total = groups.len();
     if prepare_total > 0 && !cancel.is_some_and(CancelToken::is_cancelled) {
         let jobs = effective_jobs(prepare_opts.jobs, prepare_total);
         let next = std::sync::atomic::AtomicUsize::new(0);
         let completed = std::sync::atomic::AtomicUsize::new(0);
         let outcomes: Mutex<Vec<PrepareTaskOutcome>> = Mutex::new(Vec::new());
-        let work_indices_ref = &work_indices;
+        let groups_ref = &groups;
         let log_ref = log;
         let sink_ref = sink;
         let cancel_ref = cancel;
@@ -539,28 +532,30 @@ fn prepare_stage(
                         break;
                     }
                     let work_pos = next_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    if work_pos >= work_indices_ref.len() {
+                    if work_pos >= groups_ref.len() {
                         break;
                     }
-                    let plan_index = work_indices_ref[work_pos];
+                    let plan_indices = groups_ref[work_pos].clone();
+                    let plan_index = plan_indices[0];
                     let song = &plan.songs[plan_index];
-                    emit(
-                        sink_ref,
-                        log_ref,
-                        BuildEvent::song(
-                            BuildStage::Prepare,
-                            Some(song.station_folder.clone()),
-                            song.filename.clone(),
-                            "active",
-                            Some("preparing audio".to_string()),
-                            plan_index + 1,
-                            plan_total.max(1),
-                        ),
-                    );
+                    for &idx in &plan_indices {
+                        let assignment = &plan.songs[idx];
+                        emit(
+                            sink_ref,
+                            log_ref,
+                            BuildEvent::song(
+                                BuildStage::Prepare,
+                                Some(assignment.station_folder.clone()),
+                                assignment.filename.clone(),
+                                "active",
+                                Some("preparing audio".to_string()),
+                                idx + 1,
+                                plan_total.max(1),
+                            ),
+                        );
+                    }
                     let source = root_ref.join(&song.relative_path);
-                    let destination = prepared_ref
-                        .join(&song.station_folder)
-                        .join(&song.filename);
+                    let destination = prepared_ref.join(&song.filename);
                     let preparation = (|| -> Result<prepare::PrepareFileResult> {
                         if let Some(parent) = destination.parent() {
                             fs::create_dir_all(parent).with_context(|| {
@@ -575,7 +570,7 @@ fn prepare_stage(
                         prepare::process_one(
                             &source,
                             prepared_ref,
-                            &song.station_folder,
+                            "",
                             options_ref,
                             target_lufs,
                             target_tp,
@@ -584,89 +579,18 @@ fn prepare_stage(
                         )
                     })();
                     let mut outcome = PrepareTaskOutcome {
-                        index: plan_index,
+                        plan_indices,
                         relative_path: song.relative_path.clone(),
-                        station_folder: song.station_folder.clone(),
                         filename: song.filename.clone(),
-                        reason: song.reason.clone(),
                         outcome: None,
                         cancelled: false,
                     };
                     match preparation {
-                        Ok(result) => {
-                            let (status, message) = if result.status == "failed" {
-                                (
-                                    "error".to_string(),
-                                    result
-                                        .error
-                                        .clone()
-                                        .or_else(|| Some("prepare failed".to_string())),
-                                )
-                            } else if result.status == "written" {
-                                (
-                                    "prepared".to_string(),
-                                    Some("audio normalized and encoded".to_string()),
-                                )
-                            } else {
-                                ("skipped".to_string(), Some(result.status.clone()))
-                            };
-                            if status == "error" {
-                                emit(
-                                    sink_ref,
-                                    log_ref,
-                                    BuildEvent::error(
-                                        BuildStage::Prepare,
-                                        message.clone().unwrap_or_default(),
-                                        Some(song.relative_path.clone()),
-                                        false,
-                                    ),
-                                );
-                            }
-                            emit(
-                                sink_ref,
-                                log_ref,
-                                BuildEvent::song(
-                                    BuildStage::Prepare,
-                                    Some(song.station_folder.clone()),
-                                    song.filename.clone(),
-                                    status,
-                                    message,
-                                    plan_index + 1,
-                                    plan_total.max(1),
-                                ),
-                            );
-                            outcome.outcome = Some(Ok(result));
-                        }
+                        Ok(result) => outcome.outcome = Some(Ok(result)),
                         Err(err) if is_cancelled(&err) || is_cancelled_error(&err) => {
                             outcome.cancelled = true;
                         }
-                        Err(err) => {
-                            let message = format!("{err:#}");
-                            emit(
-                                sink_ref,
-                                log_ref,
-                                BuildEvent::error(
-                                    BuildStage::Prepare,
-                                    message.clone(),
-                                    Some(song.relative_path.clone()),
-                                    false,
-                                ),
-                            );
-                            emit(
-                                sink_ref,
-                                log_ref,
-                                BuildEvent::song(
-                                    BuildStage::Prepare,
-                                    Some(song.station_folder.clone()),
-                                    song.filename.clone(),
-                                    "error",
-                                    Some(message.clone()),
-                                    plan_index + 1,
-                                    plan_total.max(1),
-                                ),
-                            );
-                            outcome.outcome = Some(Err(message));
-                        }
+                        Err(err) => outcome.outcome = Some(Err(format!("{err:#}"))),
                     }
                     if !outcome.cancelled {
                         let done = completed_ref
@@ -679,7 +603,7 @@ fn prepare_stage(
                                 BuildStage::Prepare,
                                 done,
                                 prepare_total.max(1),
-                                Some(format!("{}/{}", song.station_folder, song.filename)),
+                                Some(song.filename.clone()),
                             ),
                         );
                     }
@@ -696,26 +620,63 @@ fn prepare_stage(
         let mut collected = outcomes
             .into_inner()
             .unwrap_or_else(|poison| poison.into_inner());
-        collected.sort_by_key(|outcome| outcome.index);
+        collected.sort_by_key(|outcome| outcome.plan_indices.first().copied().unwrap_or(0));
         if cancel.is_some_and(CancelToken::is_cancelled)
             || collected.iter().any(|outcome| outcome.cancelled)
         {
             return Err(crate::media::cancelled_error());
         }
         for outcome in collected {
+            let emit_result = |status: &str, message: Option<String>| {
+                for &idx in &outcome.plan_indices {
+                    let assignment = &plan.songs[idx];
+                    emit(
+                        sink,
+                        log,
+                        BuildEvent::song(
+                            BuildStage::Prepare,
+                            Some(assignment.station_folder.clone()),
+                            assignment.filename.clone(),
+                            status,
+                            message.clone(),
+                            idx + 1,
+                            plan_total.max(1),
+                        ),
+                    );
+                }
+            };
             match outcome.outcome {
                 Some(Ok(result)) => {
                     if result.status == "failed" {
                         let message = result
                             .error
                             .unwrap_or_else(|| "prepare failed".to_string());
-                        acc.errors.push(format!(
-                            "{}/{}: {message}",
-                            outcome.station_folder, outcome.filename
-                        ));
-                        failed.insert(outcome.relative_path, message);
+                        acc.errors.push(format!("{}: {message}", outcome.relative_path));
+                        failed.insert(outcome.relative_path.clone(), message.clone());
+                        emit(
+                            sink,
+                            log,
+                            BuildEvent::error(
+                                BuildStage::Prepare,
+                                message.clone(),
+                                Some(outcome.relative_path.clone()),
+                                false,
+                            ),
+                        );
+                        emit_result("error", Some(message));
                     } else {
                         acc.prepared_audio_updated += 1;
+                        let (status, message) = if result.status == "written" {
+                            (
+                                "prepared".to_string(),
+                                Some("audio normalized and encoded".to_string()),
+                            )
+                        } else {
+                            (
+                                "skipped".to_string(),
+                                Some(result.status.clone()),
+                            )
+                        };
                         if result.status != "written" {
                             emit(
                                 sink,
@@ -723,23 +684,32 @@ fn prepare_stage(
                                 BuildEvent::log(
                                     BuildStage::Prepare,
                                     format!(
-                                        "{}/{}: audio {} ({})",
-                                        outcome.station_folder,
+                                        "{}: audio {} ({})",
                                         outcome.filename,
                                         result.status,
-                                        outcome.reason
+                                        outcome.relative_path
                                     ),
                                 ),
                             );
                         }
+                        emit_result(&status, message);
                     }
                 }
                 Some(Err(message)) => {
-                    acc.errors.push(format!(
-                        "{}/{}: {message}",
-                        outcome.station_folder, outcome.filename
-                    ));
-                    failed.insert(outcome.relative_path, message);
+                    acc.errors
+                        .push(format!("{}: {message}", outcome.relative_path));
+                    failed.insert(outcome.relative_path.clone(), message.clone());
+                    emit(
+                        sink,
+                        log,
+                        BuildEvent::error(
+                            BuildStage::Prepare,
+                            message.clone(),
+                            Some(outcome.relative_path.clone()),
+                            false,
+                        ),
+                    );
+                    emit_result("error", Some(message));
                 }
                 None => {}
             }
@@ -762,6 +732,11 @@ fn prepare_stage(
 
 struct AnalyzeTaskOutcome {
     index: usize,
+    plan_indices: Vec<usize>,
+    relative_path: String,
+    source_size: u64,
+    source_modified_ns: Option<u64>,
+    action: String,
     cancelled: bool,
     warnings: Vec<String>,
     errors: Vec<String>,
@@ -769,7 +744,11 @@ struct AnalyzeTaskOutcome {
     sidecars_refreshed: usize,
     analyzed: usize,
     cache_entry: Option<(String, PrepareCacheEntry)>,
-    last_song: Option<LastBuildSong>,
+    status: String,
+    meta_state: Option<String>,
+    analyzed_song: bool,
+    message: Option<String>,
+    error_message: Option<String>,
 }
 
 /// Write the analyzed metadata back beside the source library song (merging
@@ -814,8 +793,14 @@ fn analyze_song_task(
     log: &EventLog,
     cancel: Option<&CancelToken>,
 ) -> AnalyzeTaskOutcome {
+    let _ = total;
     let mut out = AnalyzeTaskOutcome {
         index,
+        plan_indices: Vec::new(),
+        relative_path: song.relative_path.clone(),
+        source_size: song.source_size,
+        source_modified_ns: song.source_modified_ns,
+        action: song.action.as_str().to_string(),
         cancelled: false,
         warnings: Vec::new(),
         errors: Vec::new(),
@@ -823,52 +808,25 @@ fn analyze_song_task(
         sidecars_refreshed: 0,
         analyzed: 0,
         cache_entry: None,
-        last_song: None,
+        status: "error".to_string(),
+        meta_state: None,
+        analyzed_song: false,
+        message: None,
+        error_message: None,
     };
-    let emit_song = |status: &str, message: Option<String>| {
-        emit(
-            sink,
-            log,
-            BuildEvent::song(
-                BuildStage::Analyze,
-                Some(song.station_folder.clone()),
-                song.filename.clone(),
-                status,
-                message,
-                index + 1,
-                total.max(1),
-            ),
-        );
-    };
-    emit_song("active", Some("preparing metadata".to_string()));
 
     if song.action == PlanAction::Error || failed_message.is_some() {
         let message = failed_message
             .map(str::to_string)
             .unwrap_or_else(|| song.reason.clone());
-        out.last_song = Some(LastBuildSong {
-            station_folder: song.station_folder.clone(),
-            filename: song.filename.clone(),
-            relative_path: song.relative_path.clone(),
-            leaf: song.leaf.clone(),
-            size: song.source_size,
-            modified_ns: song.source_modified_ns,
-            action: song.action.as_str().to_string(),
-            status: "error".to_string(),
-            meta_state: None,
-            analyzed: false,
-            error: Some(message.clone()),
-        });
-        emit_song("error", Some(message));
+        out.status = "error".to_string();
+        out.error_message = Some(message.clone());
+        out.message = Some(message);
         return out;
     }
 
     let source = root.join(&song.relative_path);
-    let destination = prepared_root
-        .join(&song.station_folder)
-        .join(&song.filename);
-    // Move legacy `.meta` files to the canonical `<filename>.meta.json` name
-    // when encountered during a build.
+    let destination = prepared_root.join(&song.filename);
     let _ = sidecar::migrate_legacy_to_canonical(&source);
     let _ = sidecar::migrate_legacy_to_canonical(&destination);
     let meta_path = sidecar::canonical(&destination);
@@ -883,8 +841,7 @@ fn analyze_song_task(
     } else {
         if !destination.is_file() {
             let detail = "prepared audio missing during analyze stage".to_string();
-            out.errors
-                .push(format!("{}/{}: {detail}", song.station_folder, song.filename));
+            out.errors.push(format!("{}: {detail}", song.relative_path));
             emit(
                 sink,
                 log,
@@ -895,20 +852,9 @@ fn analyze_song_task(
                     false,
                 ),
             );
-            out.last_song = Some(LastBuildSong {
-                station_folder: song.station_folder.clone(),
-                filename: song.filename.clone(),
-                relative_path: song.relative_path.clone(),
-                leaf: song.leaf.clone(),
-                size: song.source_size,
-                modified_ns: song.source_modified_ns,
-                action: song.action.as_str().to_string(),
-                status: "error".to_string(),
-                meta_state: None,
-                analyzed: false,
-                error: Some(detail.clone()),
-            });
-            emit_song("error", Some(detail));
+            out.status = "error".to_string();
+            out.error_message = Some(detail.clone());
+            out.message = Some(detail);
             return out;
         }
         if song.action == PlanAction::RefreshMeta {
@@ -932,8 +878,8 @@ fn analyze_song_task(
                         mirror_sidecar_to_source(&source, &destination, &prepared_sidecar)
                     {
                         let warning = format!(
-                            "{}/{}: could not write library sidecar: {err:#}",
-                            song.station_folder, song.filename
+                            "{}: could not write library sidecar: {err:#}",
+                            song.relative_path
                         );
                         out.warnings.push(warning.clone());
                         emit(
@@ -961,10 +907,8 @@ fn analyze_song_task(
                 }
                 Err(err) => {
                     let note = format!("analyzer failed: {err:#}");
-                    out.warnings.push(format!(
-                        "{}/{}: {note}",
-                        song.station_folder, song.filename
-                    ));
+                    out.warnings
+                        .push(format!("{}: {note}", song.relative_path));
                     emit(
                         sink,
                         log,
@@ -991,8 +935,8 @@ fn analyze_song_task(
                                     &prepared_sidecar,
                                 ) {
                                     let warning = format!(
-                                        "{}/{}: could not write library sidecar: {err:#}",
-                                        song.station_folder, song.filename
+                                        "{}: could not write library sidecar: {err:#}",
+                                        song.relative_path
                                     );
                                     out.warnings.push(warning.clone());
                                     emit(
@@ -1014,10 +958,8 @@ fn analyze_song_task(
                             }
                             Err(err) => {
                                 let message = format!("minimal sidecar failed: {err:#}");
-                                out.errors.push(format!(
-                                    "{}/{}: {message}",
-                                    song.station_folder, song.filename
-                                ));
+                                out.errors
+                                    .push(format!("{}: {message}", song.relative_path));
                                 emit(
                                     sink,
                                     log,
@@ -1040,7 +982,7 @@ fn analyze_song_task(
             if let Err(err) = fs::copy(sidecar, &meta_path) {
                 let message = format!("cannot refresh sidecar: {err}");
                 out.errors
-                    .push(format!("{}/{}: {message}", song.station_folder, song.filename));
+                    .push(format!("{}: {message}", song.relative_path));
                 emit(
                     sink,
                     log,
@@ -1092,7 +1034,6 @@ fn analyze_song_task(
             .or_else(|| song.sidecar_sha256.clone());
         let entry = PrepareCacheEntry {
             relative_path: song.relative_path.clone(),
-            station_folder: song.station_folder.clone(),
             filename: song.filename.clone(),
             leaf: song.leaf.clone(),
             source_sha256: source_hash.clone(),
@@ -1104,20 +1045,10 @@ fn analyze_song_task(
         };
         out.cache_entry = Some((song.relative_path.clone(), entry));
     }
-    out.last_song = Some(LastBuildSong {
-        station_folder: song.station_folder.clone(),
-        filename: song.filename.clone(),
-        relative_path: song.relative_path.clone(),
-        leaf: song.leaf.clone(),
-        size: song.source_size,
-        modified_ns: song.source_modified_ns,
-        action: song.action.as_str().to_string(),
-        status: status.clone(),
-        meta_state: meta_state.clone(),
-        analyzed,
-        error: None,
-    });
-    emit_song(&status, message);
+    out.status = status;
+    out.meta_state = meta_state;
+    out.analyzed_song = analyzed;
+    out.message = message;
     out
 }
 
@@ -1139,12 +1070,27 @@ fn analyze_stage(
     let mut cache = load_prepare_cache(work_dir);
     cache.format = crate::plan::PREPARE_CACHE_FORMAT.to_string();
     cache.options_key = plan.options_key.clone();
-    let total = plan.songs.len();
-    if total > 0 && !cancel.is_some_and(CancelToken::is_cancelled) {
-        let jobs = effective_jobs(prepare_opts.jobs, total);
+
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut group_by_source: HashMap<String, usize> = HashMap::new();
+    for (index, song) in plan.songs.iter().enumerate() {
+        let group_index = group_by_source
+            .entry(song.relative_path.clone())
+            .or_insert_with(|| {
+                let new_index = groups.len();
+                groups.push(Vec::new());
+                new_index
+            });
+        groups[*group_index].push(index);
+    }
+    let total_units = groups.len();
+    let plan_total = plan.songs.len();
+    if total_units > 0 && !cancel.is_some_and(CancelToken::is_cancelled) {
+        let jobs = effective_jobs(prepare_opts.jobs, total_units);
         let next = std::sync::atomic::AtomicUsize::new(0);
         let completed = std::sync::atomic::AtomicUsize::new(0);
         let outcomes: Mutex<Vec<AnalyzeTaskOutcome>> = Mutex::new(Vec::new());
+        let groups_ref = &groups;
         let log_ref = log;
         let sink_ref = sink;
         let cancel_ref = cancel;
@@ -1161,17 +1107,35 @@ fn analyze_stage(
                     if cancel_ref.is_some_and(CancelToken::is_cancelled) {
                         break;
                     }
-                    let index = next_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    if index >= plan.songs.len() {
+                    let unit_index = next_ref.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if unit_index >= groups_ref.len() {
                         break;
                     }
+                    let group = groups_ref[unit_index].clone();
+                    let index = group[0];
                     let song = &plan.songs[index];
+                    for &assignment_index in &group {
+                        let assignment = &plan.songs[assignment_index];
+                        emit(
+                            sink_ref,
+                            log_ref,
+                            BuildEvent::song(
+                                BuildStage::Analyze,
+                                Some(assignment.station_folder.clone()),
+                                assignment.filename.clone(),
+                                "active",
+                                Some("preparing metadata".to_string()),
+                                assignment_index + 1,
+                                plan_total.max(1),
+                            ),
+                        );
+                    }
                     let failed_message = failed_ref
                         .get(&song.relative_path)
                         .map(String::as_str);
-                    let outcome = analyze_song_task(
-                        index,
-                        total,
+                    let mut outcome = analyze_song_task(
+                        unit_index,
+                        total_units,
                         song,
                         root_ref,
                         prepared_ref,
@@ -1182,6 +1146,7 @@ fn analyze_stage(
                         log_ref,
                         cancel_ref,
                     );
+                    outcome.plan_indices = group;
                     if !outcome.cancelled {
                         let done = completed_ref
                             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
@@ -1192,8 +1157,8 @@ fn analyze_stage(
                             BuildEvent::progress(
                                 BuildStage::Analyze,
                                 done,
-                                total.max(1),
-                                Some(format!("{}/{}", song.station_folder, song.filename)),
+                                total_units.max(1),
+                                Some(song.filename.clone()),
                             ),
                         );
                     }
@@ -1223,11 +1188,54 @@ fn analyze_stage(
             acc.analyzed += outcome.analyzed;
             acc.warnings.extend(outcome.warnings);
             acc.errors.extend(outcome.errors);
+            if outcome.status == "error"
+                && !failed.contains_key(&outcome.relative_path)
+                && outcome.error_message.is_some()
+                && !acc
+                    .errors
+                    .iter()
+                    .any(|item| item.starts_with(&format!("{}:", outcome.relative_path)))
+            {
+                if let Some(error) = &outcome.error_message {
+                    acc.errors.push(format!("{}: {error}", outcome.relative_path));
+                }
+            }
             if let Some((key, entry)) = outcome.cache_entry {
                 cache.entries.insert(key, entry);
             }
-            if let Some(song) = outcome.last_song {
-                acc.songs.push(song);
+            for &assignment_index in &outcome.plan_indices {
+                let assignment = &plan.songs[assignment_index];
+                let error = if outcome.status == "error" {
+                    outcome.error_message.clone()
+                } else {
+                    None
+                };
+                acc.songs.push(LastBuildSong {
+                    station_folder: assignment.station_folder.clone(),
+                    filename: assignment.filename.clone(),
+                    relative_path: assignment.relative_path.clone(),
+                    leaf: assignment.leaf.clone(),
+                    size: outcome.source_size,
+                    modified_ns: outcome.source_modified_ns,
+                    action: outcome.action.clone(),
+                    status: outcome.status.clone(),
+                    meta_state: outcome.meta_state.clone(),
+                    analyzed: outcome.analyzed_song,
+                    error,
+                });
+                emit(
+                    sink,
+                    log,
+                    BuildEvent::song(
+                        BuildStage::Analyze,
+                        Some(assignment.station_folder.clone()),
+                        assignment.filename.clone(),
+                        &outcome.status,
+                        outcome.message.clone(),
+                        assignment_index + 1,
+                        plan_total.max(1),
+                    ),
+                );
             }
         }
     }
@@ -1285,6 +1293,93 @@ fn resolve_build_stock(
     let resolved = stock::ensure_stock_config(&ensure)?;
     build_options.family86 = Some(resolved.family86_path);
     build_options.family166 = Some(resolved.family166_path);
+    Ok(())
+}
+
+fn link_or_copy(source: &Path, destination: &Path) -> Result<()> {
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create directory {}", parent.display()))?;
+    }
+    if destination.exists() {
+        let _ = fs::remove_file(destination);
+    }
+    if fs::hard_link(source, destination).is_ok() {
+        return Ok(());
+    }
+    fs::copy(source, destination).with_context(|| {
+        format!(
+            "cannot copy {} to {}",
+            source.display(),
+            destination.display()
+        )
+    })?;
+    Ok(())
+}
+
+/// Materialize the flat prepared library into the station-folder tree used by
+/// the bundle builder. Each unique song is placed under its owner station;
+/// `library-sources.json` records all station memberships so the native
+/// builder can share one bank/slot/provider/AWC across stations.
+fn materialize_prepared_tree(
+    plan: &BuildPlan,
+    prepared_root: &Path,
+    tree_root: &Path,
+) -> Result<()> {
+    if tree_root.exists() {
+        fs::remove_dir_all(tree_root)
+            .with_context(|| format!("cannot reset {}", tree_root.display()))?;
+    }
+    fs::create_dir_all(tree_root)
+        .with_context(|| format!("cannot create {}", tree_root.display()))?;
+    let mut memberships: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for song in &plan.songs {
+        if song.action == PlanAction::Error {
+            continue;
+        }
+        let entry = memberships.entry(song.filename.clone()).or_default();
+        if !entry.iter().any(|folder| folder == &song.station_folder) {
+            entry.push(song.station_folder.clone());
+        }
+    }
+    for (filename, stations) in &memberships {
+        let source = prepared_root.join(filename);
+        if !source.is_file() {
+            bail!("prepared audio missing for {filename}");
+        }
+        let owner = stations
+            .first()
+            .ok_or_else(|| anyhow!("{filename}: no owner station"))?;
+        for folder in stations {
+            fs::create_dir_all(tree_root.join(folder))?;
+        }
+        let target_dir = tree_root.join(owner);
+        let destination = target_dir.join(filename);
+        link_or_copy(&source, &destination)?;
+        let source_sidecar = sidecar::find(&source).or_else(|| {
+            let canonical = sidecar::canonical(&source);
+            canonical.is_file().then_some(canonical)
+        });
+        if let Some(source_sidecar) = source_sidecar {
+            let target_sidecar = sidecar::canonical(&destination);
+            fs::copy(&source_sidecar, &target_sidecar).with_context(|| {
+                format!(
+                    "cannot copy sidecar {} to {}",
+                    source_sidecar.display(),
+                    target_sidecar.display()
+                )
+            })?;
+        }
+    }
+    let manifest = serde_json::json!({
+        "format": "extended-radios.prepared-sources/1",
+        "songs": memberships,
+    });
+    fs::write(
+        tree_root.join("library-sources.json"),
+        serde_json::to_string_pretty(&manifest)? + "\n",
+    )?;
     Ok(())
 }
 
@@ -1361,6 +1456,8 @@ fn bundle_stage(
         .clone()
         .unwrap_or_else(|| data_paths.bundles_dir.join("latest"));
     let prepared_root = PathBuf::from(&plan.prepared_root);
+    let tree_root = work_dir.join("prepared-tree");
+    materialize_prepared_tree(plan, &prepared_root, &tree_root)?;
     let (event_tx, event_rx) = std::sync::mpsc::channel::<BuildEvent>();
     build_options.event_callback = Some(Arc::new(move |event: BuildEvent| {
         let _ = event_tx.send(event);
@@ -1371,7 +1468,7 @@ fn bundle_stage(
                 emit(sink, log, event);
             }
         });
-        let result = build_bundle_from_prepared(&prepared_root, &out_dir, &build_options);
+        let result = build_bundle_from_prepared(&tree_root, &out_dir, &build_options);
         build_options.event_callback = None;
         let _ = forwarder.join();
         result

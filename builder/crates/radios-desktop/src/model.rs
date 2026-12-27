@@ -589,9 +589,6 @@ pub fn build_plan_view(data_dir: &Path, paths: &DataPaths) -> Result<BuildPlanVi
 #[serde(rename_all = "camelCase")]
 pub struct LibraryInitResult {
     pub path: String,
-    pub created_stations: usize,
-    pub existing_stations: usize,
-    pub total_stations: usize,
 }
 
 pub fn initialize_library(path: &Path) -> Result<LibraryInitResult> {
@@ -604,31 +601,8 @@ pub fn initialize_library(path: &Path) -> Result<LibraryInitResult> {
     fs::create_dir_all(path)
         .with_context(|| format!("cannot create library folder {}", path.display()))?;
     let root = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut created = 0usize;
-    let mut existing = 0usize;
-    for station in catalog_station_summaries() {
-        // Catalog-only groups such as bonus collections/sub-channels have no
-        // native station hash/namespace and cannot receive custom songs.
-        if station.folder.trim().is_empty()
-            || station.hash.is_none()
-            || station.namespace.is_none()
-        {
-            continue;
-        }
-        let dir = root.join(&station.folder);
-        if dir.is_dir() {
-            existing += 1;
-        } else {
-            fs::create_dir_all(&dir)
-                .with_context(|| format!("cannot create station folder {}", dir.display()))?;
-            created += 1;
-        }
-    }
     Ok(LibraryInitResult {
         path: root.to_string_lossy().into_owned(),
-        created_stations: created,
-        existing_stations: existing,
-        total_stations: created + existing,
     })
 }
 
@@ -955,25 +929,19 @@ mod tests {
     }
 
     #[test]
-    fn initialize_library_creates_station_folders() {
+    fn initialize_library_creates_flat_root() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("new-library");
-        let supported: Vec<_> = catalog_station_summaries()
-            .into_iter()
-            .filter(|station| station.hash.is_some() && station.namespace.is_some())
-            .collect();
-        assert!(!supported.is_empty());
-        assert!(supported.len() < catalog_station_summaries().len());
         let result = initialize_library(&root).unwrap();
-        assert_eq!(result.created_stations, supported.len());
-        assert_eq!(result.existing_stations, 0);
+        assert_eq!(
+            result.path,
+            fs::canonicalize(&root).unwrap().to_string_lossy()
+        );
         assert!(root.is_dir());
-        for summary in &supported {
-            assert!(root.join(&summary.folder).is_dir());
-        }
+        // Songs are stored loose; no station subfolders are created.
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
         let again = initialize_library(&root).unwrap();
-        assert_eq!(again.created_stations, 0);
-        assert_eq!(again.existing_stations, result.total_stations);
+        assert_eq!(again.path, result.path);
     }
 
     #[test]

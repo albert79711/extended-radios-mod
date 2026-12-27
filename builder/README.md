@@ -19,7 +19,8 @@ The app can:
 
 - browse the embedded stock song catalog and optionally verify it against a
   game folder (`audio.rpf` plus the title executable) or a decoded stock folder;
-- manage a station-folder music library and import songs by copy;
+- manage a flat music library and import songs by copy;
+- assign songs to one or more stations (including hidden venue stations) on the Songs page; one source song is built as one shared native slot and AWC;
 - edit sidecars, run the Rust analyzer, and build incremental bundles;
 - detect a VISE runner and install, back up, roll back, or export the bundle.
 
@@ -58,7 +59,8 @@ cargo run --manifest-path builder/Cargo.toml -p radios-cli -- build <library> \
 
 `radios-cli prepare` normalizes audio and writes missing or refreshed
 `<filename>.meta.json` sidecars (legacy `.meta` files are still read; build
-analysis also writes sidecars beside library songs). Source audio is never
+analysis also writes sidecars beside library songs). `radios-cli build` reads
+station assignments from `<data-dir>/library.json`. Source audio is never
 modified. Defaults are:
 
 - no trim and no fade-out;

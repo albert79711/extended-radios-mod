@@ -72,15 +72,17 @@ export function titleCaseKind(kind: string): string {
 export function kindGroup(kind: string): string {
   if (kind === 'music') return 'Music stations';
   if (kind === 'premixed') return 'Premixed stations';
+  if (kind === 'venue') return 'Hidden venue stations';
   if (kind === 'talk') return 'Talk stations';
-  return 'Other folders';
+  return 'Other stations';
 }
 
 export function kindOrder(kind: string): number {
   if (kind === 'music') return 0;
   if (kind === 'premixed') return 1;
-  if (kind === 'talk') return 2;
-  return 3;
+  if (kind === 'venue') return 2;
+  if (kind === 'talk') return 3;
+  return 4;
 }
 
 export function provenanceClass(status: ProvenanceStatus): string {

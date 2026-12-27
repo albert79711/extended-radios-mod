@@ -361,10 +361,11 @@ export function SettingsView({
                   onClick={() => void initializeLibrary()}
                   disabled={initializing || !form.sourceDir.trim()}
                 >
-                  {initializing ? <Spinner label="Preparing folders…" /> : 'Create / initialize station folders'}
+                  {initializing ? <Spinner label="Preparing…" /> : 'Create library folder'}
                 </button>
                 <span className="small muted">
-                  Creates missing catalog station subfolders; existing files are untouched.
+                  Creates the library folder if needed. Songs are stored as loose files and
+                  assigned to stations in the Songs view.
                 </span>
               </div>
               <PathField

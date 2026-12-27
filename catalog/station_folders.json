@@ -84,7 +84,7 @@
    "hash": "0xfd094486",
    "key": "radio_mudclub",
    "namespace": "Core.RadioStation.mudclub",
-   "kind": "music"
+   "kind": "venue"
   },
   "la_ola": {
    "name": "Radio La Ola",
@@ -169,6 +169,20 @@
    "key": "radio_wwfm",
    "namespace": "Core.RadioStation.wwfm",
    "kind": "premixed"
+  },
+  "nine1nine": {
+   "name": "Nine1Nine Club",
+   "hash": "0x131e8287",
+   "key": "radio_nine1nine",
+   "namespace": "Core.RadioStation.nine1nine",
+   "kind": "venue"
+  },
+  "hidden_jazz": {
+   "name": "Hidden Jazz Venue",
+   "hash": "0x9aa7edd0",
+   "key": "radio_hidden_jazz",
+   "namespace": "Core.RadioStation.hidden_jazz",
+   "kind": "venue"
   }
  }
 }

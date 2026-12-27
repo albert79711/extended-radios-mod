@@ -1,6 +1,6 @@
 //! Combined multi-station family-86/166 building.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::meta::SongMap;
 
-use super::family86::build_family86;
+use super::family86::build_family86_multi;
 use super::family166::{DEFAULT_GROUP, DEFAULT_PROVIDER, Family166, build_family166};
 use super::resource::{Resource, joaat};
 
@@ -77,13 +77,30 @@ pub fn build_combined(
     batches: &[Batch],
     verbose: bool,
 ) -> Result<(Vec<u8>, Vec<u8>, Value)> {
+    build_combined_with_members(f86, f166, batches, &HashMap::new(), verbose)
+}
+
+/// Like [`build_combined`], but songs listed in `members_by_leaf` emit one
+/// shared bank/slot/provider/wave and add that wrapper to every listed
+/// station pool.
+pub fn build_combined_with_members(
+    f86: &[u8],
+    f166: &[u8],
+    batches: &[Batch],
+    members_by_leaf: &HashMap<String, Vec<u32>>,
+    verbose: bool,
+) -> Result<(Vec<u8>, Vec<u8>, Value)> {
     if batches.is_empty() {
         bail!("at least one batch is required");
     }
+    let initial86 = Resource::parse(f86)?;
+    let stock_rows = initial86.rows.len();
+    let stock_data_size = initial86.data_size;
     let mut f86 = f86.to_vec();
     let mut f166 = f166.to_vec();
     let mut all_songs: Vec<Value> = Vec::new();
     let mut station_manifests: Vec<Value> = Vec::new();
+    let mut station_member_counts: HashMap<u32, usize> = HashMap::new();
     let mut seen_names: HashSet<String> = HashSet::new();
     let mut global_song: i64 = 0;
     let stream_name_base: i64 = STREAM_NAME_BASE;
@@ -102,7 +119,11 @@ pub fn build_combined(
         let f166_pair_start = start166.pairs.len();
 
         let meta_songs = batch.meta_songs.clone().unwrap_or_default();
-        let names = batch_names(&batch, &meta_songs)?;
+        let names = if meta_songs.is_empty() {
+            Vec::new()
+        } else {
+            batch_names(&batch, &meta_songs)?
+        };
         let mut station_songs: Vec<Value> = Vec::new();
         for (index, name) in names.iter().enumerate().map(|(i, n)| (i + 1, n)) {
             if seen_names.contains(name) {
@@ -153,9 +174,20 @@ pub fn build_combined(
             let tag_names = meta
                 .map(|m| m.tag_names())
                 .unwrap_or_else(|| vec![name.to_uppercase()]);
-            let (new86, info86) = build_family86(
+            let mut member_stations: Vec<u32> = members_by_leaf
+                .get(name)
+                .cloned()
+                .filter(|items| !items.is_empty())
+                .unwrap_or_else(|| vec![batch.station]);
+            // Owner station is always first in the shared membership list.
+            member_stations.retain(|item| *item != batch.station);
+            member_stations.insert(0, batch.station);
+            for member in &member_stations {
+                *station_member_counts.entry(*member).or_insert(0) += 1;
+            }
+            let (new86, info86) = build_family86_multi(
                 &f86,
-                batch.station,
+                &member_stations,
                 name,
                 provider_key,
                 batch.group,
@@ -185,6 +217,10 @@ pub fn build_combined(
                 "awc": format!("{name}.awc"),
                 "station": format!("0x{:08x}", batch.station),
                 "station_folder": batch.folder.clone(),
+                "stations": member_stations
+                    .iter()
+                    .map(|station| format!("0x{station:08x}"))
+                    .collect::<Vec<_>>(),
                 "family86": info86,
                 "family166": info166,
             });
@@ -212,7 +248,7 @@ pub fn build_combined(
             "folder": batch.folder.clone(),
             "name": if batch.name.is_empty() { batch.folder.clone() } else { batch.name.clone() },
             "namespace": batch.namespace.clone(),
-            "count": station_songs.len(),
+            "count": station_member_counts.get(&batch.station).copied().unwrap_or(station_songs.len()),
             "duration_ms": station_songs
                 .first()
                 .and_then(|song| song.get("duration_ms"))
@@ -238,6 +274,59 @@ pub fn build_combined(
             },
         });
         station_manifests.push(station_manifest);
+    }
+
+    // Member-only station batches add a shared wrapper to an existing station
+    // record but no new rows. Give them a valid custom-tail slice for report
+    // and verification bounds.
+    let final86 = Resource::parse(&f86)?;
+    let total_custom_rows = final86.rows.len().saturating_sub(stock_rows);
+    let total_custom_data = final86.data_size.saturating_sub(stock_data_size);
+    for manifest in station_manifests.iter_mut() {
+        let Some(obj) = manifest.as_object_mut() else {
+            continue;
+        };
+        let needs_fallback = obj
+            .get("family86")
+            .and_then(Value::as_object)
+            .map(|family| {
+                family
+                    .get("row_count")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+                    <= 0
+                    || family
+                        .get("data_len")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0)
+                        <= 0
+            })
+            .unwrap_or(true);
+        if needs_fallback {
+            obj.insert(
+                "family86".to_string(),
+                serde_json::json!({
+                    "data_start": stock_data_size,
+                    "data_len": total_custom_data,
+                    "row_start": stock_rows,
+                    "row_count": total_custom_rows,
+                    "data_size": final86.data_size,
+                    "rows": final86.rows.len(),
+                }),
+            );
+        }
+        if let Some(station) = obj
+            .get("station")
+            .and_then(Value::as_str)
+            .and_then(|text| {
+                text.strip_prefix("0x")
+                    .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            })
+        {
+            if let Some(count) = station_member_counts.get(&station) {
+                obj.insert("count".to_string(), Value::from(*count));
+            }
+        }
     }
 
     let first_duration = all_songs

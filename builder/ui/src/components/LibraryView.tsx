@@ -660,9 +660,9 @@ export function LibraryView({
       } else {
         onToast(
           'success',
-          `Imported ${result.imported.length} file(s) into ${result.station.name}${
-            result.skipped.length ? ` · ${result.skipped.length} skipped` : ''
-          }.`,
+          `Imported ${result.imported.length} file(s) into ${
+            result.station?.name ?? selectedFolder
+          }${result.skipped.length ? ` · ${result.skipped.length} skipped` : ''}.`,
         );
       }
       setReloadTick((tick) => tick + 1);
@@ -925,7 +925,7 @@ export function LibraryView({
         <div className="sidebar-head">
           <div>
             <h2>Stations</h2>
-            <p className="muted small">{stations.length} station folders</p>
+            <p className="muted small">{stations.length} stations</p>
           </div>
           {scanLoading ? <Spinner /> : null}
         </div>
@@ -1248,8 +1248,9 @@ export function LibraryView({
           <div className="import-summary">
             <div className="import-summary-head">
               <strong>
-                Last import into {importResult.station.name}: {importResult.imported.length} added,{' '}
-                {importResult.skipped.length} skipped, {importResult.errors.length} error(s)
+                Last import into {importResult.station?.name ?? selectedFolder}:{' '}
+                {importResult.imported.length} added, {importResult.skipped.length} skipped,{' '}
+                {importResult.errors.length} error(s)
               </strong>
               <button
                 type="button"

@@ -1,10 +1,13 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
 use radios_core::library::{
     ImportOptions, LibrarySnapshot, RemoveOptions, SongStatus, build_station_view,
-    delete_song_meta, edit_song_meta, find_song_in_library, import_audio, read_song_sidecar,
-    remove_song, remove_songs, resolve_library_station, scan_library, scan_library_with_data,
+    delete_song_meta, edit_song_meta, find_song_in_library, import_audio, load_library_assignments,
+    read_song_sidecar, remove_song, remove_songs, resolve_library_station,
+    save_library_assignments, scan_library, scan_library_with_data, set_song_assignments,
+    update_song_assignments,
 };
 
 fn write_audio(path: &Path, bytes: &[u8]) {
@@ -13,20 +16,31 @@ fn write_audio(path: &Path, bytes: &[u8]) {
 }
 
 fn write_meta(path: &Path, value: serde_json::Value) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
 }
 
-fn demo_library(root: &Path) {
-    let flash = root.join("flash_fm");
-    write_audio(&flash.join("no_sidecar.wav"), b"audio-new");
-    write_audio(&flash.join("needs.wav"), b"audio-needs");
+fn assign(data: &Path, pairs: &[(&str, &[&str])]) {
+    let mut map = BTreeMap::new();
+    for (song, stations) in pairs {
+        map.insert(
+            song.to_string(),
+            stations.iter().map(|item| item.to_string()).collect(),
+        );
+    }
+    save_library_assignments(data, &map).unwrap();
+}
+
+fn demo_library(root: &Path, data: &Path) {
+    write_audio(&root.join("no_sidecar.wav"), b"audio-new");
+    write_audio(&root.join("needs.wav"), b"audio-needs");
     write_meta(
-        &flash.join("needs.meta"),
+        &root.join("needs.wav.meta.json"),
         serde_json::json!({"title": "Needs Analysis", "artist": "Tester"}),
     );
-    write_audio(&flash.join("ready.wav"), b"audio-ready");
+    write_audio(&root.join("ready.wav"), b"audio-ready");
     write_meta(
-        &flash.join("ready.meta"),
+        &root.join("ready.wav.meta.json"),
         serde_json::json!({
             "title": "Ready Song",
             "artist": "Tester",
@@ -34,78 +48,100 @@ fn demo_library(root: &Path) {
             "markers": {"bpm": 120.0, "beat_sections": [{"at": 0.0, "beats": 4}]}
         }),
     );
-    let unknown = root.join("not_a_station");
-    write_audio(&unknown.join("track.mp3"), b"audio-unknown");
+    assign(
+        data,
+        &[
+            ("no_sidecar.wav", &["flash_fm"]),
+            ("needs.wav", &["flash_fm"]),
+            ("ready.wav", &["flash_fm", "back_country"]),
+        ],
+    );
 }
 
 #[test]
-fn scan_library_maps_stations_and_sidecar_statuses() {
+fn scan_maps_flat_songs_sidecars_assignments_and_shared_stations() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("music");
-    demo_library(&root);
-    let snapshot: LibrarySnapshot = scan_library(&root).unwrap();
-    assert_eq!(snapshot.format, "extended-radios.library-snapshot/1");
+    let data = dir.path().join("data");
+    demo_library(&root, &data);
+    let snapshot: LibrarySnapshot = scan_library_with_data(&root, Some(&data)).unwrap();
+    assert_eq!(snapshot.format, "extended-radios.library-snapshot/2");
+    assert_eq!(snapshot.songs.len(), 3);
+
     let flash = snapshot
         .stations
         .iter()
         .find(|station| station.folder == "flash_fm")
         .unwrap();
-    assert_eq!(flash.name, "Flash FM");
-    assert_eq!(flash.kind, "music");
-    assert_eq!(flash.hash.as_deref(), Some("0x89290e4e"));
-    assert!(flash.recognized);
     assert_eq!(flash.songs.len(), 3);
+    let back_country = snapshot
+        .stations
+        .iter()
+        .find(|station| station.folder == "back_country")
+        .unwrap();
+    assert_eq!(back_country.songs.len(), 1);
+    assert_eq!(back_country.songs[0].filename, "ready.wav");
+    assert_eq!(back_country.songs[0].stations, vec!["flash_fm", "back_country"]);
 
-    let no_sidecar = flash
+    let no_sidecar = snapshot
         .songs
         .iter()
         .find(|song| song.filename == "no_sidecar.wav")
         .unwrap();
     assert_eq!(no_sidecar.status, SongStatus::New);
     assert_eq!(no_sidecar.leaf, "no_sidecar");
-    assert_eq!(no_sidecar.relative_path, "flash_fm/no_sidecar.wav");
+    assert_eq!(no_sidecar.relative_path, "no_sidecar.wav");
+    assert_eq!(no_sidecar.stations, vec!["flash_fm"]);
     assert!(no_sidecar.size > 0);
     assert!(no_sidecar.modified_ns.is_some());
 
-    let needs = flash.songs.iter().find(|song| song.filename == "needs.wav").unwrap();
+    let needs = snapshot
+        .songs
+        .iter()
+        .find(|song| song.filename == "needs.wav")
+        .unwrap();
     assert_eq!(needs.status, SongStatus::NeedsAnalysis);
     let sidecar = needs.sidecar.as_ref().unwrap();
     assert_eq!(sidecar.title.as_deref(), Some("Needs Analysis"));
     assert_eq!(sidecar.artist.as_deref(), Some("Tester"));
     assert!(!sidecar.has_analysis);
 
-    let ready = flash.songs.iter().find(|song| song.filename == "ready.wav").unwrap();
+    let ready = snapshot
+        .songs
+        .iter()
+        .find(|song| song.filename == "ready.wav")
+        .unwrap();
     assert_eq!(ready.status, SongStatus::Prepared);
     assert_eq!(ready.title.as_deref(), Some("Ready Song"));
     assert_eq!(ready.duration_ms, Some(1234));
     assert_eq!(ready.sidecar.as_ref().unwrap().bpm, Some(120.0));
     assert!(ready.sidecar.as_ref().unwrap().has_analysis);
 
-    let unknown = snapshot
-        .stations
-        .iter()
-        .find(|station| station.folder == "not_a_station")
-        .unwrap();
-    assert!(!unknown.recognized);
-    assert_eq!(unknown.kind, "unknown");
-    assert!(unknown.hash.is_none());
-    assert!(!unknown.warnings.is_empty());
-
     // Display-name lookup resolves to the catalog folder.
-    let (resolved_dir, summary) = resolve_library_station(&root, "Flash FM").unwrap();
-    assert_eq!(resolved_dir, root.join("flash_fm"));
+    let (_, summary) = resolve_library_station(&root, "Flash FM").unwrap();
     assert_eq!(summary.folder, "flash_fm");
     assert_eq!(summary.hash.as_deref(), Some("0x89290e4e"));
 
+    // An unknown assignment is kept visible with a warning.
+    let mut map = load_library_assignments(&data).unwrap();
+    map.insert("needs.wav".to_string(), vec!["not_a_station".to_string()]);
+    save_library_assignments(&data, &map).unwrap();
+    let snapshot = scan_library_with_data(&root, Some(&data)).unwrap();
+    let needs = snapshot
+        .songs
+        .iter()
+        .find(|song| song.filename == "needs.wav")
+        .unwrap();
+    assert!(needs
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("unknown station")));
+
     // Invalid sidecar JSON is surfaced as an error status.
-    write_audio(&root.join("flash_fm/broken.ogg"), b"audio-broken");
-    fs::write(root.join("flash_fm/broken.meta"), b"{ not json").unwrap();
+    write_audio(&root.join("broken.ogg"), b"audio-broken");
+    fs::write(root.join("broken.ogg.meta"), b"{ not json").unwrap();
     let snapshot = scan_library(&root).unwrap();
     let broken = snapshot
-        .stations
-        .iter()
-        .find(|station| station.folder == "flash_fm")
-        .unwrap()
         .songs
         .iter()
         .find(|song| song.filename == "broken.ogg")
@@ -114,16 +150,50 @@ fn scan_library_maps_stations_and_sidecar_statuses() {
 }
 
 #[test]
+fn legacy_station_folders_migrate_to_flat_library_and_assignments() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("music");
+    let data = dir.path().join("data");
+    write_audio(&root.join("flash_fm/Old Song.mp3"), b"old-audio");
+    write_meta(
+        &root.join("flash_fm/Old Song.mp3.meta.json"),
+        serde_json::json!({"title": "Old Song"}),
+    );
+    write_audio(&root.join("back_country/Another.wav"), b"another-audio");
+    write_audio(&root.join("flash_fm/subfolder/nested.wav"), b"nested");
+
+    let snapshot = scan_library_with_data(&root, Some(&data)).unwrap();
+    assert_eq!(snapshot.songs.len(), 2);
+    assert!(root.join("Old Song.mp3").is_file());
+    assert!(root.join("Old Song.mp3.meta.json").is_file());
+    assert!(root.join("Another.wav").is_file());
+    assert!(!root.join("flash_fm/Old Song.mp3").exists());
+    // Non-station subfolders are left untouched.
+    assert!(root.join("flash_fm/subfolder/nested.wav").is_file());
+
+    let assignments = load_library_assignments(&data).unwrap();
+    assert_eq!(
+        assignments.get("Old Song.mp3").unwrap(),
+        &vec!["flash_fm".to_string()]
+    );
+    assert_eq!(
+        assignments.get("Another.wav").unwrap(),
+        &vec!["back_country".to_string()]
+    );
+}
+
+#[test]
 fn scan_derives_built_and_installed_from_last_build_and_install_state() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("music");
     let data = dir.path().join("data");
-    write_audio(&root.join("flash_fm/hit.wav"), b"audio-hit");
+    write_audio(&root.join("hit.wav"), b"audio-hit");
     write_meta(
-        &root.join("flash_fm/hit.meta"),
+        &root.join("hit.wav.meta.json"),
         serde_json::json!({"title": "Hit", "markers": {"bpm": 120.0, "beat_sections": [{"at": 0.0, "beats": 4}]}}),
     );
-    let metadata = fs::metadata(root.join("flash_fm/hit.wav")).unwrap();
+    assign(&data, &[("hit.wav", &["flash_fm"])]);
+    let metadata = fs::metadata(root.join("hit.wav")).unwrap();
     let size = metadata.len();
     let modified_ns = metadata
         .modified()
@@ -140,7 +210,8 @@ fn scan_derives_built_and_installed_from_last_build_and_install_state() {
             "success": true,
             "outDir": bundle.to_string_lossy(),
             "songs": [{
-                "relativePath": "flash_fm/hit.wav",
+                "relativePath": "hit.wav",
+                "stationFolder": "flash_fm",
                 "size": size,
                 "modifiedNs": modified_ns
             }]
@@ -149,9 +220,14 @@ fn scan_derives_built_and_installed_from_last_build_and_install_state() {
     )
     .unwrap();
     let snapshot = scan_library_with_data(&root, Some(&data)).unwrap();
-    let hit = &snapshot.stations[0].songs[0];
-    assert_eq!(hit.status, SongStatus::Built);
+    assert_eq!(snapshot.songs[0].status, SongStatus::Built);
 
+    // Changing assignments makes the previous build stale.
+    assign(&data, &[("hit.wav", &["flash_fm", "back_country"])]);
+    let snapshot = scan_library_with_data(&root, Some(&data)).unwrap();
+    assert_eq!(snapshot.songs[0].status, SongStatus::Prepared);
+
+    assign(&data, &[("hit.wav", &["flash_fm"])]);
     fs::create_dir_all(data.join("install")).unwrap();
     fs::write(
         data.join("install/state.json"),
@@ -164,17 +240,16 @@ fn scan_derives_built_and_installed_from_last_build_and_install_state() {
     )
     .unwrap();
     let snapshot = scan_library_with_data(&root, Some(&data)).unwrap();
-    let hit = &snapshot.stations[0].songs[0];
-    assert_eq!(hit.status, SongStatus::Installed);
+    assert_eq!(snapshot.songs[0].status, SongStatus::Installed);
 }
 
 #[test]
-fn import_copies_without_overwrite_and_preserves_sidecar() {
+fn import_copies_flat_without_overwrite_and_assigns_station() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("music");
-    let station = root.join("flash_fm");
-    fs::create_dir_all(&station).unwrap();
-    write_audio(&station.join("Song.wav"), b"original");
+    let data = dir.path().join("data");
+    fs::create_dir_all(&root).unwrap();
+    write_audio(&root.join("Song.wav"), b"original");
 
     let source_dir = dir.path().join("incoming");
     fs::create_dir_all(source_dir.join("nested")).unwrap();
@@ -191,11 +266,15 @@ fn import_copies_without_overwrite_and_preserves_sidecar() {
         &root,
         "flash_fm",
         &[source.clone(), source_dir.clone()],
-        &ImportOptions::default(),
+        &ImportOptions {
+            allow_talk: false,
+            data_dir: Some(data.clone()),
+        },
     )
     .unwrap();
     assert!(result.errors.is_empty(), "{:?}", result.errors);
     assert_eq!(result.imported.len(), 2);
+    assert_eq!(result.station.as_ref().unwrap().folder, "flash_fm");
     let first = result
         .imported
         .iter()
@@ -203,10 +282,11 @@ fn import_copies_without_overwrite_and_preserves_sidecar() {
         .unwrap();
     assert!(first.renamed);
     assert!(first.destination.ends_with("Song (2).wav"));
+    assert_eq!(first.stations, vec!["flash_fm"]);
     assert_eq!(fs::read(&first.destination).unwrap(), b"new-copy");
     assert_eq!(fs::read(&source).unwrap(), b"new-copy");
-    assert_eq!(fs::read(station.join("Song.wav")).unwrap(), b"original");
-    let copied_meta = station.join("Song (2).wav.meta.json");
+    assert_eq!(fs::read(root.join("Song.wav")).unwrap(), b"original");
+    let copied_meta = root.join("Song (2).wav.meta.json");
     assert_eq!(fs::read_to_string(&copied_meta).unwrap(), sidecar_text);
     assert_eq!(
         fs::read_to_string(source_dir.join("Song.meta")).unwrap(),
@@ -218,23 +298,72 @@ fn import_copies_without_overwrite_and_preserves_sidecar() {
         .iter()
         .find(|item| item.source.ends_with("Other.mp3"))
         .unwrap();
-    assert!(station.join("Other.mp3").is_file());
-    assert!(station.join("Other.mp3.meta.json").is_file());
-    assert_eq!(result.imported.iter().filter(|item| item.source.ends_with("Other.mp3")).count(), 1);
-    assert!(other.relative_path.ends_with("Other.mp3"));
+    assert!(root.join("Other.mp3").is_file());
+    assert!(root.join("Other.mp3.meta.json").is_file());
+    assert_eq!(
+        result
+            .imported
+            .iter()
+            .filter(|item| item.source.ends_with("Other.mp3"))
+            .count(),
+        1
+    );
+    assert_eq!(other.relative_path, "Other.mp3");
+    assert_eq!(other.stations, vec!["flash_fm"]);
+
+    let assignments = load_library_assignments(&data).unwrap();
+    assert_eq!(assignments.get("Other.mp3").unwrap(), &vec!["flash_fm".to_string()]);
 
     // A second import of the same filename gets another non-overlapping name.
     let source2 = dir.path().join("Song.wav");
     fs::write(&source2, b"third-copy").unwrap();
-    let second = import_audio(&root, "flash_fm", &[source2], &ImportOptions::default()).unwrap();
+    let second = import_audio(
+        &root,
+        "flash_fm",
+        &[source2],
+        &ImportOptions {
+            allow_talk: false,
+            data_dir: Some(data.clone()),
+        },
+    )
+    .unwrap();
     assert_eq!(second.imported.len(), 1);
     assert!(second.imported[0].destination.ends_with("Song (3).wav"));
-    assert_eq!(fs::read(station.join("Song (3).wav")).unwrap(), b"third-copy");
+    assert_eq!(fs::read(root.join("Song (3).wav")).unwrap(), b"third-copy");
 
-    // Explicit unsupported extension is rejected in errors; both-importer sidecar count.
+    // Loose import without a station keeps the song unassigned.
+    let loose = dir.path().join("Loose.flac");
+    fs::write(&loose, b"loose").unwrap();
+    let loose_result = import_audio(
+        &root,
+        "",
+        &[loose],
+        &ImportOptions {
+            allow_talk: false,
+            data_dir: Some(data.clone()),
+        },
+    )
+    .unwrap();
+    assert_eq!(loose_result.imported.len(), 1);
+    assert!(loose_result.station.is_none());
+    assert!(loose_result.imported[0].stations.is_empty());
+    assert!(!load_library_assignments(&data)
+        .unwrap()
+        .contains_key("Loose.flac"));
+
+    // Explicit unsupported extension is rejected in errors.
     let bad = dir.path().join("notes.txt");
     fs::write(&bad, "not audio").unwrap();
-    let rejected = import_audio(&root, "flash_fm", &[bad], &ImportOptions::default()).unwrap();
+    let rejected = import_audio(
+        &root,
+        "flash_fm",
+        &[bad],
+        &ImportOptions {
+            allow_talk: false,
+            data_dir: Some(data.clone()),
+        },
+    )
+    .unwrap();
     assert!(rejected.imported.is_empty());
     assert_eq!(rejected.errors.len(), 1);
     assert!(rejected.errors[0].reason.contains("unsupported"));
@@ -244,11 +373,21 @@ fn import_copies_without_overwrite_and_preserves_sidecar() {
 fn import_rejects_talk_station_and_warns_premixed() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("music");
+    let data = dir.path().join("data");
     let source = dir.path().join("song.wav");
     fs::write(&source, b"audio").unwrap();
+    let data_opt = Some(data.clone());
 
-    let err = import_audio(&root, "the_wipe", &[source.clone()], &ImportOptions::default())
-        .unwrap_err();
+    let err = import_audio(
+        &root,
+        "the_wipe",
+        &[source.clone()],
+        &ImportOptions {
+            allow_talk: false,
+            data_dir: data_opt.clone(),
+        },
+    )
+    .unwrap_err();
     assert!(format!("{err:#}").contains("talk station"), "{err:#}");
     assert!(!root.join("the_wipe").exists());
 
@@ -256,13 +395,25 @@ fn import_rejects_talk_station_and_warns_premixed() {
         &root,
         "the_wipe",
         &[source.clone()],
-        &ImportOptions { allow_talk: true },
+        &ImportOptions {
+            allow_talk: true,
+            data_dir: data_opt.clone(),
+        },
     )
     .unwrap();
     assert_eq!(allowed.imported.len(), 1);
     assert!(allowed.warnings.iter().any(|w| w.contains("talk station")));
 
-    let premixed = import_audio(&root, "wwfm", &[source], &ImportOptions::default()).unwrap();
+    let premixed = import_audio(
+        &root,
+        "wwfm",
+        &[source],
+        &ImportOptions {
+            allow_talk: false,
+            data_dir: data_opt,
+        },
+    )
+    .unwrap();
     assert_eq!(premixed.imported.len(), 1);
     assert!(premixed
         .warnings
@@ -271,9 +422,71 @@ fn import_rejects_talk_station_and_warns_premixed() {
 }
 
 #[test]
+fn assignment_operations_replace_add_remove_and_share_songs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("music");
+    let data = dir.path().join("data");
+    write_audio(&root.join("shared.mp3"), b"audio");
+    write_audio(&root.join("other.mp3"), b"audio2");
+
+    let stations = set_song_assignments(
+        &root,
+        &data,
+        "shared.mp3",
+        &["Flash FM".to_string(), "back_country".to_string()],
+    )
+    .unwrap();
+    assert_eq!(stations, vec!["flash_fm", "back_country"]);
+
+    let outcome = update_song_assignments(
+        &root,
+        &data,
+        &["shared.mp3".to_string(), "other.mp3".to_string()],
+        "flash_fm",
+        true,
+    )
+    .unwrap();
+    assert_eq!(outcome.updated_songs, 2);
+    assert!(outcome.errors.is_empty());
+    let snapshot = scan_library_with_data(&root, Some(&data)).unwrap();
+    let shared = snapshot
+        .songs
+        .iter()
+        .find(|song| song.filename == "shared.mp3")
+        .unwrap();
+    assert_eq!(shared.stations, vec!["flash_fm", "back_country"]);
+    let flash = snapshot
+        .stations
+        .iter()
+        .find(|station| station.folder == "flash_fm")
+        .unwrap();
+    assert_eq!(flash.songs.len(), 2);
+
+    let outcome = update_song_assignments(
+        &root,
+        &data,
+        &["shared.mp3".to_string()],
+        "flash_fm",
+        false,
+    )
+    .unwrap();
+    assert_eq!(outcome.updated_songs, 1);
+    let shared_stations = load_library_assignments(&data)
+        .unwrap()
+        .remove("shared.mp3")
+        .unwrap();
+    assert_eq!(shared_stations, vec!["back_country"]);
+
+    set_song_assignments(&root, &data, "shared.mp3", &[]).unwrap();
+    assert!(!load_library_assignments(&data)
+        .unwrap()
+        .contains_key("shared.mp3"));
+}
+
+#[test]
 fn sidecar_edit_validates_preserves_unknown_fields_and_creates() {
     let dir = tempfile::tempdir().unwrap();
-    let audio = dir.path().join("flash_fm/edit.wav");
+    let audio = dir.path().join("edit.wav");
     write_audio(&audio, b"audio");
 
     let edit = edit_song_meta(
@@ -308,8 +521,6 @@ fn sidecar_edit_validates_preserves_unknown_fields_and_creates() {
     let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(value["z_unknown"]["keep"], true);
     assert_eq!(value["a_unknown"], 42);
-    // Existing key order preserved: title still appears before z_unknown, and
-    // the new key was appended after existing keys.
     assert!(raw.find("\"title\"").unwrap() < raw.find("\"z_unknown\"").unwrap());
     assert!(raw.find("\"z_unknown\"").unwrap() < raw.find("\"a_unknown\"").unwrap());
 
@@ -325,13 +536,17 @@ fn sidecar_edit_validates_preserves_unknown_fields_and_creates() {
 }
 
 #[test]
-fn remove_moves_to_trash_or_deletes_permanently() {
+fn remove_moves_to_trash_or_deletes_permanently_and_clears_assignment() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("music");
     let data = dir.path().join("data");
-    let audio = root.join("flash_fm/remove_me.mp3");
+    let audio = root.join("remove_me.mp3");
     write_audio(&audio, b"audio");
-    write_meta(&audio.with_extension("meta"), serde_json::json!({"title": "Remove"}));
+    write_meta(
+        &audio.with_extension("meta"),
+        serde_json::json!({"title": "Remove"}),
+    );
+    assign(&data, &[("remove_me.mp3", &["flash_fm"])]);
 
     let found = find_song_in_library(&root, "remove_me.mp3").unwrap();
     assert_eq!(found, fs::canonicalize(&audio).unwrap());
@@ -350,15 +565,17 @@ fn remove_moves_to_trash_or_deletes_permanently() {
     let trash = outcome.trash_dir.unwrap();
     let trash_path = Path::new(&trash);
     assert!(trash_path.starts_with(data.join("trash")));
-    assert!(trash_path.join("flash_fm/remove_me.mp3").is_file());
-    assert!(trash_path.join("flash_fm/remove_me.meta").is_file());
+    assert!(trash_path.join("remove_me.mp3").is_file());
+    assert!(trash_path.join("remove_me.meta").is_file());
     assert_eq!(outcome.removed.len(), 2);
+    assert!(load_library_assignments(&data).unwrap().is_empty());
 
-    let audio2 = root.join("flash_fm/delete_me.wav");
+    let audio2 = root.join("delete_me.wav");
     write_audio(&audio2, b"audio2");
+    assign(&data, &[("delete_me.wav", &["back_country"])]);
     let outcome2 = remove_song(
         &root,
-        Path::new("flash_fm/delete_me.wav"),
+        Path::new("delete_me.wav"),
         &RemoveOptions {
             data_dir: Some(data.clone()),
             permanent: true,
@@ -368,18 +585,19 @@ fn remove_moves_to_trash_or_deletes_permanently() {
     assert!(outcome2.permanent);
     assert!(outcome2.trash_dir.is_none());
     assert!(!audio2.exists());
+    assert!(load_library_assignments(&data).unwrap().is_empty());
 }
 
 #[test]
 fn bulk_delete_song_meta_removes_all_sidecar_names_and_keeps_audio() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("music");
-    let canonical_audio = root.join("flash_fm/canonical.mp3");
+    let canonical_audio = root.join("canonical.mp3");
     write_audio(&canonical_audio, b"audio-one");
     let canonical_sidecar = radios_core::sidecar::canonical(&canonical_audio);
     write_meta(&canonical_sidecar, serde_json::json!({"title": "Canonical"}));
 
-    let legacy_audio = root.join("flash_fm/legacy.wav");
+    let legacy_audio = root.join("legacy.wav");
     write_audio(&legacy_audio, b"audio-two");
     write_meta(
         &legacy_audio.with_extension("meta"),
@@ -390,27 +608,26 @@ fn bulk_delete_song_meta_removes_all_sidecar_names_and_keeps_audio() {
         serde_json::json!({"title": "Legacy Extended"}),
     );
 
-    let bare_audio = root.join("flash_fm/bare.wav");
+    let bare_audio = root.join("bare.wav");
     write_audio(&bare_audio, b"audio-three");
 
     let outcome = delete_song_meta(
         &root,
         &[
-            "flash_fm/canonical.mp3".to_string(),
-            "flash_fm/legacy.wav".to_string(),
-            "flash_fm/bare.wav".to_string(),
-            "flash_fm/missing.mp3".to_string(),
+            "canonical.mp3".to_string(),
+            "legacy.wav".to_string(),
+            "bare.wav".to_string(),
+            "missing.mp3".to_string(),
         ],
     );
     assert_eq!(outcome.cleared_songs, 2);
     assert_eq!(outcome.removed_files.len(), 3);
     assert_eq!(outcome.missing, 1);
     assert_eq!(outcome.errors.len(), 1);
-    assert_eq!(outcome.errors[0].path, "flash_fm/missing.mp3");
+    assert_eq!(outcome.errors[0].path, "missing.mp3");
     assert!(!canonical_sidecar.exists());
     assert!(!legacy_audio.with_extension("meta").exists());
     assert!(!legacy_audio.with_file_name("legacy.wav.meta").exists());
-    // Audio files always remain for later regeneration.
     assert!(canonical_audio.is_file());
     assert!(legacy_audio.is_file());
     assert!(bare_audio.is_file());
@@ -421,8 +638,8 @@ fn bulk_remove_songs_trashes_multiple_and_reports_errors() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("music");
     let data = dir.path().join("data");
-    let one = root.join("flash_fm/one.mp3");
-    let two = root.join("flash_fm/two.wav");
+    let one = root.join("one.mp3");
+    let two = root.join("two.wav");
     write_audio(&one, b"one");
     write_audio(&two, b"two");
     write_meta(
@@ -430,13 +647,14 @@ fn bulk_remove_songs_trashes_multiple_and_reports_errors() {
         serde_json::json!({"title": "One"}),
     );
     write_meta(&two.with_extension("meta"), serde_json::json!({"title": "Two"}));
+    assign(&data, &[("one.mp3", &["flash_fm"]), ("two.wav", &["flash_fm"])]);
 
     let outcome = remove_songs(
         &root,
         &[
-            "flash_fm/one.mp3".to_string(),
-            "flash_fm/two.wav".to_string(),
-            "flash_fm/nope.mp3".to_string(),
+            "one.mp3".to_string(),
+            "two.wav".to_string(),
+            "nope.mp3".to_string(),
         ],
         &RemoveOptions {
             data_dir: Some(data.clone()),
@@ -446,21 +664,23 @@ fn bulk_remove_songs_trashes_multiple_and_reports_errors() {
     assert_eq!(outcome.removed_songs, 2);
     assert!(outcome.removed_files >= 4);
     assert_eq!(outcome.errors.len(), 1);
-    assert_eq!(outcome.errors[0].path, "flash_fm/nope.mp3");
+    assert_eq!(outcome.errors[0].path, "nope.mp3");
     assert!(!one.exists());
     assert!(!two.exists());
     assert!(outcome
         .trash_dirs
         .iter()
         .all(|dir| Path::new(dir).starts_with(data.join("trash"))));
+    assert!(load_library_assignments(&data).unwrap().is_empty());
 }
 
 #[test]
 fn station_view_combines_catalog_stock_and_custom_rows() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("music");
-    demo_library(&root);
-    let snapshot = scan_library(&root).unwrap();
+    let data = dir.path().join("data");
+    demo_library(&root, &data);
+    let snapshot = scan_library_with_data(&root, Some(&data)).unwrap();
     let view = build_station_view("flash_fm", None, Some(&snapshot)).unwrap();
     assert_eq!(view.format, "extended-radios.station-view/1");
     assert_eq!(view.station.folder, "flash_fm");
@@ -474,7 +694,10 @@ fn station_view_combines_catalog_stock_and_custom_rows() {
     let mut seen_awc = std::collections::HashSet::new();
     for row in &view.stock_rows {
         if let Some(awc) = row.awc.as_deref() {
-            assert!(seen_awc.insert(awc.to_ascii_lowercase()), "duplicate stock row {awc}");
+            assert!(
+                seen_awc.insert(awc.to_ascii_lowercase()),
+                "duplicate stock row {awc}"
+            );
         }
     }
     assert_eq!(view.custom_rows.len(), 3);
@@ -482,10 +705,12 @@ fn station_view_combines_catalog_stock_and_custom_rows() {
     assert_eq!(view.counts.custom_needs_analysis, 1);
     assert_eq!(view.counts.custom_prepared, 1);
 
-    let data = dir.path().join("data");
-    let cached_view =
-        radios_core::library::build_station_view_with_cached_stock("Flash FM", &data, Some(&snapshot))
-            .unwrap();
+    let cached_view = radios_core::library::build_station_view_with_cached_stock(
+        "Flash FM",
+        &data,
+        Some(&snapshot),
+    )
+    .unwrap();
     assert_eq!(cached_view.station.folder, "flash_fm");
     assert_eq!(cached_view.custom_rows.len(), 3);
 }

@@ -8,11 +8,11 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::library::{LibrarySnapshot, scan_library};
+use crate::library::{LibrarySnapshot, scan_library_with_data};
 use crate::prepare::{PrepareOptions, TargetValue, is_minimal_meta, meta_candidates};
 
 pub const PLAN_FORMAT: &str = "extended-radios.build-plan/1";
-pub const PREPARE_CACHE_FORMAT: &str = "extended-radios.prepare-cache/1";
+pub const PREPARE_CACHE_FORMAT: &str = "extended-radios.prepare-cache/2";
 pub const PREPARE_CACHE_NAME: &str = "prepared-cache.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,7 +80,6 @@ impl BuildPlan {
 #[serde(rename_all = "camelCase")]
 pub struct PrepareCacheEntry {
     pub relative_path: String,
-    pub station_folder: String,
     pub filename: String,
     pub leaf: String,
     pub source_sha256: String,
@@ -207,7 +206,8 @@ pub fn plan_changes(
     options: &PrepareOptions,
     allow_talk: bool,
 ) -> Result<BuildPlan> {
-    let snapshot: LibrarySnapshot = scan_library(library_root)?;
+    let data_dir = work_dir.parent().unwrap_or(work_dir);
+    let snapshot: LibrarySnapshot = scan_library_with_data(library_root, Some(data_dir))?;
     let root = PathBuf::from(&snapshot.library_root);
     let prepared_root = work_dir.join("prepared");
     let options_key = prepare_options_key(options);
@@ -219,6 +219,17 @@ pub fn plan_changes(
     let mut refresh_meta_count = 0usize;
     let mut reuse_count = 0usize;
     let mut error_count = 0usize;
+
+    let unassigned = snapshot
+        .songs
+        .iter()
+        .filter(|song| song.stations.is_empty())
+        .count();
+    if unassigned > 0 {
+        warnings.push(format!(
+            "{unassigned} unassigned song(s) skipped; assign them to a station in the Songs view"
+        ));
+    }
 
     for station in &snapshot.stations {
         let has_songs = !station.songs.is_empty();
@@ -251,9 +262,7 @@ pub fn plan_changes(
         }
         for song in &station.songs {
             let source = root.join(&song.relative_path);
-            let prepared_audio = prepared_root
-                .join(&station.folder)
-                .join(&song.filename);
+            let prepared_audio = prepared_root.join(&song.filename);
             let prepared_audio_exists = prepared_audio.is_file();
             let prepared_meta = crate::sidecar::find(&prepared_audio)
                 .unwrap_or_else(|| crate::sidecar::canonical(&prepared_audio));

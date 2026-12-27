@@ -8,6 +8,7 @@ use radios_core::native::resource::joaat;
 pub const GROUP_KEY: u32 = 0x2BE4_2A81;
 pub const PROVIDER_KEY: u32 = 0x1111_1111;
 pub const STATION_KEY: u32 = 0x8929_0E4E;
+pub const SECOND_STATION_KEY: u32 = 0xF208_2835;
 pub const TEMPLATE_ROW: usize = (0x0020_284B & 0x7FFFF) as usize;
 
 fn write_u32(buf: &mut [u8], at: usize, value: u32) {
@@ -37,7 +38,8 @@ pub fn make_family86_baseline() -> Vec<u8> {
     let template_len = 80usize;
     let station_off = template_off + template_len;
     let station_len = 64usize;
-    let data_size = station_off + station_len;
+    let second_station_off = station_off + station_len;
+    let data_size = second_station_off + station_len;
 
     let mut region = vec![0u8; data_size];
     // Kind 0x1C group record.
@@ -70,9 +72,11 @@ pub fn make_family86_baseline() -> Vec<u8> {
     write_u32(&mut region, template_off + 72, 1);
     write_u32(&mut region, template_off + 76, 4);
 
-    // Kind-16 station with zero existing entries.
+    // Kind-16 stations with zero existing entries.
     region[station_off] = 16;
     write_u32(&mut region, station_off + 60, 0);
+    region[second_station_off] = 16;
+    write_u32(&mut region, second_station_off + 60, 0);
 
     let pairs = vec![
         (GROUP_KEY, group_off),
@@ -81,6 +85,7 @@ pub fn make_family86_baseline() -> Vec<u8> {
         (donor_tag_key, tag_off),
         (template_wrapper_key, template_off),
         (STATION_KEY, station_off),
+        (SECOND_STATION_KEY, second_station_off),
     ];
 
     let mut rows = vec![(0u32, 0u32); TEMPLATE_ROW + 1];

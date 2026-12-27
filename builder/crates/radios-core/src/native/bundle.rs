@@ -15,9 +15,10 @@ use unicode_normalization::UnicodeNormalization;
 use crate::awc::{self, AwcEncodeOptions, AwcInfo, encode_awc_from_audio_with_duration_with_program};
 use crate::jobs::{BuildEvent, BuildStage};
 use crate::json::{float_value, int_value, parse_int_base0, py_repr, py_round, py_str, truthy};
+use crate::meta::SongMap;
 use crate::meta::{self, SongMeta};
 
-use super::combined::{Batch, STREAM_NAME_BASE, TEXT_ID_BASE, build_combined};
+use super::combined::{Batch, STREAM_NAME_BASE, TEXT_ID_BASE, build_combined_with_members};
 use super::family166::{DEFAULT_GROUP, DEFAULT_PROVIDER, Family166};
 use super::index::{sha256_hex, write_native_index};
 use super::resource::{Resource, bank_name, find_station, u32_at};
@@ -419,6 +420,36 @@ pub fn resolve_station(
     })
 }
 
+fn load_prepared_sources(target: &Path) -> Result<BTreeMap<String, Vec<String>>> {
+    let path = target.join("library-sources.json");
+    if !path.is_file() {
+        return Ok(BTreeMap::new());
+    }
+    let raw = fs::read_to_string(&path)
+        .with_context(|| format!("cannot read {}", path.display()))?;
+    let value: Value = serde_json::from_str(&raw)
+        .map_err(|err| anyhow!("cannot parse {}: {err}", path.display()))?;
+    let mut out = BTreeMap::new();
+    if let Some(songs) = value.get("songs").and_then(Value::as_object) {
+        for (filename, stations) in songs {
+            let list: Vec<String> = stations
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !list.is_empty() {
+                out.insert(filename.clone(), list);
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub fn discover_stations(
     target: &Path,
     options: &BuildOptions,
@@ -638,7 +669,7 @@ pub fn collect_songs(
             )
     });
     if files.is_empty() {
-        bail!("no audio files in {}", station_dir.display());
+        return Ok(Vec::new());
     }
     if files.len() > MAX_SONGS {
         bail!(
@@ -1051,6 +1082,20 @@ fn build_station(
         reserved_leaves,
         options,
     )?;
+    if songs.is_empty() {
+        log_message(options, "  0 songs");
+        let build_dir = out.join("build").join(&station.folder);
+        fs::create_dir_all(&build_dir)?;
+        let awc_dir = awc_root.join(&station.folder);
+        fs::create_dir_all(&awc_dir)?;
+        return Ok(StationResult {
+            station: station.clone(),
+            songs,
+            batch_path: build_dir.join("meta.json"),
+            awc_dir,
+            warnings: Vec::new(),
+        });
+    }
     for (offset, song) in songs.iter_mut().enumerate() {
         let global_index = global_song_start + offset as i64;
         let text_id = TEXT_ID_BASE + global_index + 1;
@@ -1383,11 +1428,25 @@ pub fn verify_native_resources(
     }
     let mut station_song_counts: HashMap<String, usize> = HashMap::new();
     for song in &songs {
-        let key = song
+        let owner = song
             .get("station")
             .map(py_str)
             .unwrap_or_else(|| "None".to_string());
-        *station_song_counts.entry(key).or_insert(0) += 1;
+        let mut members: Vec<String> = song
+            .get("stations")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().map(py_str).collect())
+            .unwrap_or_default();
+        if members.is_empty() {
+            members.push(owner);
+        } else if !members.iter().any(|item| item == &owner) {
+            members.push(owner);
+        }
+        members.sort();
+        members.dedup();
+        for member in members {
+            *station_song_counts.entry(member).or_insert(0) += 1;
+        }
     }
 
     let mut station_summary: Vec<Value> = Vec::new();
@@ -1803,13 +1862,18 @@ fn write_report(
 
     let station_lines = stations
         .iter()
-        .map(|station| {
+        .zip(station_native.iter())
+        .map(|(station, native)| {
+            let count = native
+                .get("count")
+                .and_then(Value::as_u64)
+                .unwrap_or(station.songs.len() as u64);
             format!(
                 "  {}: {} ({}), {} songs",
                 station.station.name,
                 station.station.folder,
                 station.station.hash,
-                station.songs.len()
+                count
             )
         })
         .collect::<Vec<_>>()
@@ -1953,6 +2017,46 @@ pub fn build_bundle_from_prepared(
     }
 
     let (mut stations, _flat) = discover_stations(&target, &options)?;
+    let source_memberships = load_prepared_sources(&target)?;
+    if !source_memberships.is_empty() {
+        let station_map = load_station_map(options.station_map.as_deref())?;
+        let known_folders: HashSet<String> = stations
+            .iter()
+            .map(|station| station.folder.clone())
+            .collect();
+        let mut extra_folders: Vec<String> = source_memberships
+            .values()
+            .flat_map(|folders| folders.iter().cloned())
+            .filter(|folder| !known_folders.contains(folder))
+            .collect();
+        extra_folders.sort();
+        extra_folders.dedup();
+        let mut known_hashes: HashMap<String, String> = stations
+            .iter()
+            .map(|station| (station.hash.clone(), station.folder.clone()))
+            .collect();
+        for folder in extra_folders {
+            let station = resolve_station(
+                &folder,
+                &target.join(&folder),
+                &options,
+                &station_map,
+                false,
+            )?;
+            if let Some(other) = known_hashes.get(&station.hash) {
+                bail!("{} and {} both map to {}", folder, other, station.hash);
+            }
+            if station.kind == "talk" && !options.allow_talk {
+                log_message(
+                    &options,
+                    &format!("  skip {folder}: talk station; its music group is not 0xB2"),
+                );
+                continue;
+            }
+            known_hashes.insert(station.hash.clone(), folder.clone());
+            stations.push(station);
+        }
+    }
     if !options.target_stations.is_empty() {
         for selector in &options.target_stations {
             if !stations
@@ -2037,7 +2141,11 @@ pub fn build_bundle_from_prepared(
                 result.station.folder
             )
         })? as u32;
-        let meta_songs = meta::load(&result.batch_path)?;
+        let meta_songs = if result.songs.is_empty() {
+            Some(SongMap::new())
+        } else {
+            Some(meta::load(&result.batch_path)?)
+        };
         batches.push(Batch {
             station: station_hash,
             group: DEFAULT_GROUP,
@@ -2045,16 +2153,53 @@ pub fn build_bundle_from_prepared(
             folder: result.station.folder.clone(),
             name: result.station.name.clone(),
             namespace: result.station.namespace.clone(),
-            meta_path: Some(result.batch_path.clone()),
-            meta_songs: Some(meta_songs),
+            meta_path: if result.songs.is_empty() {
+                None
+            } else {
+                Some(result.batch_path.clone())
+            },
+            meta_songs,
             count: None,
             start: 1,
             duration_ms: 215_500,
             songs: Vec::new(),
         });
     }
-    let (custom86, custom166, mut combined_manifest) =
-        build_combined(&stock86_bytes, &stock166_bytes, &batches, !options.quiet)?;
+    let mut hash_by_folder: HashMap<String, u32> = HashMap::new();
+    for result in &station_results {
+        if let Ok(hash) = parse_int_base0(&result.station.hash) {
+            hash_by_folder.insert(result.station.folder.clone(), hash as u32);
+        }
+    }
+    let mut members_by_leaf: HashMap<String, Vec<u32>> = HashMap::new();
+    for result in &station_results {
+        for song in &result.songs {
+            let Some(filename) = song
+                .audio
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+            else {
+                continue;
+            };
+            let Some(folders) = source_memberships.get(&filename) else {
+                continue;
+            };
+            let members: Vec<u32> = folders
+                .iter()
+                .filter_map(|folder| hash_by_folder.get(folder).copied())
+                .collect();
+            if members.len() > 1 {
+                members_by_leaf.insert(song.leaf.clone(), members);
+            }
+        }
+    }
+    let (custom86, custom166, mut combined_manifest) = build_combined_with_members(
+        &stock86_bytes,
+        &stock166_bytes,
+        &batches,
+        &members_by_leaf,
+        !options.quiet,
+    )?;
     fs::write(native_build_dir.join("family86_custom.bin"), &custom86)?;
     fs::write(native_build_dir.join("family166_custom.bin"), &custom166)?;
     fs::write(
@@ -2257,7 +2402,7 @@ pub fn build_bundle_from_prepared(
                 "name": station.station.name,
                 "hash": station.station.hash,
                 "namespace": station.station.namespace,
-                "songs": station.songs.len(),
+                "songs": native.get("count").cloned().unwrap_or_else(|| Value::from(station.songs.len())),
                 "family86": native.get("family86").cloned().unwrap_or(Value::Null),
                 "family166": native.get("family166").cloned().unwrap_or(Value::Null),
                 "stock_station_entries": native.get("stock_entries").cloned().unwrap_or(Value::Null),
@@ -2296,7 +2441,7 @@ pub fn build_bundle_from_prepared(
                 "name": station.station.name,
                 "hash": station.station.hash,
                 "namespace": station.station.namespace,
-                "songs": station.songs.len(),
+                "songs": native.get("count").cloned().unwrap_or_else(|| Value::from(station.songs.len())),
                 "native": native,
             }))
             .collect::<Vec<_>>(),

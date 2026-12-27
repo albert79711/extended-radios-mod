@@ -125,7 +125,7 @@ export interface SidecarMeta {
 
 export interface LibrarySong {
   relativePath: string;
-  stationFolder: string;
+  stations: string[];
   filename: string;
   leaf: string;
   size: number;
@@ -154,6 +154,7 @@ export interface LibraryStation {
 export interface LibrarySnapshot {
   format: string;
   libraryRoot: string;
+  songs: LibrarySong[];
   stations: LibraryStation[];
 }
 
@@ -220,14 +221,20 @@ export interface ImportedFile {
   relativePath: string;
   sidecar: string | null;
   renamed: boolean;
+  stations: string[];
 }
 
 export interface ImportResult {
-  station: StationSummary;
+  station: StationSummary | null;
   imported: ImportedFile[];
   skipped: ImportIssue[];
   errors: ImportIssue[];
   warnings: string[];
+}
+
+export interface AssignmentOutcome {
+  updatedSongs: number;
+  errors: BulkActionIssue[];
 }
 
 export interface SidecarEdit {
@@ -682,7 +689,7 @@ export interface StockProgressEvent {
   message: string;
 }
 
-export type AppTab = 'library' | 'build' | 'install' | 'components' | 'settings';
+export type AppTab = 'songs' | 'library' | 'build' | 'install' | 'components' | 'settings';
 
 export interface BuildProgressLive {
   stage: BuildStageName;

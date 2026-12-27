@@ -208,7 +208,7 @@ export function Onboarding({
                 onClick={() => void initialize()}
                 disabled={initializing || !(config.sourceDir ?? '').trim()}
               >
-                {initializing ? <Spinner label="Preparing folders…" /> : 'Create / initialize station folders'}
+                {initializing ? <Spinner label="Preparing folders…" /> : 'Create library folder'}
               </button>
               {initNote ? <span className="success-text small">{initNote}</span> : null}
             </div>

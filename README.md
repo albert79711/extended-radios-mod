@@ -52,7 +52,8 @@ To remove the mod manually, delete these items from the VISE runner folder:
 - **Uses native markers.** Each song has sparse `BEAT` sections and mood,
   intro, and outro markers. The game beat and mood consumers read them.
 - **Uses native world radios.** Vehicles, NPC drivers, speakers, and hidden
-  venues use the same station pools.
+  venue stations use the same station pools. Shared songs use one native slot
+  across their assigned stations.
 - **Does not patch archives.** The plugin serves patched decoded audio-config
   resources in memory. It redirects only custom song opens to loose files.
 
@@ -114,10 +115,15 @@ and writes more log lines. It can add work on the audio thread.
 
 ## Add and prepare songs
 
-The app manages a music folder with one subfolder for each station. Supported
-formats are `.mp3`, `.flac`, `.wav`, `.ogg`, `.opus`, `.m4a`, and `.aac`.
-The app copies songs into station folders. It does not overwrite existing
-files or change your originals.
+The app stores songs as loose files in one music folder. Supported formats are
+`.mp3`, `.flac`, `.wav`, `.ogg`, `.opus`, `.m4a`, and `.aac`. The app copies
+songs into that folder. It does not overwrite existing files or change your
+originals.
+
+Use the **Songs** page to assign songs to stations. A song can belong to one
+station or several stations at the same time. Hidden venue stations appear in
+the same station list. A shared song produces one native song record and one
+AWC file; each assigned station pool references that same slot.
 
 The builder does these steps for each changed song:
 

@@ -140,6 +140,8 @@ pub fn run() {
             save_song_sidecar,
             patch_song_meta,
             analyze_song,
+            set_song_assignments,
+            update_song_assignments,
             remove_song,
             remove_songs,
             delete_song_meta,
@@ -509,8 +511,50 @@ async fn import_audio(
             &sources,
             &library::ImportOptions {
                 allow_talk: args.allow_talk,
+                data_dir: Some(paths.root.clone()),
             },
         )
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetSongStationsArgs {
+    path: String,
+    stations: Vec<String>,
+}
+
+#[tauri::command]
+async fn set_song_assignments(
+    state: State<'_, AppState>,
+    args: SetSongStationsArgs,
+) -> CmdResult<Vec<String>> {
+    let paths = state.paths.clone();
+    blocking(move || {
+        let root = library_root(&paths)?;
+        library::set_song_assignments(&root, &paths.root, &args.path, &args.stations)
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateSongAssignmentsArgs {
+    paths: Vec<String>,
+    station: String,
+    add: bool,
+}
+
+#[tauri::command]
+async fn update_song_assignments(
+    state: State<'_, AppState>,
+    args: UpdateSongAssignmentsArgs,
+) -> CmdResult<library::AssignmentOutcome> {
+    let paths = state.paths.clone();
+    blocking(move || {
+        let root = library_root(&paths)?;
+        library::update_song_assignments(&root, &paths.root, &args.paths, &args.station, args.add)
     })
     .await
 }

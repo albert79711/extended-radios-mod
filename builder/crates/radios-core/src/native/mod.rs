@@ -13,8 +13,8 @@ pub use bundle::{
     load_station_map, probe_duration, resolve_station, sanitize_leaf, station_slug, validate_song,
     verify_native_resources, write_batch,
 };
-pub use combined::{Batch, build_combined};
-pub use family86::build_family86;
+pub use combined::{Batch, build_combined, build_combined_with_members};
+pub use family86::{build_family86, build_family86_multi};
 pub use family166::{Family166, build_family166};
 pub use index::{compiled_markers, write_native_index};
 pub use resource::{Resource, bank_name, build_clone, find_bank, find_station, joaat, u32_at};

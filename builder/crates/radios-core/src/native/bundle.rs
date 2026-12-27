@@ -5,14 +5,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Map, Value, json};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::awc::{self, AwcEncodeOptions, AwcInfo, encode_awc_from_audio_with_duration};
+use crate::awc::{self, AwcEncodeOptions, AwcInfo, encode_awc_from_audio_with_duration_with_program};
 use crate::json::{float_value, int_value, parse_int_base0, py_repr, py_round, py_str, truthy};
 use crate::meta::{self, SongMeta};
 
@@ -29,6 +29,9 @@ pub const SOFT_SONG_WARNING: usize = 1000;
 pub const BUNDLE_DIR: &str = "extended-radios";
 
 fn log_message(options: &BuildOptions, message: &str) {
+    if let Some(callback) = &options.log_callback {
+        callback(message);
+    }
     if !options.quiet {
         println!("{message}");
     }
@@ -78,7 +81,7 @@ fn absolute_resolved(path: &Path) -> Result<PathBuf> {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct BuildOptions {
     pub station_folder: Option<String>,
     pub station: Option<String>,
@@ -97,6 +100,33 @@ pub struct BuildOptions {
     pub target_stations: Vec<String>,
     pub quiet: bool,
     pub encoder: Option<String>,
+    pub ffmpeg: Option<PathBuf>,
+    pub ffprobe: Option<PathBuf>,
+    /// Optional log callback for UI/job progress. Called even when `quiet`.
+    pub log_callback: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+}
+
+impl std::fmt::Debug for BuildOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BuildOptions")
+            .field("station_folder", &self.station_folder)
+            .field("station", &self.station)
+            .field("allow_talk", &self.allow_talk)
+            .field("stock_dir", &self.stock_dir)
+            .field("family86", &self.family86)
+            .field("family166", &self.family166)
+            .field("bitrate", &self.bitrate)
+            .field("jobs", &self.jobs)
+            .field("plugin", &self.plugin)
+            .field("ini", &self.ini)
+            .field("no_decode", &self.no_decode)
+            .field("keep_build", &self.keep_build)
+            .field("target_stations", &self.target_stations)
+            .field("quiet", &self.quiet)
+            .field("ffmpeg", &self.ffmpeg)
+            .field("ffprobe", &self.ffprobe)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for BuildOptions {
@@ -119,6 +149,9 @@ impl Default for BuildOptions {
             target_stations: Vec::new(),
             quiet: false,
             encoder: None,
+            ffmpeg: None,
+            ffprobe: None,
+            log_callback: None,
         }
     }
 }
@@ -516,7 +549,11 @@ pub fn discover_stations(
 }
 
 pub fn probe_duration(path: &Path) -> Result<f64> {
-    let output = Command::new("ffprobe")
+    probe_duration_with(path, None)
+}
+
+pub fn probe_duration_with(path: &Path, ffprobe: Option<&Path>) -> Result<f64> {
+    let output = Command::new(ffprobe.unwrap_or_else(|| Path::new("ffprobe")))
         .args([
             "-v",
             "error",
@@ -693,19 +730,19 @@ pub fn collect_songs(
                 if !value.is_null() {
                     float_value(value)?
                 } else {
-                    probe_duration(&path)?
+                    probe_duration_with(&path, options.ffprobe.as_deref())?
                 }
             } else {
-                probe_duration(&path)?
+                probe_duration_with(&path, options.ffprobe.as_deref())?
             }
         } else if let Some(value) = meta_obj.get("duration_s") {
             if !value.is_null() {
                 float_value(value)?
             } else {
-                probe_duration(&path)?
+                probe_duration_with(&path, options.ffprobe.as_deref())?
             }
         } else {
-            probe_duration(&path)?
+            probe_duration_with(&path, options.ffprobe.as_deref())?
         };
 
         let mut entry = meta_obj;
@@ -814,7 +851,11 @@ fn encode_song(song: &EncodeTask, options: &BuildOptions) -> Result<(f64, usize,
         dj_s: song.meta.dj_s.clone(),
         beat_offset_s: 0.0,
     };
-    let (blob, duration) = encode_awc_from_audio_with_duration(&song.audio, &awc_options)?;
+    let (blob, duration) = encode_awc_from_audio_with_duration_with_program(
+        &song.audio,
+        &awc_options,
+        options.ffmpeg.as_deref(),
+    )?;
     if let Some(parent) = song.awc_path.parent() {
         fs::create_dir_all(parent)?;
     }

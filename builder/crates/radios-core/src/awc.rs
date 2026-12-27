@@ -698,7 +698,16 @@ pub fn parse_awc_info(data: &[u8]) -> Result<AwcInfo> {
 
 /// Decode `path` to interleaved stereo s16 at 48 kHz, optionally `seconds` long.
 pub fn decode_to_pcm(path: &Path, seconds: Option<f64>) -> Result<(Vec<u8>, f64)> {
-    let mut command = Command::new("ffmpeg");
+    decode_to_pcm_with_program(path, seconds, None)
+}
+
+/// Decode using an explicit ffmpeg executable path when provided.
+pub fn decode_to_pcm_with_program(
+    path: &Path,
+    seconds: Option<f64>,
+    program: Option<&Path>,
+) -> Result<(Vec<u8>, f64)> {
+    let mut command = Command::new(program.unwrap_or_else(|| Path::new("ffmpeg")));
     command.args(["-v", "error", "-i"]);
     command.arg(path);
     command.args([
@@ -793,10 +802,20 @@ fn run_ffmpeg_with_input(mut command: Command, input: &[u8]) -> Result<(i32, Vec
 
 /// Encode through ffmpeg's libopus encoder (the portable fallback path).
 pub fn encode_packets_ffmpeg(pcm: &[u8], bitrate: u32, vbr: bool) -> Result<Vec<Vec<u8>>> {
+    encode_packets_ffmpeg_with_program(pcm, bitrate, vbr, None)
+}
+
+/// Encode through an explicit ffmpeg executable path when provided.
+pub fn encode_packets_ffmpeg_with_program(
+    pcm: &[u8],
+    bitrate: u32,
+    vbr: bool,
+    program: Option<&Path>,
+) -> Result<Vec<Vec<u8>>> {
     let mut frames = pcm.len() / 4;
     frames -= frames % FRAME;
     let expected = frames / FRAME;
-    let mut command = Command::new("ffmpeg");
+    let mut command = Command::new(program.unwrap_or_else(|| Path::new("ffmpeg")));
     command.args([
         "-v",
         "error",
@@ -899,8 +918,17 @@ pub fn encode_awc_from_audio_with_duration(
     path: &Path,
     options: &AwcEncodeOptions,
 ) -> Result<(Vec<u8>, f64)> {
-    let (pcm, _decoded_seconds) = decode_to_pcm(path, options.seconds)?;
-    let packets = encode_packets_ffmpeg(&pcm, options.bitrate, options.vbr)?;
+    encode_awc_from_audio_with_duration_with_program(path, options, None)
+}
+
+/// Encode with explicit ffmpeg program path when provided.
+pub fn encode_awc_from_audio_with_duration_with_program(
+    path: &Path,
+    options: &AwcEncodeOptions,
+    program: Option<&Path>,
+) -> Result<(Vec<u8>, f64)> {
+    let (pcm, _decoded_seconds) = decode_to_pcm_with_program(path, options.seconds, program)?;
+    let packets = encode_packets_ffmpeg_with_program(&pcm, options.bitrate, options.vbr, program)?;
     let mut frames = pcm.len() / 4;
     frames -= frames % FRAME;
     let channel_id = joaat(&options.name) & 0x1FFF_FFFF;

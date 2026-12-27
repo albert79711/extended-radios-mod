@@ -2,12 +2,18 @@
 
 pub mod analysis;
 pub mod awc;
+pub mod build;
 pub mod catalog;
+pub mod components;
 pub mod config;
+pub mod install;
+pub mod jobs;
 mod json;
+pub mod library;
 pub mod media;
 pub mod meta;
 pub mod native;
+pub mod plan;
 pub mod prepare;
 pub mod stock;
 
@@ -17,6 +23,8 @@ pub(crate) mod embedded_assets {
     include!(concat!(env!("OUT_DIR"), "/embedded_assets.rs"));
 }
 
+pub use build::{BuildRequest, BuildResult, build_library, load_last_build};
+pub use jobs::{BuildEvent, BuildEventSink, BuildStage};
 pub use native::bundle::{
     BuildOptions, BuildOutcome, StationDesc, build_bundle_from_prepared, find_title_executable,
     sanitize_leaf, station_slug,

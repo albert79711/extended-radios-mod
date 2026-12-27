@@ -1,0 +1,287 @@
+mod fixtures;
+
+use std::fs;
+use std::sync::{Arc, Mutex};
+
+use radios_core::build::{BuildRequest, build_library, load_last_build};
+use radios_core::jobs::{BuildEvent, BuildStage};
+use radios_core::media::CancelToken;
+use radios_core::prepare::PrepareOptions;
+use serde_json::Value;
+
+fn fake_runtime(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let plugin = dir.join("fake.asi");
+    let ini = dir.join("fake.ini");
+    fs::write(&plugin, b"FAKE-ASI").unwrap();
+    fs::write(&ini, "[ui]\ncustom_song_prefix = *\n").unwrap();
+    (plugin, ini)
+}
+
+fn stock_fixture(dir: &std::path::Path) -> std::path::PathBuf {
+    let stock = dir.join("stock");
+    fs::create_dir_all(&stock).unwrap();
+    fs::write(stock.join("family86.bin"), fixtures::make_family86_baseline()).unwrap();
+    fs::write(stock.join("family166.bin"), fixtures::make_family166_baseline()).unwrap();
+    stock
+}
+
+#[test]
+fn build_library_end_to_end_prepares_analyzes_builds_and_reuses() {
+    if !fixtures::ffmpeg_available() {
+        eprintln!("skipping build_library smoke: ffmpeg not available");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("music");
+    let station = library.join("flash_fm");
+    fs::create_dir_all(&station).unwrap();
+    let wav = station.join("tiny.wav");
+    fixtures::write_test_wav(&wav, 0.4);
+    let data = dir.path().join("data");
+    let stock = stock_fixture(dir.path());
+    let (plugin, ini) = fake_runtime(dir.path());
+
+    let request = BuildRequest {
+        library_root: library.clone(),
+        data_dir: data.clone(),
+        out_dir: None,
+        stock_dir: Some(stock.clone()),
+        game_dir: None,
+        prepare: PrepareOptions {
+            jobs: 1,
+            ..Default::default()
+        },
+        build: radios_core::native::BuildOptions {
+            plugin: Some(plugin),
+            ini: Some(ini),
+            no_decode: true,
+            jobs: 1,
+            quiet: true,
+            ..Default::default()
+        },
+        keep_history: false,
+    };
+    let events: Arc<Mutex<Vec<BuildEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink_events = Arc::clone(&events);
+    let sink = move |event: BuildEvent| {
+        sink_events.lock().unwrap().push(event);
+    };
+    let result = build_library(&request, Some(&sink), None);
+    assert!(result.success, "build failed: error={:?} errors={:?}", result.error, result.errors);
+    assert!(!result.cancelled);
+    assert_eq!(result.station_count, 1);
+    assert_eq!(result.song_count, 1);
+    assert_eq!(result.prepared_audio_updated, 1);
+    assert_eq!(result.analyzed, 1);
+    let out_dir = std::path::PathBuf::from(result.out_dir.as_ref().unwrap());
+    assert_eq!(
+        fs::canonicalize(&out_dir).unwrap(),
+        fs::canonicalize(data.join("bundles/latest")).unwrap()
+    );
+    let bundle = out_dir.join("plugins/extended-radios");
+    for rel in [
+        "family86.bin",
+        "family166.bin",
+        "index.bin",
+        "manifest.json",
+        "flash_fm/tiny.awc",
+    ] {
+        assert!(bundle.join(rel).is_file(), "missing bundle file {rel}");
+    }
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(out_dir.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["stations"][0]["folder"], "flash_fm");
+    assert_eq!(manifest["songs"].as_array().unwrap().len(), 1);
+    assert_eq!(manifest["songs"][0]["name"], "tiny");
+
+    // Prepared tree and cache exist outside the source library.
+    assert!(data.join("work/prepared/flash_fm/tiny.wav").is_file());
+    assert!(data.join("work/prepared/flash_fm/tiny.meta").is_file());
+    assert!(data.join("work/prepared-cache.json").is_file());
+    assert!(data.join("work/awc/flash_fm/tiny.awc").is_file());
+    assert!(data.join("work/last_build.json").is_file());
+    assert!(data.join("logs").is_dir());
+    let log_files: Vec<_> = fs::read_dir(data.join("logs"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    assert_eq!(log_files.len(), 1);
+    let log_text = fs::read_to_string(&log_files[0]).unwrap();
+    assert!(log_text.contains("[finished] success=true"), "{log_text}");
+
+    let summary = load_last_build(&data).unwrap().unwrap();
+    assert!(summary.success);
+    assert_eq!(summary.songs.len(), 1);
+    assert_eq!(summary.songs[0].relative_path, "flash_fm/tiny.wav");
+    assert_eq!(summary.songs[0].status, "built");
+
+    let observed: Vec<BuildEvent> = events.lock().unwrap().clone();
+    let stages: Vec<BuildStage> = observed
+        .iter()
+        .filter_map(|event| match event {
+            BuildEvent::Stage { stage, .. } => Some(*stage),
+            _ => None,
+        })
+        .collect();
+    for needed in [
+        BuildStage::Plan,
+        BuildStage::Prepare,
+        BuildStage::Analyze,
+        BuildStage::Encode,
+        BuildStage::Bundle,
+        BuildStage::Done,
+    ] {
+        assert!(stages.contains(&needed), "missing stage {needed:?} in {stages:?}");
+    }
+    assert!(observed
+        .iter()
+        .any(|event| matches!(event, BuildEvent::Song { status, .. } if status == "analyzed")));
+    assert!(observed.iter().any(|event| matches!(
+        event,
+        BuildEvent::Finished {
+            success: true,
+            cancelled: false,
+            ..
+        }
+    )));
+
+    // Second run: unchanged audio is reused, a changed source sidecar triggers
+    // a metadata refresh (audio still reused) and the new title reaches bundle.
+    fs::write(
+        station.join("tiny.meta"),
+        serde_json::to_string_pretty(&serde_json::json!({
+            "title": "Changed Title",
+            "artist": "Tester",
+            "markers": {"bpm": 120.0, "beat_sections": [{"at": 0.0, "beats": 4}]}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let second = build_library(&request, None, None);
+    assert!(
+        second.success,
+        "second build failed: error={:?} errors={:?}",
+        second.error, second.errors
+    );
+    assert_eq!(second.prepared_audio_updated, 0);
+    assert_eq!(second.prepared_reused, 1);
+    assert_eq!(second.sidecars_refreshed, 1);
+    let plan = second.plan.as_ref().unwrap();
+    assert_eq!(plan.prepare_audio_count, 0);
+    assert_eq!(plan.refresh_meta_count, 1);
+    assert_eq!(plan.reuse_count, 0);
+    let manifest2: Value =
+        serde_json::from_str(&fs::read_to_string(out_dir.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest2["songs"][0]["title"], "Changed Title");
+
+    // Third run with no source changes reuses everything.
+    let third = build_library(&request, None, None);
+    assert!(third.success, "third build failed: {:?}", third.error);
+    assert_eq!(third.prepared_audio_updated, 0);
+    assert_eq!(third.prepared_reused, 1);
+    assert_eq!(third.plan.as_ref().unwrap().reuse_count, 1);
+    assert_eq!(third.plan.as_ref().unwrap().prepare_audio_count, 0);
+}
+
+#[test]
+fn build_library_reports_cancellation_and_writes_summary() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("music");
+    fs::create_dir_all(library.join("flash_fm")).unwrap();
+    let data = dir.path().join("data");
+    let request = BuildRequest::new(&library, &data);
+    let token = CancelToken::new();
+    token.cancel();
+    let events: Arc<Mutex<Vec<BuildEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink_events = Arc::clone(&events);
+    let sink = move |event: BuildEvent| {
+        sink_events.lock().unwrap().push(event);
+    };
+    let result = build_library(&request, Some(&sink), Some(&token));
+    assert!(result.cancelled);
+    assert!(!result.success);
+    assert!(result.out_dir.is_none());
+    assert!(!data.join("bundles/latest").exists());
+    assert!(data.join("work/last_build.json").is_file());
+    let summary = load_last_build(&data).unwrap().unwrap();
+    assert!(summary.cancelled);
+    assert!(!summary.success);
+    let observed = events.lock().unwrap().clone();
+    assert!(observed.iter().any(|event| matches!(
+        event,
+        BuildEvent::Finished {
+            success: false,
+            cancelled: true,
+            ..
+        }
+    )));
+    assert!(data.join("logs").is_dir());
+    let log_files: Vec<_> = fs::read_dir(data.join("logs"))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(log_files.len(), 1);
+}
+
+#[test]
+fn build_library_keep_history_and_stock_game_validation_errors() {
+    if !fixtures::ffmpeg_available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("music");
+    let station = library.join("flash_fm");
+    fs::create_dir_all(&station).unwrap();
+    fixtures::write_test_wav(&station.join("hist.wav"), 0.6);
+    let data = dir.path().join("data");
+    let (plugin, ini) = fake_runtime(dir.path());
+    // Missing stock source is a clear error and still persists a failed summary.
+    let bad_request = BuildRequest {
+        library_root: library.clone(),
+        data_dir: data.clone(),
+        out_dir: None,
+        stock_dir: None,
+        game_dir: None,
+        prepare: PrepareOptions {
+            jobs: 1,
+            ..Default::default()
+        },
+        build: radios_core::native::BuildOptions {
+            plugin: Some(plugin.clone()),
+            ini: Some(ini.clone()),
+            no_decode: true,
+            jobs: 1,
+            quiet: true,
+            ..Default::default()
+        },
+        keep_history: false,
+    };
+    let failed = build_library(&bad_request, None, None);
+    assert!(!failed.success);
+    assert!(
+        failed
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("stock resources"),
+        "{:?}",
+        failed.error
+    );
+    assert!(load_last_build(&data).unwrap().is_some());
+
+    // Now with stock + history enabled.
+    let stock = stock_fixture(dir.path());
+    let mut request = bad_request;
+    request.stock_dir = Some(stock);
+    request.keep_history = true;
+    let result = build_library(&request, None, None);
+    assert!(
+        result.success,
+        "errors={:?} error={:?}",
+        result.errors, result.error
+    );
+    let history = std::path::PathBuf::from(result.history_dir.as_ref().unwrap());
+    assert!(history.starts_with(data.join("bundles/history")));
+    assert!(history.join("manifest.json").is_file());
+}

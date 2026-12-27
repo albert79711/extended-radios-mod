@@ -1,5 +1,6 @@
 //! Portable data directory resolution and builder configuration state.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -156,6 +157,14 @@ pub struct BuilderConfig {
     #[serde(default = "default_option")]
     pub ini_path: Option<String>,
     #[serde(default = "default_option")]
+    pub ffmpeg_path: Option<String>,
+    #[serde(default = "default_option")]
+    pub ffprobe_path: Option<String>,
+    #[serde(default = "default_option")]
+    pub runner_dir: Option<String>,
+    #[serde(default = "default_option")]
+    pub component_paths: Option<BTreeMap<String, String>>,
+    #[serde(default = "default_option")]
     pub encoder: Option<String>,
     #[serde(default = "default_option")]
     pub jobs: Option<i64>,
@@ -175,7 +184,7 @@ pub struct BuilderConfig {
     pub extra: Map<String, Value>,
 }
 
-pub const PATH_KEYS: [&str; 8] = [
+pub const PATH_KEYS: [&str; 11] = [
     "source_dir",
     "prepared_dir",
     "out_dir",
@@ -184,6 +193,9 @@ pub const PATH_KEYS: [&str; 8] = [
     "native_ref_dir",
     "dll_path",
     "ini_path",
+    "ffmpeg_path",
+    "ffprobe_path",
+    "runner_dir",
 ];
 
 impl BuilderConfig {
@@ -220,7 +232,7 @@ impl BuilderConfig {
 
     /// Resolve relative path fields against the directory containing the config.
     pub fn resolve_relative_paths(&mut self, base_dir: &Path) {
-        let fields: [&mut Option<String>; 8] = [
+        let fields: [&mut Option<String>; 11] = [
             &mut self.source_dir,
             &mut self.prepared_dir,
             &mut self.out_dir,
@@ -229,6 +241,9 @@ impl BuilderConfig {
             &mut self.native_ref_dir,
             &mut self.dll_path,
             &mut self.ini_path,
+            &mut self.ffmpeg_path,
+            &mut self.ffprobe_path,
+            &mut self.runner_dir,
         ];
         for field in fields {
             if let Some(value) = field {
@@ -248,6 +263,24 @@ impl BuilderConfig {
                         .to_string_lossy()
                         .into_owned(),
                 );
+            }
+        }
+        if let Some(paths) = self.component_paths.as_mut() {
+            for value in paths.values_mut() {
+                let trimmed = value.trim().to_string();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let candidate = expand_tilde(Path::new(&trimmed));
+                let resolved = if candidate.is_absolute() {
+                    candidate
+                } else {
+                    base_dir.join(candidate)
+                };
+                *value = fs::canonicalize(&resolved)
+                    .unwrap_or(resolved)
+                    .to_string_lossy()
+                    .into_owned();
             }
         }
     }
@@ -293,6 +326,9 @@ impl BuilderConfig {
                     "native_ref_dir" => config.native_ref_dir = Some(resolved),
                     "dll_path" => config.dll_path = Some(resolved),
                     "ini_path" => config.ini_path = Some(resolved),
+                    "ffmpeg_path" => config.ffmpeg_path = Some(resolved),
+                    "ffprobe_path" => config.ffprobe_path = Some(resolved),
+                    "runner_dir" => config.runner_dir = Some(resolved),
                     _ => {}
                 }
             }
@@ -324,6 +360,18 @@ impl BuilderConfig {
         }
         if self.ini_path.is_none() {
             self.ini_path = other.ini_path.clone();
+        }
+        if self.ffmpeg_path.is_none() {
+            self.ffmpeg_path = other.ffmpeg_path.clone();
+        }
+        if self.ffprobe_path.is_none() {
+            self.ffprobe_path = other.ffprobe_path.clone();
+        }
+        if self.runner_dir.is_none() {
+            self.runner_dir = other.runner_dir.clone();
+        }
+        if self.component_paths.is_none() {
+            self.component_paths = other.component_paths.clone();
         }
     }
 }

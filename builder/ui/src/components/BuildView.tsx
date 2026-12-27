@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, errorMessage } from '../api';
 import type {
   AppTab,
@@ -144,6 +144,12 @@ export function BuildView({
   const [logView, setLogView] = useState<LogFileView | null>(null);
   const [logLoading, setLogLoading] = useState(false);
   const [filter, setFilter] = useState<SongFilter>('active');
+  const logRef = useRef<HTMLPreElement | null>(null);
+
+  const scrollLogToBottom = () => {
+    const element = logRef.current;
+    if (element) element.scrollTop = element.scrollHeight;
+  };
 
   const configKey = JSON.stringify({
     sourceDir: boot.config.sourceDir,
@@ -188,6 +194,10 @@ export function BuildView({
   useEffect(() => {
     if (build.running) setFilter('active');
   }, [build.running]);
+
+  useEffect(() => {
+    scrollLogToBottom();
+  }, [build.logLines.length]);
 
   const liveSongs = build.songStates;
 
@@ -304,11 +314,18 @@ export function BuildView({
     return { active, issues, all: rows.length };
   }, [rows]);
 
+  // Keep currently running songs at the top while preserving plan order for
+  // everything else.
+  const orderedRows = useMemo(
+    () => [...rows].sort((a, b) => Number(b.active) - Number(a.active)),
+    [rows],
+  );
+
   const visibleRows = useMemo(() => {
-    if (filter === 'all') return rows;
-    if (filter === 'issues') return rows.filter((row) => row.error);
-    return rows.filter((row) => !row.terminal || row.error);
-  }, [rows, filter]);
+    if (filter === 'all') return orderedRows;
+    if (filter === 'issues') return orderedRows.filter((row) => row.error);
+    return orderedRows.filter((row) => !row.terminal || row.error);
+  }, [orderedRows, filter]);
 
   const activeStage = build.stage ?? (build.running ? 'plan' : result ? 'done' : null);
   const activeIndex = stageIndex(activeStage);
@@ -668,11 +685,20 @@ export function BuildView({
           ) : null}
 
           {build.logLines.length > 0 ? (
-            <details className="build-log-details">
+            <details
+              className="build-log-details"
+              onToggle={(event) => {
+                if (event.currentTarget.open) {
+                  window.requestAnimationFrame(scrollLogToBottom);
+                }
+              }}
+            >
               <summary>
                 Technical log <span className="muted">({build.logLines.length} lines)</span>
               </summary>
-              <pre className="log-console">{build.logLines.join('\n')}</pre>
+              <pre className="log-console" ref={logRef}>
+                {build.logLines.join('\n')}
+              </pre>
             </details>
           ) : null}
         </div>

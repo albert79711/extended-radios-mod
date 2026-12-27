@@ -1597,6 +1597,39 @@ input[type='checkbox'] {
   white-space: nowrap;
 }
 
+.data-table th.num {
+  text-align: right;
+}
+
+.sort-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.sort-header:hover {
+  color: var(--text-soft);
+}
+
+.sort-arrow {
+  font-size: 8px;
+  opacity: 0.55;
+}
+
+.data-table th[aria-sort='ascending'] .sort-arrow,
+.data-table th[aria-sort='descending'] .sort-arrow {
+  color: var(--accent);
+  opacity: 1;
+}
+
 .data-table td {
   padding: 9px 12px;
   border-bottom: 1px solid rgba(35, 50, 70, 0.6);

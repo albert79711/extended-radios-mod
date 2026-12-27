@@ -17,6 +17,7 @@ import type {
   LibrarySong,
   SongSidecarView,
   StationView,
+  StockRowView,
 } from '../types';
 import {
   basename,
@@ -35,6 +36,12 @@ import {
 import { Banner, ConfirmDialog, EmptyState, Spinner } from './ui';
 
 type ToastKind = 'success' | 'error' | 'info';
+type SortKey = 'source' | 'title' | 'artist' | 'duration' | 'status';
+type SortDir = 'asc' | 'desc';
+
+type TableRow =
+  | { kind: 'stock'; key: string; row: StockRowView }
+  | { kind: 'custom'; key: string; song: LibrarySong };
 
 interface SidebarStation {
   folder: string;
@@ -159,6 +166,8 @@ export function LibraryView({
   const [tableSearch, setTableSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'stock' | 'custom'>('all');
   const [showUnknownNative, setShowUnknownNative] = useState(false);
+  const [sortKey, setSortKey] = useState<SortKey | null>(null);
+  const [sortDir, setSortDir] = useState<SortDir>('asc');
 
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [sidecarView, setSidecarView] = useState<SongSidecarView | null>(null);
@@ -372,6 +381,80 @@ export function LibraryView({
       ].some((text) => text.toLowerCase().includes(query)),
     );
   }, [view, filter, tableSearch]);
+
+  const tableRows = useMemo<TableRow[]>(() => {
+    const combined: TableRow[] = [
+      ...stockRowsFiltered.map((row, index) => ({
+        kind: 'stock' as const,
+        key: `stock-${row.provenance}-${row.slotHash ?? row.awc ?? row.nativeName ?? 'row'}-${index}`,
+        row,
+      })),
+      ...customRowsFiltered.map((song) => ({
+        kind: 'custom' as const,
+        key: `custom-${song.relativePath}`,
+        song,
+      })),
+    ];
+    if (!sortKey) return combined;
+    const direction = sortDir === 'asc' ? 1 : -1;
+    const text = (value: string | null | undefined) => (value ?? '').toLocaleLowerCase();
+    const compare = (a: TableRow, b: TableRow): number => {
+      if (sortKey === 'duration') {
+        const av = a.kind === 'stock' ? a.row.durationS : songDuration(a.song);
+        const bv = b.kind === 'stock' ? b.row.durationS : songDuration(b.song);
+        if (av == null && bv == null) return 0;
+        if (av == null) return 1;
+        if (bv == null) return -1;
+        return (av - bv) * direction;
+      }
+      let av = '';
+      let bv = '';
+      if (sortKey === 'source') {
+        av = a.kind;
+        bv = b.kind;
+      } else if (sortKey === 'title') {
+        av = a.kind === 'stock' ? a.row.title : songTitle(a.song);
+        bv = b.kind === 'stock' ? b.row.title : songTitle(b.song);
+      } else if (sortKey === 'artist') {
+        av = a.kind === 'stock' ? a.row.artist : songArtist(a.song);
+        bv = b.kind === 'stock' ? b.row.artist : songArtist(b.song);
+      } else {
+        av = a.kind === 'stock' ? a.row.provenanceLabel : songStatusLabel(a.song.status);
+        bv = b.kind === 'stock' ? b.row.provenanceLabel : songStatusLabel(b.song.status);
+      }
+      const result = text(av).localeCompare(text(bv));
+      return result !== 0 ? result * direction : 0;
+    };
+    return combined
+      .map((item, index) => ({ item, index }))
+      .sort((a, b) => compare(a.item, b.item) || a.index - b.index)
+      .map(({ item }) => item);
+  }, [stockRowsFiltered, customRowsFiltered, sortKey, sortDir]);
+
+  const toggleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortDir((previous) => (previous === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortKey(key);
+      setSortDir('asc');
+    }
+  };
+
+  const sortHeader = (key: SortKey, label: string, className?: string) => (
+    <th
+      className={className}
+      aria-sort={
+        sortKey === key ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'
+      }
+    >
+      <button type="button" className="sort-header" onClick={() => toggleSort(key)}>
+        {label}
+        <span className="sort-arrow" aria-hidden="true">
+          {sortKey === key ? (sortDir === 'asc' ? '▲' : '▼') : '↕'}
+        </span>
+      </button>
+    </th>
+  );
 
   const selectStation = (folder: string) => {
     if (folder === selectedFolder) return;
@@ -967,83 +1050,90 @@ export function LibraryView({
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Source</th>
-                  <th>Title</th>
-                  <th>Artist</th>
-                  <th className="num">Duration</th>
-                  <th>Provenance / status</th>
+                  {sortHeader('source', 'Source')}
+                  {sortHeader('title', 'Title')}
+                  {sortHeader('artist', 'Artist')}
+                  {sortHeader('duration', 'Duration', 'num')}
+                  {sortHeader('status', 'Provenance / status')}
                 </tr>
               </thead>
               <tbody>
-                {stockRowsFiltered.map((row, index) => (
-                  <tr
-                    key={`stock-${row.provenance}-${row.slotHash ?? row.awc ?? row.nativeName ?? 'row'}-${index}`}
-                    className="stock-row"
-                  >
-                    <td>
-                      <span className="badge slate">Stock</span>
-                    </td>
-                    <td>
-                      <div className="cell-title">{row.title}</div>
-                      {row.nativeName || row.awc ? (
-                        <div className="cell-sub mono tiny">
-                          {row.nativeName ?? row.awc}
-                          {row.inStationMembers ? ' · station member' : ''}
-                        </div>
-                      ) : null}
-                    </td>
-                    <td>{row.artist}</td>
-                    <td className="num">{formatDuration(row.durationS)}</td>
-                    <td>
-                      <span className={provenanceClass(row.provenance)} title={row.note ?? undefined}>
-                        {row.provenanceLabel}
-                      </span>
-                      {row.matchBasis.length > 0 ? (
-                        <div className="cell-sub tiny muted">{row.matchBasis.join(' · ')}</div>
-                      ) : null}
-                    </td>
-                  </tr>
-                ))}
-                {customRowsFiltered.map((song) => (
-                  <tr
-                    key={`custom-${song.relativePath}`}
-                    className={`custom-row clickable ${song.relativePath === selectedPath ? 'selected' : ''}`}
-                    onClick={() => setSelectedPath(song.relativePath)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        setSelectedPath(song.relativePath);
-                      }
-                    }}
-                    tabIndex={0}
-                    role="button"
-                  >
-                    <td>
-                      <span className="badge teal">Custom</span>
-                    </td>
-                    <td>
-                      <div className="cell-title">{songTitle(song)}</div>
-                      <div className="cell-sub mono tiny">{song.filename}</div>
-                    </td>
-                    <td>{songArtist(song)}</td>
-                    <td className="num">{formatDuration(songDuration(song))}</td>
-                    <td>
-                      <span className={songStatusClass(song.status)}>
-                        {songStatusLabel(song.status)}
-                      </span>
-                      {song.warnings.length > 0 ? (
-                        <div className="cell-sub tiny warn-text">{song.warnings.join(' · ')}</div>
-                      ) : null}
-                      {song.statusDetail && song.status !== 'error' ? (
-                        <div className="cell-sub tiny muted">{song.statusDetail}</div>
-                      ) : null}
-                      {song.statusDetail && song.status === 'error' ? (
-                        <div className="cell-sub tiny danger-text">{song.statusDetail}</div>
-                      ) : null}
-                    </td>
-                  </tr>
-                ))}
-                {stockRowsFiltered.length === 0 && customRowsFiltered.length === 0 ? (
+                {tableRows.map((entry) =>
+                  entry.kind === 'stock' ? (
+                    <tr key={entry.key} className="stock-row">
+                      <td>
+                        <span className="badge slate">Stock</span>
+                      </td>
+                      <td>
+                        <div className="cell-title">{entry.row.title}</div>
+                        {entry.row.nativeName || entry.row.awc ? (
+                          <div className="cell-sub mono tiny">
+                            {entry.row.nativeName ?? entry.row.awc}
+                            {entry.row.inStationMembers ? ' · station member' : ''}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td>{entry.row.artist}</td>
+                      <td className="num">{formatDuration(entry.row.durationS)}</td>
+                      <td>
+                        <span
+                          className={provenanceClass(entry.row.provenance)}
+                          title={entry.row.note ?? undefined}
+                        >
+                          {entry.row.provenanceLabel}
+                        </span>
+                        {entry.row.matchBasis.length > 0 ? (
+                          <div className="cell-sub tiny muted">
+                            {entry.row.matchBasis.join(' · ')}
+                          </div>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ) : (
+                    <tr
+                      key={entry.key}
+                      className={`custom-row clickable ${
+                        entry.song.relativePath === selectedPath ? 'selected' : ''
+                      }`}
+                      onClick={() => setSelectedPath(entry.song.relativePath)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          setSelectedPath(entry.song.relativePath);
+                        }
+                      }}
+                      tabIndex={0}
+                      role="button"
+                    >
+                      <td>
+                        <span className="badge teal">Custom</span>
+                      </td>
+                      <td>
+                        <div className="cell-title">{songTitle(entry.song)}</div>
+                        <div className="cell-sub mono tiny">{entry.song.filename}</div>
+                      </td>
+                      <td>{songArtist(entry.song)}</td>
+                      <td className="num">{formatDuration(songDuration(entry.song))}</td>
+                      <td>
+                        <span className={songStatusClass(entry.song.status)}>
+                          {songStatusLabel(entry.song.status)}
+                        </span>
+                        {entry.song.warnings.length > 0 ? (
+                          <div className="cell-sub tiny warn-text">
+                            {entry.song.warnings.join(' · ')}
+                          </div>
+                        ) : null}
+                        {entry.song.statusDetail && entry.song.status !== 'error' ? (
+                          <div className="cell-sub tiny muted">{entry.song.statusDetail}</div>
+                        ) : null}
+                        {entry.song.statusDetail && entry.song.status === 'error' ? (
+                          <div className="cell-sub tiny danger-text">{entry.song.statusDetail}</div>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ),
+                )}
+                {tableRows.length === 0 ? (
                   <tr>
                     <td colSpan={5}>
                       <div className="table-empty">

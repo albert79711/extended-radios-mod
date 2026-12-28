@@ -55,5 +55,5 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             extra=(--tag "${GITHUB_REF_NAME}")
           fi
-          python3 scripts/build-release.py --backend github --build-plugin --build-builder --publish "${extra[@]}"
+          python3 scripts/build-release.py --backend github --build-plugin --build-builder --publish --notes-file RELEASE_NOTES.md "${extra[@]}"
 

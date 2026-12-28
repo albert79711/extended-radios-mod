@@ -48,3 +48,5 @@ jobs:
             extra=(--tag "${GITHUB_REF_NAME}")
           fi
           python3 scripts/build-release.py --backend github --build-plugin --build-builder --publish "${extra[@]}"
+
+# Trigger workflow registration.

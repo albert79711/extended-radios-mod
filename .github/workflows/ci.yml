@@ -74,3 +74,5 @@ jobs:
 
       - name: Test release packaging
         run: python3 scripts/build-release.py --out-dir "$RUNNER_TEMP/release-smoke"
+
+# Trigger workflow registration.

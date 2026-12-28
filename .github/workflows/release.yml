@@ -27,6 +27,8 @@ jobs:
           cache-dependency-path: builder/ui/package-lock.json
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
 
       - name: Install MinGW-w64
         run: |
@@ -49,4 +51,3 @@ jobs:
           fi
           python3 scripts/build-release.py --backend github --build-plugin --build-builder --publish "${extra[@]}"
 
-# Trigger workflow registration.

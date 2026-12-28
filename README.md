@@ -1,9 +1,32 @@
-<p align="center">
-  <img src="builder/crates/radios-desktop/icons/128x128@2x.png" width="160" alt="Extended Radios logo">
-</p>
+<div align="center">
 
-# Extended Radios
-*Your music on the game’s real radio stations and clubs.*
+  <img src="builder/crates/radios-desktop/icons/128x128@2x.png" width="160" alt="Extended Radios logo">
+
+  <h1>Extended Radios</h1>
+
+  <p><em>Your music on the game’s real radio stations and clubs.</em></p>
+
+  <p>
+    <a href="https://github.com/albert79711/extended-radios-mod/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/albert79711/extended-radios-mod?style=flat-square&label=Release&color=ec4899"></a>
+    <a href="https://github.com/albert79711/extended-radios-mod/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/albert79711/extended-radios-mod/ci.yml?branch=master&style=flat-square&label=CI&logo=githubactions&logoColor=white"></a>
+    <a href="https://github.com/albert79711/extended-radios-mod/actions/workflows/builder.yml"><img alt="Builder CI" src="https://img.shields.io/github/actions/workflow/status/albert79711/extended-radios-mod/builder.yml?branch=master&style=flat-square&label=Builder&logo=githubactions&logoColor=white"></a>
+    <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/albert79711/extended-radios-mod?style=flat-square&color=10b981"></a>
+    <img alt="Title build 1.0.2.1" src="https://img.shields.io/badge/title%20build-1.0.2.1-f59e0b?style=flat-square">
+    <a href="https://github.com/letilav0/VISE"><img alt="VISE ABI 1.10+" src="https://img.shields.io/badge/VISE-ABI%201.10%2B-06b6d4?style=flat-square"></a>
+  </p>
+
+  <p>
+    <a href="#install">Install</a> &nbsp;&middot;&nbsp;
+    <a href="#what-the-mod-does">Features</a> &nbsp;&middot;&nbsp;
+    <a href="#using-the-builder">Using the builder</a> &nbsp;&middot;&nbsp;
+    <a href="#current-limits">Limits</a> &nbsp;&middot;&nbsp;
+    <a href="#technical-details">Technical details</a> &nbsp;&middot;&nbsp;
+    <a href="#development">Development</a>
+  </p>
+
+</div>
+
+---
 
 Extended Radios adds your own music to the game’s existing radio stations. Songs play through the normal station rotation alongside stock songs, using the game’s own playback, timing, labels, and beat markers. Stock songs, archives, and station identities stay unchanged.
 

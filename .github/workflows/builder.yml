@@ -28,10 +28,16 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: Install MinGW-w64
+      - name: Install MinGW-w64 and LLVM
         run: |
           sudo apt-get update
-          sudo apt-get install -y g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+          sudo apt-get install -y g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 llvm
+          if ! command -v llvm-rc >/dev/null 2>&1; then
+            llvm_rc="$(find /usr/lib/llvm-* -type f -name llvm-rc | sort | tail -n 1)"
+            test -n "$llvm_rc"
+            sudo ln -sf "$llvm_rc" /usr/local/bin/llvm-rc
+          fi
+          llvm-rc /? >/dev/null 2>&1 || llvm-rc --version | head -n 1
 
       - name: Install cargo-xwin
         run: cargo install cargo-xwin --locked

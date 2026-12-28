@@ -2456,7 +2456,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "radios-cli"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "anyhow",
  "radios-core",
@@ -2465,7 +2465,7 @@ dependencies = [
 
 [[package]]
 name = "radios-core"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2485,7 +2485,7 @@ dependencies = [
 
 [[package]]
 name = "radios-desktop"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "anyhow",
  "chrono",

@@ -75,10 +75,13 @@ The title reuses a small set of radio stream banks. A custom song can leave
 its stream bank occupied after the song ends. The title then has no free stream
 bank for later songs, and all stations become silent.
 
-When a custom song starts, the plugin records its stream bank, duration, and
-setup time. When the duration plus 5 seconds elapses, the plugin calls the
-title's stream bank cleanup (`0x00110400`). The plugin then clears two bank
-fields:
+When a custom song starts, the plugin records its stream bank and duration.
+It accumulates active time from VISE tick deltas only while the game reports
+no active pause (via the game's `MISC::_GET_PAUSE_STATE_FLAGS` native,
+resolved and called through VISE's native bridge; system, user, and
+menu/pause-menu flags all hold the timer). When active playback time exceeds
+the duration plus 5 seconds, the plugin calls the title's stream bank cleanup
+(`0x00110400`). The plugin then clears two bank fields:
 
 - `bank+0x861`: the active-stream byte. The stream update function checks this
   byte before it uses the bank descriptor. If this byte stays set after
@@ -88,9 +91,12 @@ fields:
   skips bank reuse while this entry is non-zero. Custom stream banks keep a
   value of 1 after playback.
 
-The plugin runs the cleanup check on the VISE tick. The check runs no more than
-once per second. The timer uses system uptime, not game time. A pause near the
-end of a song can let cleanup run during the pause.
+The plugin runs the cleanup check on each VISE tick. Paused time does not
+advance the timer, and cleanup does not run while the game is paused, so
+pausing in the map/pause menu during a custom song cannot tear down the still
+active stream bank. If the pause-state native is unavailable from the host,
+the plugin logs a warning and leaves custom bank cleanup disabled rather than
+risking a cleanup on an active bank.
 
 3. **Labels.** The AWC `TRACKID` marker carries the numeric song `text_id`.
    The native marker parser appends `{position_ms, text_id}` to the program

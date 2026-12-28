@@ -47,7 +47,7 @@
 #include <vector>
 
 #ifndef EXTENDED_RADIOS_VERSION
-#define EXTENDED_RADIOS_VERSION "0.20.0"
+#define EXTENDED_RADIOS_VERSION "0.20.1"
 #endif
 
 namespace {
@@ -236,6 +236,7 @@ struct Runtime {
     bool song_text_slot_hook = false;
     bool artist_text_slot_hook = false;
     std::string custom_song_prefix = "*";
+    uint64_t pause_state_native = 0;
     uint32_t label_attempts = 0;
     uint32_t config_size_hits = 0;
     uint32_t config_read_hits = 0;
@@ -301,7 +302,7 @@ StreamControlSetupFn* g_orig_stream_control_setup = nullptr;
 struct CustomBankState {
     uint32_t target_id = 0;
     uint32_t duration_ms = 0;
-    uint64_t setup_tick = 0;
+    double active_ms = 0.0;
 };
 
 std::mutex g_custom_banks_mutex;
@@ -1762,9 +1763,20 @@ uint64_t block_sound_create_detour(uint64_t list, uint64_t id_block, uint32_t ba
 // Custom stream bank cleanup
 // ---------------------------------------------------------------------------
 
-uint64_t now_tick_ms() noexcept
+bool query_game_pause_flags(uint32_t& out_flags) noexcept
 {
-    return static_cast<uint64_t>(GetTickCount64());
+    out_flags = 0u;
+    if (g_rt.host == nullptr || g_rt.pause_state_native == 0u) {
+        return false;
+    }
+    vise::NativeCall call;
+    const vise::Host api(g_rt.host);
+    if (api.invoke_native(g_rt.pause_state_native, call) != VISE_OK ||
+        call.ctx.return_count < 1u) {
+        return false;
+    }
+    out_flags = call.return_u32(0u);
+    return true;
 }
 
 bool stream_bank_ref_slot(uint64_t bank, uint64_t& slot) noexcept
@@ -1842,31 +1854,54 @@ void stream_control_setup_detour(uint64_t bank, uint32_t target_id)
     CustomBankState& state = g_custom_banks[bank];
     state.target_id = target_id;
     state.duration_ms = found->second->duration_ms;
-    state.setup_tick = now_tick_ms();
+    state.active_ms = 0.0;
+    log_line(VISE_LOG_INFO, "[bank] tracking bank=" + hex64(bank) + " target=" +
+                                hex32(target_id) + " duration_ms=" +
+                                std::to_string(state.duration_ms));
 }
 
-void cleanup_finished_custom_banks()
+void cleanup_finished_custom_banks(double dt_seconds)
 {
-    if (g_rt.image_base < 0x10000u) {
+    if (g_rt.image_base < 0x10000u || g_rt.pause_state_native == 0u) {
         return;
     }
-    static uint64_t last_sweep = 0;
-    const uint64_t now = now_tick_ms();
-    if (last_sweep != 0u && now >= last_sweep && now - last_sweep < 1000ull) {
+    {
+        std::lock_guard<std::mutex> lock(g_custom_banks_mutex);
+        if (g_custom_banks.empty()) {
+            return;
+        }
+    }
+    uint32_t pause_flags = 0u;
+    if (!query_game_pause_flags(pause_flags)) {
+        static std::atomic<bool> warned{false};
+        if (!warned.exchange(true, std::memory_order_acq_rel)) {
+            log_line(VISE_LOG_WARN,
+                     "[bank] pause-state native call failed; holding custom stream bank cleanup");
+        }
         return;
     }
-    last_sweep = now;
+    // MISC::_GET_PAUSE_STATE_FLAGS: bit 0 system pause, bit 1 user pause,
+    // bit 2 menu/pause-menu. Ignore the unrelated high state bit.
+    if ((pause_flags & 0x07u) != 0u) {
+        return;
+    }
+    double dt = 0.0;
+    if (std::isfinite(dt_seconds) && dt_seconds > 0.0) {
+        dt = std::min(dt_seconds, 0.25);
+    }
     struct FinishedBank {
         uint64_t bank = 0;
         uint32_t target_id = 0;
+        double active_ms = 0.0;
     };
     std::vector<FinishedBank> finished;
     {
         std::lock_guard<std::mutex> lock(g_custom_banks_mutex);
-        for (const auto& [bank, state] : g_custom_banks) {
-            const uint64_t due = static_cast<uint64_t>(state.duration_ms) + 5000ull;
-            if (now >= state.setup_tick && now - state.setup_tick >= due) {
-                finished.push_back({bank, state.target_id});
+        for (auto& [bank, state] : g_custom_banks) {
+            state.active_ms += dt * 1000.0;
+            const double due = static_cast<double>(state.duration_ms) + 5000.0;
+            if (state.active_ms >= due) {
+                finished.push_back({bank, state.target_id, state.active_ms});
             }
         }
     }
@@ -1883,6 +1918,9 @@ void cleanup_finished_custom_banks()
             continue;
         }
         cleanup_custom_bank(item.bank);
+        log_line(VISE_LOG_INFO, "[bank] cleaned bank=" + hex64(item.bank) + " target=" +
+                                    hex32(item.target_id) + " active_ms=" +
+                                    std::to_string(static_cast<unsigned long long>(item.active_ms)));
     }
 }
 
@@ -2613,7 +2651,7 @@ void try_register_labels()
                  (failed != 0u ? "; failed=" + std::to_string(failed) + " (" + first_error + ")" : ""));
 }
 
-void VISE_CALL on_tick(void*, double)
+void VISE_CALL on_tick(void*, double dt_seconds)
 {
     try {
         static std::atomic<bool> checked_initial{false};
@@ -2722,7 +2760,7 @@ void VISE_CALL on_tick(void*, double)
                              " tail=" + std::to_string(tail));
             }
         }
-        cleanup_finished_custom_banks();
+        cleanup_finished_custom_banks(dt_seconds);
         try_register_labels();
     } catch (...) {
     }
@@ -2857,6 +2895,19 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         if (!api.has_hooks()) {
             log_line(VISE_LOG_ERROR, "[extended-radios] host does not offer the hooks capability");
             return VISE_OK;
+        }
+        if (api.has_natives()) {
+            uint64_t pause_hash = 0u;
+            if (api.resolve_native_name("MISC::_GET_PAUSE_STATE_FLAGS", &pause_hash) == VISE_OK &&
+                pause_hash != 0u) {
+                g_rt.pause_state_native = pause_hash;
+            }
+        }
+        if (g_rt.pause_state_native == 0u) {
+            log_line(VISE_LOG_WARN,
+                     "[bank] MISC::_GET_PAUSE_STATE_FLAGS unavailable; custom stream bank cleanup disabled");
+        } else {
+            log_line(VISE_LOG_INFO, "[bank] pause-state native ready; cleanup timer excludes paused playback");
         }
 
         log_line(VISE_LOG_INFO, "[init] version=" EXTENDED_RADIOS_VERSION +

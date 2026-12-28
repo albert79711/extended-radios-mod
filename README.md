@@ -1,14 +1,24 @@
-# Extended Radios
+<p align="center">
+  <img src="builder/crates/radios-desktop/icons/128x128.png" width="160" alt="Extended Radios logo">
+</p>
 
-## About
+# Extended Radios
+*Your music on the game’s real radio stations and clubs.*
 
 Extended Radios adds your local music to the radio stations in the title. The
 mod uses VISE. The builder converts each song into native station records. The
-game then schedules and plays custom songs with the stock songs.
+game then schedules and plays custom songs with the stock songs. Songs can be
+shared by multiple stations and hidden stations (bars, clubs)
 
 Custom songs use the same stations, pools, and rotation as stock songs. The
 mod does not create a separate station. It does not stream audio. It does not
 change game archives. Stock songs stay.
+
+
+Robust, offline, portable builder: Lets you inspect the native stations, songs, 
+how they'reshared, and allows you to expand their pools, rebuilding its own small
+subset of game data that the plugin then reads.
+
 
 Supported title build: 1.0.2.1.
 
@@ -62,7 +72,7 @@ To remove the mod manually, delete these items from the game runner folder:
 The builder writes two patched audio-config resources, `family86.bin` and
 `family166.bin`. It also writes an index and one `.awc` file for each custom
 song. The resources start with the complete stock resources. The builder
-appends custom stations, slots, banks, tags, providers, and waves.
+appends appends custom pool entries/wrappers/slots/banks/tags/providers/waves to the stock resources.
 
 The plugin loads these files from `plugins/extended-radios/`. At early
 startup, it hooks the title's decoded RPF read seam. It serves the patched
@@ -172,7 +182,7 @@ React builder app.
 plugin/       VISE C++20 plugin (extended-radios.asi)
 builder/      Rust core, CLI, Tauri + React app, and portable exe
 catalog/      station folder map and stock catalog data
-library/music/ source song folder skeleton
+library/music/ optional loose-song folder
 scripts/      build, check, sample, and release scripts
 devtools/     developer research and sample tools
 docs/         design, development, and metadata reference

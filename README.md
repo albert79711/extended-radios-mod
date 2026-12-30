@@ -2,7 +2,7 @@
 
   <img src="builder/crates/radios-desktop/icons/128x128@2x.png" width="160" alt="Extended Radios logo">
 
-  <h1>Extended Radios</h1>
+  <h1>Extended Radios mod for GTA 6</h1>
 
   <p><em>Your music on the game’s real radio stations and clubs.</em></p>
 

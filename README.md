@@ -23,7 +23,7 @@
     <a href="#technical-details">Technical details</a> &nbsp;&middot;&nbsp;
     <a href="#development">Development</a>
   </p>
-
+  <img src="screenshots/2.jpg" width="100%" alt="Extended Radios logo">
 </div>
 
 ---
